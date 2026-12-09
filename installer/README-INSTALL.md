@@ -1,7 +1,5 @@
 # Installing the RDNA4 driver (RX 9070 / RX 9070 XT, RX 9060 XT)
 
-> DRAFT for the first public release. Values marked *(draft)* are still under review.
-
 ## Before you start
 
 | You need | |
