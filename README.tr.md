@@ -25,7 +25,7 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 | Kart | Durum |
 |---|---|
 | RX 9070 / RX 9070 XT (Navi 48) | **Destekleniyor**: geliştiricinin bilgisayarında kanıtlandı |
-| RX 9060 XT (Navi 44) | **Deneysel**: bir test kullanıcısının kartında masaüstü, Metal ve iki monitör çalışıyor; bkz. [Bilinen sorunlar](docs/KNOWN_ISSUES.md) |
+| RX 9060 XT (Navi 44) | **Destekleniyor**: masaüstü, Metal ve iki monitör çalışıyor; bkz. [Bilinen sorunlar](docs/KNOWN_ISSUES.md) |
 
 > [!IMPORTANT]
 > **Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin.** Kurulum programı OpenCore `config.plist` dosyanızı düzenler.
