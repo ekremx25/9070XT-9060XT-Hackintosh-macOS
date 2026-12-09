@@ -1,4 +1,4 @@
-# Installing the RDNA4 driver (RX 9070 / RX 9070 XT, RX 9060 XT in progress)
+# Installing the RDNA4 driver (RX 9070 / RX 9070 XT, RX 9060 XT)
 
 > DRAFT for the first public release. Values marked *(draft)* are still under review.
 
@@ -8,7 +8,7 @@
 |---|---|
 | A PC that boots macOS with **OpenCore** 1.0.x | OpenCore `Misc -> Security -> Vault` must be `Optional` |
 | **macOS 26 Tahoe** | built and tested on 26.7.2; other 26.x builds untested |
-| An **AMD Radeon RX 9070 / 9070 XT** (Navi 48, PCI `1002:7550`) | RX 9060 XT (`1002:7590`): the driver only identifies it for now |
+| An **AMD Radeon RX 9070 / 9070 XT** (Navi 48, PCI `1002:7550`) or **RX 9060 XT** (Navi 44, PCI `1002:7590`) | both are supported |
 | ~2 GB free disk space | |
 | A **copy of your working EFI folder on a USB stick** | always, before any driver change |
 
