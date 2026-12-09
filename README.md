@@ -26,7 +26,7 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 | Card | Status |
 |---|---|
 | RX 9070 / RX 9070 XT (Navi 48) | **Supported**: proven on the developer's machine |
-| RX 9060 XT (Navi 44) | **Experimental**: desktop, Metal and two monitors work on a tester's card; see [Known issues](docs/KNOWN_ISSUES.md) |
+| RX 9060 XT (Navi 44) | **Supported**: desktop, Metal and two monitors work; see [Known issues](docs/KNOWN_ISSUES.md) |
 
 > [!IMPORTANT]
 > **Back up your EFI folder to a USB stick before you install.** The installer edits your OpenCore `config.plist`.
