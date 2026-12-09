@@ -17,7 +17,7 @@
 | 显卡 | 状态 |
 |---|---|
 | RX 9070 / RX 9070 XT（Navi 48） | **支持**：已在开发者的机器上验证 |
-| RX 9060 XT（Navi 44） | **实验性**：测试者的显卡上桌面、Metal 和双显示器可用；见 [已知问题](docs/KNOWN_ISSUES.md) |
+| RX 9060 XT（Navi 44） | **支持**：桌面、Metal 和双显示器可用；见 [已知问题](docs/KNOWN_ISSUES.md) |
 
 > [!IMPORTANT]
 > **安装前请先把 EFI 文件夹备份到 U 盘。** 安装程序会修改 OpenCore 的 `config.plist`（会自动备份并添加一个可还原的启动菜单项）。
