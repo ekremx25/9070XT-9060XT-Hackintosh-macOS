@@ -702,6 +702,7 @@ static void n48_pool_drain(void) {
 static void n48_pool_tick(void) {
     n48rw_poll_tick();
     n48_fb_drain();
+    n48_tq_drain();
     if (!N48P.on) return;
     pthread_mutex_lock(&N48P.mu); n48p_trim(&N48P.p, n48_now()); pthread_mutex_unlock(&N48P.mu);
     n48_pool_drain();
@@ -884,6 +885,7 @@ VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h,
     if (cached) *cached = YES;
     return fb;
 }
+void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;

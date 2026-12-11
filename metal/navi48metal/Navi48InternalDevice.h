@@ -222,6 +222,7 @@ N48_SHARED void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed);
 N48_SHARED VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h, uint32_t layers, uint32_t natt, const VkImageView *views, const uint64_t *uids, BOOL *cached, VkResult *errOut);
 N48_SHARED void n48_fb_evict_tex(uint64_t uid);
 N48_SHARED void n48_fb_drain(void);
+N48_SHARED void n48_fence_timeout(uint64_t s);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);
