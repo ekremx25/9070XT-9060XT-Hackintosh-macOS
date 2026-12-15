@@ -26,3 +26,5 @@ PhoneCam
 com.apple.WebKit.GPU
 # Aerial wallpaper / screen saver (4K 10-bit HEVC videos): its extension draws and decodes them on the card
 WallpaperAerialsExtension
+# The Macintosh dynamic wallpaper renders with Metal in its own system extension.
+WallpaperMacintoshExtension
