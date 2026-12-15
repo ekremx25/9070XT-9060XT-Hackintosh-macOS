@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-This licence covers this project's own code. Components that came from other projects keep their own licences
-(see THIRD-PARTY.md and LICENSES/): among them the metal2vulkan translator (LGPL-3.0-or-later), RDNA4FB (BSD-3-Clause),
-the Navi48 / Cobalt64 bases (BSD-3-Clause / MIT), Mesa RADV (MIT), and the AMD firmware files (AMD's redistributable licence).

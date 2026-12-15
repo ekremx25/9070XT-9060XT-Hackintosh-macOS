@@ -2,7 +2,27 @@
 
 [← Back to the README](../README.md)
 
-## Known issues
+## 0.10.0
+
+The release notes describe the validation scope and the packaged component versions.
+[0.10.0 release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
+
+- **RX 9060 XT remains experimental.** The 0.10.0 hardware checks ran on an RX 9070 XT. Earlier reports of working
+  Sapphire PULSE cards do not establish the behavior of every board and display layout. In [issue #15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15),
+  a Sapphire Nitro+ user reported HDMI dark while DisplayPort was on and a 240 Hz ceiling on a 310 Hz monitor. The separate
+  HDMI-B trial is outside 0.10.0; its result has not been confirmed on that user's hardware.
+- **The new Navi44 RADV identification patch is in source.** The DMG retains the tested RADV binaries; the #16 Mesa
+  identification change has not been compiled into those binaries.
+- **GPU-written indirect dispatch arguments have a ThreadsDynamic limitation.** This case reproduced with Metal 295 and
+  297. The 85/85 Metal GPU suite passed, including CPU-filled indirect arguments; the GPU-filled case has its own limit.
+- **Video and sleep/wake validation is incomplete for this release.** A standalone H.264 test decoded 60 frames without
+  reporting hardware acceleration. New video-session paths, RX 9060 XT and sleep/wake require further hardware checks.
+- **Two IRQ fault entries remain in the boot log.** Matching entries were observed before the update.
+
+## Earlier releases and hardware-specific reports
+
+The entries below retain their original release and hardware context. Read the current release notes before applying an
+older workaround.
 
 - **0.1.6: `navi48-dp4k` (120 Hz and more on other 4K DisplayPort monitors) has not run on the project's test Mac.** It is off by
   default. Its author ran it on one monitor (a P275MV MAX, 4K at 170 Hz); the test Mac's monitor is the reference kind, where the

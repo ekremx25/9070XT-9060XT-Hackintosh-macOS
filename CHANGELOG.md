@@ -3,7 +3,21 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
-## Not in a release yet (on `main`)
+## 0.10.0 (2026-12-15)
+
+Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
+The release includes #17–#23 display, Metal, shader-cache, memory and video-session changes, plus the xlat12 source split.
+#16's Navi44 Mesa change is in source; the DMG retains the tested RADV binaries.
+
+On an RX 9070 XT: installation and restart, 85/85 Metal GPU tests, Safari WebGPU compute and PNG pixel readback passed.
+The source tree passed all four CI jobs through #25. RX 9060 XT, the separate #15 HDMI-B trial, new video paths and
+sleep/wake have not completed this release's full hardware validation. The ThreadsDynamic indirect-argument limit,
+standalone H.264 hardware-acceleration finding and existing IRQ entries are described in the release notes.
+[Full release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
+
+Thank you Zephyr-Lyu for #17–#23 and recovery dependencies, and moka12579 for #16 and earlier ETS2/sensor work.
+
+### Earlier kernel/video development validation
 
 Kernel 0.1.171 and the video decoder 0.5.13: hardware HEVC decode up to 8192 x 4352 (a picture that large goes into the decoder's
 own buffer and is copied into the application's picture), and a system-memory picture window for all 8 video sessions (a session

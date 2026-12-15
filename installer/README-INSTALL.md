@@ -1,5 +1,7 @@
 # Installing the RDNA4 driver (RX 9070 / RX 9070 XT; RX 9060 XT experimental)
 
+Current package: **0.10.0**. Read its `READ FIRST.txt` for the tested hardware and remaining limits.
+
 ## Before you start
 
 | You need | |
@@ -18,7 +20,7 @@ Do not run two RDNA4 drivers at once (e.g. RX4Darwin's `AMDRadeonRDNA4.kext`, Wh
 
 ## Easy way (recommended)
 
-1. Download `RDNA4-macOS-<version>.dmg` from Releases, check its SHA-256 against the value on the release page, and open it.
+1. Download `RDNA4-macOS-0.10.0.dmg` and `SHA256SUMS-0.10.0.txt` from the [0.10.0 release page](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0), verify the DMG's SHA-256 against that file, and open it.
 2. Open **RDNA4 Install**. The first time, right-click it and choose **Open** (the app is not signed with an Apple Developer ID).
 3. Read the list of changes it shows, click **Install**, and type your password into macOS's own dialog.
 4. In **System Settings -> Privacy & Security**, click **Allow** once for the driver's framebuffer extension (macOS insists on this one step).
