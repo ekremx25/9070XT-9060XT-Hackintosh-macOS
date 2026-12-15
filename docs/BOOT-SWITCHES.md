@@ -120,7 +120,6 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-final-reset` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-final-reset-test` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-foreign` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-g1` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-g5` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-g5credit` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-gart-high` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
@@ -178,6 +177,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-ppsmc-table-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults |
 | `navi48-ppsmc-uclk-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults |
 | `navi48-psp` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults |
+| `navi48-quarcanary` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-row120` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scan.inc` | mesa/new-files |
 | `navi48-s3dp4k` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` |  |
 | `navi48-s3light` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |

@@ -44,6 +44,7 @@ static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; if (!ok_) { fails++; printf("FAIL: %s\n", name); } } while (0)
 
 static char *slurp(const char *dir, const char *name) {
+    if (!strcmp(name, "n48_xlate.h")) return n48_xlate_source(dir);
     char path[1024]; snprintf(path, sizeof path, "%s/%s", dir, name);
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
