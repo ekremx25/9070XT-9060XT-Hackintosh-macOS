@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-200 names.
+198 names.
 
 | Name | Read by |
 |---|---|
@@ -29,7 +29,6 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-earlypresent` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-earlyschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-framedump` | **metal/navi48metal**: `metal/navi48metal/Navi48EncoderShared.m`, `metal/navi48metal/Navi48InternalCommands.h` |
-| `/private/tmp/n48m-fullcbarrier` | **metal/navi48metal**: `metal/navi48metal/Navi48ComputeBlit.m`, `metal/navi48metal/n48_computehazard.h`, `metal/navi48metal/test-computehazard.c` |
 | `/private/tmp/n48m-headless-no` | **kernel/navi48-bringup** **metal/navi48metal** **services/navi48**: `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc`, `metal/navi48metal/Navi48Device.m`, `metal/navi48metal/Navi48InternalDevice.h` (+2) |
 | `/private/tmp/n48m-hold` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
 | `/private/tmp/n48m-imp-adobe-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
@@ -68,7 +67,6 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nodyncache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-noearlyfree` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nofbcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
-| `/private/tmp/n48m-nofencepool` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofinalrule235` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
 | `/private/tmp/n48m-noflip` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/Navi48InternalDisplay.h` |
 | `/private/tmp/n48m-noflip1` | **kernel/navi48-bringup** **metal/navi48metal**: `kernel/navi48-bringup/src/dcn/navi48_scanx_flow.h`, `metal/navi48metal/n48_m6x.h`, `metal/navi48metal/test-m6x.c` |

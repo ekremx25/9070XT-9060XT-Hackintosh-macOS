@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-217 names: 19 settings, 24 named in the notes, 174 for development.
+218 names: 19 settings, 24 named in the notes, 175 for development.
 
 ## Settings (19): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -68,7 +68,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (174): no user document
+## Development (175): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -120,6 +120,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-final-reset` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-final-reset-test` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-foreign` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-g1` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_hangrecover.inc` |  |
 | `navi48-g5` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-g5credit` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-gart-high` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
