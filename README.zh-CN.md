@@ -117,7 +117,7 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 
 AV1/VP9 解析器、插件结构和 YouTube 用户脚本使用了 DrogaBox 与 Izzy 的工作。[vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT 声明](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-感谢 **Zephyr-Lyu** 的 #17–#23 与恢复依赖，感谢 **moka12579** 的 #16 和此前 ETS2/传感器工作，感谢 **dependabot** 的 #4。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
+感谢 **Zephyr-Lyu** 的 #17–#23 与恢复依赖，以及 **moka12579** 的 #16 和此前 ETS2/传感器工作。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
 
 ## 许可证
 

@@ -117,7 +117,7 @@ Bu çalışma Navi48 / Cobalt64 temelleri, RDNA4FB (Sunneva N. Mariu), Mesa RADV
 
 AV1/VP9 ayrıştırıcısı, eklenti yapısı ve YouTube betiği DrogaBox ile Izzy'nin çalışmasından yararlanır. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT bildirimi](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16 ve önceki ETS2/sensör katkıları için **moka12579**'a, #4 için **dependabot**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
+#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16 ve önceki ETS2/sensör katkıları için **moka12579**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
 
 ## Lisans
 

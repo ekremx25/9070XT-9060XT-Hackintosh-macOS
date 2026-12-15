@@ -117,7 +117,7 @@ This work builds on the Navi48 / Cobalt64 bases, RDNA4FB (Sunneva N. Mariu), Mes
 
 AV1/VP9 parser and plug-in structure, and the YouTube userscript, use work from DrogaBox and Izzy's project. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT notice](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, **moka12579** for #16 and earlier ETS2/sensor work, and **dependabot** for #4. Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
+Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, and **moka12579** for #16 and earlier ETS2/sensor work. Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
 
 ## License
 

@@ -15,8 +15,7 @@ sleep/wake have not completed this release's full hardware validation. The Threa
 standalone H.264 hardware-acceleration finding and existing IRQ entries are described in the release notes.
 [Full release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
 
-Thank you Zephyr-Lyu for #17–#23 and recovery dependencies, moka12579 for #16 and earlier ETS2/sensor work, and dependabot
-for #4.
+Thank you Zephyr-Lyu for #17–#23 and recovery dependencies, and moka12579 for #16 and earlier ETS2/sensor work.
 
 ### Earlier kernel/video development validation
 
