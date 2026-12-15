@@ -13,12 +13,16 @@
 #define N48_XLATE_H
 
 #include <os/log.h>
+#include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
+#include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -28,6 +32,10 @@
 #include <time.h>
 #include <sys/time.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#include <sys/sysctl.h>
+#include <uuid/uuid.h>
 #include "n48_spvcheck.h"   // roadmap-4k160 Metal 35 (B2)
 #include <sys/types.h>
 #include <mach-o/loader.h>
@@ -35,6 +43,8 @@
 #include <CommonCrypto/CommonDigest.h>
 #include "n48_gate.h"
 #include "n48_xmem.h"   // The memory-only store for a process that may write no file
+
+extern bool _dyld_get_shared_cache_uuid(uuid_t uuid);
 
 // ---- constants ----
 #define N48X_KEY_TAG       "n48x-1"
@@ -51,7 +61,9 @@
 #define N48X_CACHE_CAP     (4096ull * 1024ull * 1024ull)   // per application; trimmed to 80% when exceeded
 #define N48X_WORKER_STACK  ((size_t)64u * 1024u * 1024u)   // a default secondary thread has 512 KiB; the command-line tool's 8 MiB main stack is the only depth anyone has measured
 #define N48X_KILL_FILE     "/private/tmp/n48m-noinproc"
-#define N48X_CACHE_SUB     "com.navi48.xlate"
+// Section 4.2: physically isolate v2 lock-safe cache parent from legacy "com.navi48.xlate" swept by older builds (21bbd8b/4553977/Build 56).
+#define N48X_CACHE_SUB_LEGACY "com.navi48.xlate"
+#define N48X_CACHE_SUB     "com.navi48.xlate-v2"
 #define N48X_ENV_PREFIX    "METAL2VULKAN_"
 #define N48X_LIB_NAME      "libn48xlate.dylib"
 #define N48X_GPUC_BASE     "/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions"
@@ -66,8 +78,24 @@
 #define N48X_E_READER      5    // the bitcode reader refused the module
 #define N48X_E_REFUSED     6    // the translator refused (code 1) or panicked (code 2) or rejected its arguments (code 3)
 #define N48X_E_IO          7    // could not create the marker / write the result
-#define N48X_E_UNAVAILABLE 8    // the reader or the translator library could not be loaded
-#define N48X_E_TIMEOUT     9    // the caller stopped waiting; the worker finishes and installs the result
+#define N48X_E_UNAVAILABLE  8    // the reader or the translator library could not be loaded
+#define N48X_E_TIMEOUT      9    // the caller stopped waiting; the worker finishes and installs the result
+#define N48X_E_SKIP_BACKOFF 10   // temporary retry backoff is active for this sha (retryable later; never .fail or .crash)
+#define N48X_E_STALE_GEN    11   // publish refused: a newer generation was already published for this sha
+
+// Unified user-cache atomic pair reader status codes
+#define N48X_READ_OK          0
+#define N48X_READ_MISS        1
+#define N48X_READ_QUARANTINED 2
+#define N48X_READ_CORRUPT     3
+#define N48X_READ_CONTENDED   4
+
+#define N48X_VER_LOCKS_DIR         ".ver-locks"
+#define N48X_FG_LOCK_TIMEOUT_MS    50     // bounded foreground wait on lock contention (ms)
+#define N48X_VER_SETUP_TIMEOUT_MS  1000   // bounded process-init wait for Level-1 version LOCK_SH (ms)
+#define N48X_GC_DEFAULT_KEEP       2u     // default total version dirs kept by background GC
+#define N48X_TRIM_RECONCILE_EVERY  256u   // periodic full-dir reconciliation interval for tracked disk bytes
+#define N48X_ORPHAN_SWEEP_BUDGET   64u    // max orphan gen unlinks per trim pass
 
 // ======================================================================================================================================================================
 // 1. The gate (section 1.6)
@@ -182,132 +210,96 @@ static inline int n48x_link_sha(char out[65], const char *entrySha, size_t n, co
     free(v);
     return 0;
 }
-// <userCacheDir>/com.navi48.xlate  (userCacheDir is confstr(_CS_DARWIN_USER_CACHE_DIR), which ends with '/')
-static inline size_t n48x_parent_path(char *out, size_t n, const char *userCacheDir) {
-    if (!out || n == 0) return 0;
-    out[0] = 0;
-    if (!userCacheDir || !userCacheDir[0]) return 0;
-    const size_t dl = strlen(userCacheDir);
-    const int w = snprintf(out, n, "%s%s" N48X_CACHE_SUB, userCacheDir, userCacheDir[dl - 1] == '/' ? "" : "/");
-    if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
-    return (size_t)w;
-}
-// <userCacheDir>/com.navi48.xlate/<K>
-static inline size_t n48x_dir_path(char *out, size_t n, const char *userCacheDir, const char *key) {
-    if (!out || n == 0) return 0;
-    out[0] = 0;
-    if (!n48x_key_ok(key)) return 0;
-    char p[N48X_PATH_MAX];
-    if (!n48x_parent_path(p, sizeof p, userCacheDir)) return 0;
-    const int w = snprintf(out, n, "%s/%s", p, key);
-    if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
-    return (size_t)w;
-}
-// <dir>/<sha><ext>  with ext one of .spv .meta.json .fail .inflight .crash
-#define N48X_EXT_SPV      ".spv"
-#define N48X_EXT_META     ".meta.json"
-#define N48X_EXT_FAIL     ".fail"
-#define N48X_EXT_INFLIGHT ".inflight"
-#define N48X_EXT_CRASH    ".crash"
-#define N48X_EXT_RETRY    ".retry"   // One leftover .inflight marker (the process was quit, killed, or crashed); one more attempt is allowed
-#define N48X_EXT_VARY     ".vary"   // The stage's varyings (location + name), under the PLAIN sha of its bitcode
-static inline size_t n48x_file_path(char *out, size_t n, const char *dir, const char *sha, const char *ext) {
-    if (!out || n == 0) return 0;
-    out[0] = 0;
-    if (!dir || !n48x_sha_ok(sha) || !ext) return 0;
-    const int w = snprintf(out, n, "%s/%s%s", dir, sha, ext);
-    if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
-    return (size_t)w;
-}
-
-// ---- the cache directory: created 0700, lstat-checked (a real directory owned by the caller, never a symlink), old keys removed (section 1.4) ----
-// mkdir (EEXIST is fine), then lstat: only a real directory owned by euid passes. 0 = ok.
-static inline int n48x_mkdir_checked(const char *path) {
-    if (mkdir(path, 0700) != 0 && errno != EEXIST) return -1;
-    struct stat st;
-    if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode) || st.st_uid != geteuid()) return -1;
-    return 0;
-}
-// Removes every key directory under parent except `keep`: plain files (lstat) are unlinked, then rmdir. A symlink, or anything that is not a real directory of ours, is left alone and never followed.
-// Returns the number of directories removed.
-static inline int n48x_remove_old_keys(const char *parent, const char *keep) {
-    DIR *d = opendir(parent);
-    if (!d) return 0;
-    int removed = 0; struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        const char *nm = e->d_name;
-        if (!strcmp(nm, ".") || !strcmp(nm, "..") || !strcmp(nm, keep)) continue;
-        char sub[N48X_PATH_MAX]; struct stat st;
-        if (snprintf(sub, sizeof sub, "%s/%s", parent, nm) >= (int)sizeof sub) continue;
-        if (lstat(sub, &st) != 0 || !S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode) || st.st_uid != geteuid()) continue;
-        DIR *sd = opendir(sub);
-        if (!sd) continue;
-        struct dirent *f;
-        while ((f = readdir(sd)) != NULL) {
-            if (!strcmp(f->d_name, ".") || !strcmp(f->d_name, "..")) continue;
-            char fp[N48X_PATH_MAX + 300]; struct stat fs;
-            if (snprintf(fp, sizeof fp, "%s/%s", sub, f->d_name) >= (int)sizeof fp) continue;
-            if (lstat(fp, &fs) == 0 && S_ISREG(fs.st_mode)) (void)unlink(fp);
-        }
-        closedir(sd);
-        if (rmdir(sub) == 0) removed++;
-    }
-    closedir(d);
-    return removed;
-}
-// parent + parent/<key> exist and pass the checks, and old keys are gone. 0 = ready.
-static inline int n48x_prepare_dirs(const char *parent, const char *dir, const char *key) {
-    if (n48x_mkdir_checked(parent) != 0) return -1;
-    if (n48x_mkdir_checked(dir) != 0) return -1;
-    (void)n48x_remove_old_keys(parent, key);
-    return 0;
-}
-// roadmap-4k160 Metal 33: can THIS process create, write and remove a file in dir? A directory can exist, be ours and pass every lstat check
-// while the process's sandbox still denies writing into it: Chromium's GPU process may read the user cache directory but not write it, so
-// every translation stopped at "cannot create the crash marker" and fell back (Edge 157, 2026-11-10). 1 = writable, 0 = not.
-static inline int n48x_dir_writable(const char *dir) {
-    char probe[N48X_PATH_MAX];
-    const int w = snprintf(probe, sizeof probe, "%s/.n48w.%d", dir ? dir : "", (int)getpid());
-    if (!dir || !dir[0] || w <= 0 || (size_t)w >= sizeof probe) return 0;
-    // (B1) the probe performs the SAME sequence as n48x_write_atomic (create 0644, write, close, rename over a name, unlink),
-    // so a sandbox that allows creating but denies the rename is caught here and the fallback directory is used instead.
-    char moved[N48X_PATH_MAX + 4];
-    const int w2 = snprintf(moved, sizeof moved, "%s.r", probe);
-    if (w2 <= 0 || (size_t)w2 >= sizeof moved) return 0;
-    (void)unlink(moved);
-    const int fd = open(probe, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
-    if (fd < 0) return errno == EEXIST ? (unlink(probe) == 0) : 0;
-    const ssize_t n = write(fd, "1", 1);
-    const int c = close(fd);
-    const int r = rename(probe, moved);
-    const int u = unlink(r == 0 ? moved : probe);
-    return n == 1 && c == 0 && r == 0 && u == 0;
-}
-// The second parent for a sandboxed process: <user temp dir>/TemporaryItems/ - the one place Chromium's GPU sandbox (sandbox/policy/mac/gpu.sb)
-// lets a GPU process create, write and unlink files. out gets "<temp>/TemporaryItems/" (with the slash); 0 when temp is empty or too long.
-static inline size_t n48x_sandbox_cache_base(char *out, size_t n, const char *userTempDir) {
-    if (!out || !n || !userTempDir || !userTempDir[0]) return 0;
-    const size_t dl = strlen(userTempDir);
-    const int w = snprintf(out, n, "%s%sTemporaryItems/", userTempDir, userTempDir[dl - 1] == '/' ? "" : "/");
-    return (w > 0 && (size_t)w < n) ? (size_t)w : 0;
-}
+// <userCacheDir>/com.navi48.xlate-v2  (userCacheDir is confstr(_CS_DARWIN_USER_CACHE_DIR), which ends with '/')
+#include "n48_xlate_paths.inc"
 
 // ======================================================================================================================================================================
-// 4. Size caps (section 1.5)
+// 5. The crash-marker state machine (section 1.7) — per-key <sha>.lock + flock, unique attempt tokens, backoff, and quarantine-preserving reverify
 // ======================================================================================================================================================================
-static inline int n48x_air_size_ok(size_t n) { return n >= 4 && n <= N48X_MAX_AIR; }
-static inline int n48x_ll_size_ok(size_t n)  { return n >= 1 && n <= N48X_MAX_LL; }
-static inline int n48x_spv_size_ok(size_t n) { return n >= 20 && (n & 3u) == 0 && n <= N48X_MAX_SPV; }
-static inline int n48x_meta_size_ok(size_t n) { return n >= 2 && n <= N48X_MAX_META; }
-
-// ======================================================================================================================================================================
-// 5. The crash-marker state machine (section 1.7)
-// ======================================================================================================================================================================
-#define N48X_PL_TRANSLATE          0   // nothing is known against this sha: write the marker and translate
-#define N48X_PL_SKIP_CRASH         1   // <sha>.crash: a translation of this sha killed a process before; never again under this key
+#define N48X_PL_TRANSLATE          0   // nothing is known against this sha (or backoff elapsed): claim .inflight and translate
+#define N48X_PL_SKIP_CRASH         1   // <sha>.crash: automatic retries stopped under this key
 #define N48X_PL_SKIP_FAIL          2   // <sha>.fail: the translator refused it before
-#define N48X_PL_SKIP_LIVE          3   // <sha>.inflight of a live process
-#define N48X_PL_PROMOTE_THEN_SKIP  4   // <sha>.inflight of a DEAD process: the first one becomes <sha>.retry (translated once more), a second one <sha>.crash (skipped)
+#define N48X_PL_SKIP_LIVE          3   // <sha>.inflight is held by a live process right now
+#define N48X_PL_PROMOTE_THEN_SKIP  4   // <sha>.inflight of a DEAD process reached the 3rd termination (or legacy .retry) -> promoted to <sha>.crash
+#define N48X_PL_SKIP_BACKOFF       5   // temporary retry backoff active (first/second dead marker discovery, active window, or truncated/half-written marker)
+
+#define N48X_MARKER_BUF            512
+#define N48X_TOK_MAX               192
+#define N48X_ACTIVE_SLOTS          32
+#define N48X_KLOCK_SLOTS           64
+#define N48X_BACKOFF_1_SEC         5LL
+#define N48X_BACKOFF_2_SEC         30LL
+#define N48X_CRASH_MSG_3TOK        "stopped automatic retries after 3 unexplained terminations under this key"
+#define N48X_CRASH_MSG_LEGACY      "stopped automatic retries: legacy retry marker without token count"
+
+typedef struct {
+    int used;
+    int fd;
+    int ver_fd;
+    pid_t owner_pid;
+    char dir[N48X_PATH_MAX];
+    char sha[65];
+    char tok[N48X_TOK_MAX];
+} n48x_active_marker_t;
+
+typedef struct {
+    int used;
+    pid_t owner_pid;
+    int key_fd;
+    int ver_fd;
+} n48x_klock_slot_t;
+
+typedef struct {
+    pthread_mutex_t mu;
+    int hooks_registered;
+    uint64_t seq;
+    uint64_t proc_start_ns;
+    int use_test_clock;
+    int64_t test_now_sec;
+    void (*rv_hook)(int stage, void *ctx);
+    void *rv_hook_ctx;
+    n48x_active_marker_t slots[N48X_ACTIVE_SLOTS];
+    n48x_klock_slot_t klocks[N48X_KLOCK_SLOTS];
+    pthread_mutex_t trim_mu;
+    char trim_dir[N48X_PATH_MAX];
+    uint64_t trim_total;
+    uint64_t trim_ops;
+    int trim_valid;
+    _Atomic uint64_t trim_readdirs;
+} n48x_proc_state_t;
+
+#define N48X_PROC_STATE_INIT { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, NULL, NULL, { { 0 } }, { { 0 } }, PTHREAD_MUTEX_INITIALIZER, { 0 }, 0, 0, 0, 0 }
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Pipelines.m */
+N48_SHARED extern n48x_proc_state_t n48x_pstate;
+N48_SHARED extern _Atomic uint64_t n48x_test_publish_readdirs;
+#else
+static n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;
+static _Atomic uint64_t n48x_test_publish_readdirs = 0;
+#endif
+
+static inline void n48x_test_set_clock(int64_t nowSec) {
+    pthread_mutex_lock(&n48x_pstate.mu);
+    n48x_pstate.use_test_clock = 1;
+    n48x_pstate.test_now_sec = nowSec;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+}
+static inline void n48x_test_clear_clock(void) {
+    pthread_mutex_lock(&n48x_pstate.mu);
+    n48x_pstate.use_test_clock = 0;
+    n48x_pstate.test_now_sec = 0;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+}
+static inline int64_t n48x_now_sec(void) {
+    pthread_mutex_lock(&n48x_pstate.mu);
+    const int use = n48x_pstate.use_test_clock;
+    const int64_t tv = n48x_pstate.test_now_sec;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (use) return tv;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) return (int64_t)ts.tv_sec;
+    return (int64_t)time(NULL);
+}
+
 static inline int n48x_plan(int hasCrash, int hasFail, int hasInflight, int inflightAlive) {
     if (hasCrash) return N48X_PL_SKIP_CRASH;
     if (hasInflight) return inflightAlive ? N48X_PL_SKIP_LIVE : N48X_PL_PROMOTE_THEN_SKIP;
@@ -320,52 +312,1163 @@ static inline int n48x_pid_alive(long pid) {
     return errno == EPERM;   // exists, not ours
 }
 static inline int n48x_exists(const char *path) { struct stat st; return lstat(path, &st) == 0; }
-// Reads the pid out of a marker; -1 when the file is unreadable or holds no number (a marker nobody can vouch for counts as DEAD: the translation that wrote it cannot be known to be running).
-static inline long n48x_marker_pid(const char *path) {
-    char b[32]; const int fd = open(path, O_RDONLY | O_NOFOLLOW);
-    if (fd < 0) return -1;
-    const ssize_t n = read(fd, b, sizeof b - 1);
-    close(fd);
-    if (n <= 0) return -1;
-    b[n] = 0;
-    char *e = NULL; const long v = strtol(b, &e, 10);
-    return (e && e != b) ? v : -1;
-}
-// One sha's state in dir -> plan. Promotes a dead marker to .crash (rename, no link followed: both names are ours in a directory we own).
-static inline int n48x_probe(const char *dir, const char *sha) {
-    char crash[N48X_PATH_MAX], fail[N48X_PATH_MAX], infl[N48X_PATH_MAX];
-    if (!n48x_file_path(crash, sizeof crash, dir, sha, N48X_EXT_CRASH) || !n48x_file_path(fail, sizeof fail, dir, sha, N48X_EXT_FAIL) || !n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) return N48X_PL_SKIP_CRASH;   // unusable names: never translate
-    const int hasInfl = n48x_exists(infl);
-    const int alive = hasInfl ? n48x_pid_alive(n48x_marker_pid(infl)) : 0;
-    const int plan = n48x_plan(n48x_exists(crash), n48x_exists(fail), hasInfl, alive);
-    if (plan == N48X_PL_PROMOTE_THEN_SKIP) {
-        // The FIRST leftover marker of a sha is not proof of a crash: a game that is quit or killed while it translates
-        // leaves one too (found in Rise of the Tomb Raider: two shaders stayed on the magenta fallback for good after the game had been killed
-        // during loading: coloured rectangles in the picture). It becomes <sha>.retry and the sha is translated once more; a second leftover
-        // marker of the same sha becomes <sha>.crash as before.
-        char retry[N48X_PATH_MAX];
-        if (n48x_file_path(retry, sizeof retry, dir, sha, N48X_EXT_RETRY) && !n48x_exists(retry) && rename(infl, retry) == 0) return N48X_PL_TRANSLATE;
-        if (rename(infl, crash) != 0) (void)unlink(infl);
+static inline int n48x_is_reg_file(const char *path) { struct stat st; return lstat(path, &st) == 0 && S_ISREG(st.st_mode); }
+
+static inline void n48x_atfork_child(void);
+static inline void n48x_atexit_cleanup(void);
+static inline void n48x_ensure_hooks(void) {
+    pthread_mutex_lock(&n48x_pstate.mu);
+    if (!n48x_pstate.hooks_registered) {
+        n48x_pstate.hooks_registered = 1;
+        (void)pthread_atfork(NULL, NULL, n48x_atfork_child);
+        (void)atexit(n48x_atexit_cleanup);
     }
-    return plan;
+    pthread_mutex_unlock(&n48x_pstate.mu);
 }
-// Creates <sha>.inflight with O_EXCL (mode 0600) holding the pid. 0 = created, 1 = already exists, -1 = error.
-static inline int n48x_marker_create(const char *dir, const char *sha) {
-    char infl[N48X_PATH_MAX];
-    if (!n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) return -1;
-    const int fd = open(infl, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (fd < 0) return errno == EEXIST ? 1 : -1;
-    char b[32]; const int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
-    const ssize_t w = write(fd, b, (size_t)n);
-    const int c = close(fd);
-    if (w != n || c != 0) { (void)unlink(infl); return -1; }
+static inline int n48x_klock_track(int key_fd, int ver_fd) {
+    if (ver_fd < 0) return 0;
+    const pid_t me = getpid();
+    int stale_ver_fd = -1;
+    int ok = 0;
+    pthread_mutex_lock(&n48x_pstate.mu);
+    int freeIdx = -1;
+    for (size_t i = 0; i < N48X_KLOCK_SLOTS; i++) {
+        if (n48x_pstate.klocks[i].used && n48x_pstate.klocks[i].owner_pid == me && n48x_pstate.klocks[i].key_fd == key_fd) {
+            stale_ver_fd = n48x_pstate.klocks[i].ver_fd;
+            n48x_pstate.klocks[i].ver_fd = ver_fd;
+            ok = 1;
+            break;
+        }
+        if (!n48x_pstate.klocks[i].used && freeIdx < 0) freeIdx = (int)i;
+    }
+    if (!ok && freeIdx >= 0) {
+        n48x_pstate.klocks[freeIdx].used = 1;
+        n48x_pstate.klocks[freeIdx].owner_pid = me;
+        n48x_pstate.klocks[freeIdx].key_fd = key_fd;
+        n48x_pstate.klocks[freeIdx].ver_fd = ver_fd;
+        ok = 1;
+    }
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (stale_ver_fd >= 0) n48x_ver_unlock(stale_ver_fd);
+    return ok ? 0 : -1;
+}
+static inline int n48x_klock_untrack(int key_fd) {
+    const pid_t me = getpid();
+    int ver_fd = -1;
+    pthread_mutex_lock(&n48x_pstate.mu);
+    for (size_t i = 0; i < N48X_KLOCK_SLOTS; i++) {
+        if (n48x_pstate.klocks[i].used && n48x_pstate.klocks[i].owner_pid == me && n48x_pstate.klocks[i].key_fd == key_fd) {
+            ver_fd = n48x_pstate.klocks[i].ver_fd;
+            n48x_pstate.klocks[i].used = 0;
+            n48x_pstate.klocks[i].key_fd = -1;
+            n48x_pstate.klocks[i].ver_fd = -1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    return ver_fd;
+}
+
+// Two-level lock acquisition (STRICT lock order: Level 1 <parent>/.ver-locks/<ver>.lock LOCK_SH -> Level 2 <dir>/<sha>.lock LOCK_EX/LOCK_SH).
+// Includes fstat(fd) vs lstat(path) + st_nlink > 0 inode-identity verification loop so an unlinked lock file is never silently treated as live.
+static inline int n48x_key_lock_mode(const char *dir, const char *sha, int shared, int timeoutMs) {
+    char canonDir[N48X_PATH_MAX];
+    const char *useDir = dir;
+    int haveCanon = 0;
+    if (n48x_canonical_dir(dir, canonDir)) {
+        useDir = canonDir;
+        haveCanon = 1;
+    } else if (errno != ENOENT) {
+        return -1;
+    }
+    char lp[N48X_PATH_MAX];
+    if (!n48x_file_path(lp, sizeof lp, useDir, sha, N48X_EXT_LOCK)) { errno = EINVAL; return -1; }
+    n48x_ensure_hooks();
+    int ver_fd = -1;
+    char vpar[N48X_PATH_MAX], vkey[17];
+    const int hasVer = haveCanon ? n48x_split_canonical_ver_path(canonDir, vpar, vkey)
+                                 : n48x_split_ver_dir(useDir, vpar, vkey);
+    if (hasVer) {
+        ver_fd = n48x_ver_lock_acquire(vpar, vkey, 0, timeoutMs);
+        if (ver_fd < 0) return -1;
+    }
+    for (int attempt = 0; attempt < 32; attempt++) {
+        int fd = open(lp, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0 && errno == ENOENT && n48x_mkdir_checked(useDir) == 0)
+            fd = open(lp, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            const int e = errno;
+            n48x_ver_unlock(ver_fd);
+            errno = e;
+            return -1;
+        }
+        struct stat fst, lst;
+        if (fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) {
+            close(fd);
+            n48x_ver_unlock(ver_fd);
+            errno = EINVAL;
+            return -1;
+        }
+        if (n48x_flock_bounded(fd, shared ? LOCK_SH : LOCK_EX, timeoutMs) != 0) {
+            const int e = errno;
+            close(fd);
+            n48x_ver_unlock(ver_fd);
+            errno = e;
+            return -1;
+        }
+        if (fstat(fd, &fst) == 0 && fst.st_nlink > 0 &&
+            lstat(lp, &lst) == 0 && S_ISREG(lst.st_mode) &&
+            fst.st_dev == lst.st_dev && fst.st_ino == lst.st_ino) {
+            if (n48x_klock_track(fd, ver_fd) != 0) {
+                (void)flock(fd, LOCK_UN);
+                close(fd);
+                n48x_ver_unlock(ver_fd);
+                errno = EMFILE;
+                return -1;
+            }
+            return fd;
+        }
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+    }
+    n48x_ver_unlock(ver_fd);
+    errno = EAGAIN;
+    return -1;
+}
+// Persistent per-key mutex (<dir>/<sha>.lock): acquires Level-1 version LOCK_SH then Level-2 flock(LOCK_EX) with inode verification.
+static inline int n48x_key_lock(const char *dir, const char *sha) {
+    return n48x_key_lock_mode(dir, sha, 0, -1);
+}
+static inline int n48x_key_lock_sh(const char *dir, const char *sha) {
+    return n48x_key_lock_mode(dir, sha, 1, -1);
+}
+static inline int n48x_key_lock_timed(const char *dir, const char *sha, int shared, int timeoutMs) {
+    return n48x_key_lock_mode(dir, sha, shared, timeoutMs);
+}
+static inline void n48x_key_unlock(int fd) {
+    if (fd >= 0) {
+        const int ver_fd = n48x_klock_untrack(fd);
+        (void)flock(fd, LOCK_UN);
+        (void)close(fd);
+        n48x_ver_unlock(ver_fd);
+    }
+}
+
+// Reads a single '\n'-terminated record into buf (>= 256 B) with full truncation and embedded-NUL detection.
+// Returns 0 on valid single-line record (trailing '\n' stripped), -1 on I/O error, -2 on empty (0 B), -3 on truncation / missing '\n' / extra lines.
+static inline int n48x_read_line_strict(int fd, char buf[N48X_MARKER_BUF], size_t *outLen) {
+    if (outLen) *outLen = 0;
+    size_t got = 0;
+    while (got < N48X_MARKER_BUF) {
+        const ssize_t r = pread(fd, buf + got, N48X_MARKER_BUF - got, (off_t)got);
+        if (r < 0) { if (errno == EINTR) continue; return -1; }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    if (got == 0) { buf[0] = 0; return -2; }
+    if (got >= N48X_MARKER_BUF) { buf[N48X_MARKER_BUF - 1] = 0; return -3; }   // filled entire buffer: truncated
+    if (buf[got - 1] != '\n') { buf[got] = 0; return -3; }                     // missing trailing newline: half-written / truncated
+    for (size_t i = 0; i < got - 1; i++) {
+        if (buf[i] == '\0' || buf[i] == '\n' || buf[i] == '\r') { buf[got - 1] = 0; return -3; }
+    }
+    buf[got - 1] = 0;
+    if (outLen) *outLen = got - 1;
     return 0;
 }
-static inline void n48x_marker_remove(const char *dir, const char *sha) {
-    char infl[N48X_PATH_MAX];
-    if (n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) (void)unlink(infl);
+
+static inline int n48x_parse_pos_long(const char *s, const char **endOut, long *valOut) {
+    if (!s || s[0] < '1' || s[0] > '9') return 0;
+    errno = 0;
+    char *e = NULL;
+    const long v = strtol(s, &e, 10);
+    if (errno != 0 || !e || e == s || v <= 0 || v > 0x7fffffffL) return 0;
+    if (endOut) *endOut = e;
+    if (valOut) *valOut = v;
+    return 1;
 }
-// The first miss in a process: every leftover marker in dir whose process is dead becomes <sha>.retry (its first) or <sha>.crash (a second one). Returns how many were handled.
+static inline int n48x_parse_u64_dec(const char *s, const char **endOut, uint64_t *valOut, int allowZero) {
+    if (!s || s[0] < '0' || s[0] > '9') return 0;
+    if (!allowZero && s[0] == '0') return 0;
+    if (s[0] == '0' && s[1] >= '0' && s[1] <= '9') return 0;
+    errno = 0;
+    char *e = NULL;
+    const unsigned long long v = strtoull(s, &e, 10);
+    if (errno != 0 || !e || e == s) return 0;
+    if (!allowZero && v == 0) return 0;
+    if (endOut) *endOut = e;
+    if (valOut) *valOut = (uint64_t)v;
+    return 1;
+}
+// Validates v3 attempt token "<pid>:<start_ns>:<seq>".
+static inline int n48x_parse_v3_tok(const char *s, long *tokPidOut) {
+    if (!s) return 0;
+    const size_t l = strlen(s);
+    if (l < 5 || l >= N48X_TOK_MAX) return 0;
+    const char *p = s; long tpid = 0; uint64_t ns = 0, sq = 0;
+    if (!n48x_parse_pos_long(p, &p, &tpid) || *p != ':') return 0;
+    p++;
+    if (!n48x_parse_u64_dec(p, &p, &ns, 1) || *p != ':') return 0;
+    p++;
+    if (!n48x_parse_u64_dec(p, &p, &sq, 0) || *p != '\0') return 0;
+    if (tokPidOut) *tokPidOut = tpid;
+    return 1;
+}
+// Parses a single '\n'-stripped .inflight line: 2 = v3 "<pid> <pid>:<ns>:<seq>", 1 = legacy "<pid>", 0 = malformed.
+static inline int n48x_parse_inflight_line(const char *line, long *pidOut, char tokOut[N48X_TOK_MAX]) {
+    if (pidOut) *pidOut = -1;
+    if (tokOut) tokOut[0] = 0;
+    if (!line || !line[0]) return 0;
+    const char *p = NULL; long pid = 0;
+    if (!n48x_parse_pos_long(line, &p, &pid)) return 0;
+    if (*p == '\0') { if (pidOut) *pidOut = pid; return 1; }
+    if (*p != ' ') return 0;
+    const char *tok = p + 1; long tpid = 0;
+    if (!n48x_parse_v3_tok(tok, &tpid) || tpid != pid) return 0;
+    if (pidOut) *pidOut = pid;
+    if (tokOut) snprintf(tokOut, N48X_TOK_MAX, "%s", tok);
+    return 2;
+}
+
+// Reads the pid out of a marker (>= 256 B buffer + trailing '\n' truncation check); -1 when unreadable, truncated, or malformed.
+static inline long n48x_marker_pid(const char *path) {
+    char b[N48X_MARKER_BUF]; const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const int rr = n48x_read_line_strict(fd, b, NULL);
+    close(fd);
+    if (rr != 0) return -1;
+    long pid = -1;
+    const int kind = n48x_parse_inflight_line(b, &pid, NULL);
+    return (kind == 1 || kind == 2) ? pid : -1;
+}
+
+// Parses <sha>.retry: 0 = absent, 1 = valid v3 ("v3 <1|2> <backoff_until> <last_tok>\n"), 2 = legacy ("<pid>\n"), 3 = truncated/empty/corrupt, -1 = I/O error.
+static inline int n48x_parse_retry_file(const char *retryPath, int *triesOut, int64_t *untilOut, char lastTokOut[N48X_TOK_MAX], struct stat *stOut) {
+    if (triesOut) *triesOut = 0;
+    if (untilOut) *untilOut = 0;
+    if (lastTokOut) lastTokOut[0] = 0;
+    struct stat lst;
+    if (lstat(retryPath, &lst) != 0) return errno == ENOENT ? 0 : -1;
+    if (stOut) *stOut = lst;
+    if (!S_ISREG(lst.st_mode)) return 3;
+    const int fd = open(retryPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    struct stat fst;
+    if (fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) { close(fd); return 3; }
+    if (stOut) *stOut = fst;
+    char b[N48X_MARKER_BUF]; size_t len = 0;
+    const int rr = n48x_read_line_strict(fd, b, &len);
+    close(fd);
+    if (rr == -1) return -1;
+    if (rr < 0 || len == 0) return 3;   // empty or truncated / missing '\n'
+    if (strncmp(b, "v3 ", 3) == 0) {
+        const char *p = b + 3;
+        if ((p[0] != '1' && p[0] != '2') || p[1] != ' ') return 3;
+        const int tries = p[0] - '0';
+        p += 2;
+        uint64_t u = 0;
+        if (!n48x_parse_u64_dec(p, &p, &u, 1) || u > 0x7fffffffffffffffull || *p != ' ') return 3;
+        p++;
+        const size_t tl = strlen(p);
+        if (tl == 0 || tl >= N48X_TOK_MAX) return 3;
+        for (size_t i = 0; i < tl; i++) if ((unsigned char)p[i] <= ' ' || (unsigned char)p[i] > '~') return 3;
+        if (triesOut) *triesOut = tries;
+        if (untilOut) *untilOut = (int64_t)u;
+        if (lastTokOut) snprintf(lastTokOut, N48X_TOK_MAX, "%s", p);
+        return 1;
+    }
+    const char *ep = NULL; long lpid = 0;
+    if (n48x_parse_pos_long(b, &ep, &lpid) && *ep == '\0') return 2;   // legacy <pid>\n marker without token count
+    return 3;
+}
+
+static inline int n48x_write_atomic(const char *path, const void *data, size_t n);
+static inline uint8_t *n48x_slurp_reg(const char *path, size_t maxBytes, size_t *lenOut);
+static inline int n48x_meta_json_valid(const uint8_t *bytes, size_t len, char *why, size_t whyn);
+static inline void n48x_fire_rv_hook(int stage);
+
+static inline void n48x_sha256_hex(const void *data, size_t len, char out[65]) {
+    CC_SHA256_CTX c; CC_SHA256_Init(&c);
+    const uint8_t *p = (const uint8_t *)data;
+    size_t left = len;
+    while (left > 0) {
+        const CC_LONG chunk = left > 0x40000000u ? 0x40000000u : (CC_LONG)left;
+        CC_SHA256_Update(&c, p, chunk);
+        p += chunk; left -= (size_t)chunk;
+    }
+    uint8_t d[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_Final(d, &c);
+    n48x_hex(out, d, 32);
+}
+
+// Shared runtime-parity shader key helpers (used by BOTH Navi48CoreResources.m / Navi48Pipelines.m AND n48-reverify-one.c).
+static inline int n48x_compute_key_plain(const uint8_t *air, size_t airLen, char out[65]) {
+    if (out) out[0] = 0;
+    if (!out || !air || !n48x_air_size_ok(airLen)) return -1;
+    n48x_sha256_hex(air, airLen, out);
+    return 0;
+}
+static inline int n48x_air_needs_rsc(const uint8_t *air, size_t airLen) {
+    return (air && airLen >= 19 && memmem(air, airLen, "air.get_num_samples", 19) != NULL) ? 1 : 0;
+}
+// Exact Navi48CoreResources.m:n48_rsc_key rule:
+//   if sampleCount > 0 && n48x_air_needs_rsc(air, airLen) -> sha256("<plainSha>|rsc=<sampleCount>"), effectiveRsc = sampleCount
+//   else -> plainSha, effectiveRsc = 0
+static inline int n48x_compute_key_rsc(const char *plainSha, const uint8_t *air, size_t airLen,
+                                       uint32_t sampleCount, char out[65], uint32_t *effectiveRscOut) {
+    if (out) out[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (!out || !n48x_sha_ok(plainSha)) return -1;
+    if (!sampleCount || !n48x_air_needs_rsc(air, airLen)) {
+        memcpy(out, plainSha, 65);
+        return 0;
+    }
+    char buf[96];
+    const int n = snprintf(buf, sizeof buf, "%s|rsc=%u", plainSha, (unsigned)sampleCount);
+    if (n <= 0 || (size_t)n >= sizeof buf) return -1;
+    n48x_sha256_hex(buf, (size_t)n, out);
+    if (effectiveRscOut) *effectiveRscOut = sampleCount;
+    return 0;
+}
+
+typedef struct {
+    uint64_t gen;
+    char spv_sha[65];
+    char meta_sha[65];
+    uint64_t spv_len;
+    uint64_t meta_len;
+} n48x_pub_t;
+
+typedef struct {
+    uint64_t gen;          // >= 1 for .pub-manifested generation pair; 0 for verified legacy unversioned pair
+    uint8_t *spv;
+    size_t spvLen;
+    uint8_t *meta;
+    size_t metaLen;
+    int64_t mtimeNs;       // newest mtime across manifest + pair files
+} n48x_cache_pair_t;
+
+static inline void n48x_cache_pair_free(n48x_cache_pair_t *p) {
+    if (!p) return;
+    free(p->spv);
+    free(p->meta);
+    memset(p, 0, sizeof *p);
+}
+
+// Parses <sha>.pub ("v1 <gen> <spv_sha256> <meta_sha256> <spv_len> <meta_len>\n").
+// Returns 1 = valid, 0 = absent (ENOENT), -1 = corrupt/invalid/IO error.
+static inline int n48x_parse_pub_file(const char *pubPath, n48x_pub_t *out, struct stat *stOut) {
+    if (out) memset(out, 0, sizeof *out);
+    struct stat lst;
+    if (lstat(pubPath, &lst) != 0) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(lst.st_mode)) return -1;
+    const int fd = open(pubPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    struct stat fst;
+    if (fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) { close(fd); return -1; }
+    if (stOut) *stOut = fst;
+    char b[N48X_MARKER_BUF]; size_t len = 0;
+    const int rr = n48x_read_line_strict(fd, b, &len);
+    close(fd);
+    if (rr != 0 || len < 140 || strncmp(b, "v1 ", 3) != 0) return -1;
+    const char *p = b + 3;
+    uint64_t gen = 0, slen = 0, mlen = 0;
+    if (!n48x_parse_u64_dec(p, &p, &gen, 0) || *p != ' ') return -1;
+    p++;
+    if (strlen(p) < 65 + 65) return -1;
+    char ssha[65], msha[65];
+    memcpy(ssha, p, 64); ssha[64] = 0;
+    if (p[64] != ' ' || !n48x_sha_ok(ssha)) return -1;
+    p += 65;
+    memcpy(msha, p, 64); msha[64] = 0;
+    if (p[64] != ' ' || !n48x_sha_ok(msha)) return -1;
+    p += 65;
+    if (!n48x_parse_u64_dec(p, &p, &slen, 0) || *p != ' ') return -1;
+    p++;
+    if (!n48x_parse_u64_dec(p, &p, &mlen, 0) || *p != '\0') return -1;
+    if (!n48x_spv_size_ok((size_t)slen) || !n48x_meta_size_ok((size_t)mlen)) return -1;
+    if (out) {
+        out->gen = gen;
+        memcpy(out->spv_sha, ssha, 65);
+        memcpy(out->meta_sha, msha, 65);
+        out->spv_len = slen;
+        out->meta_len = mlen;
+    }
+    return 1;
+}
+
+static inline int64_t n48x_stat_mtime_ns(const struct stat *st) {
+    return (int64_t)st->st_mtimespec.tv_sec * 1000000000LL + (int64_t)st->st_mtimespec.tv_nsec;
+}
+
+// Unified same-generation atomic user-cache reader (CALLER ALREADY HOLDS <sha>.lock LOCK_SH or LOCK_EX!).
+// Checks .crash quarantine FIRST, then reads <sha>.pub and loads BOTH <sha>.g<gen>.meta.json and <sha>.g<gen>.spv
+// from the EXACT same generation, verifying lengths, SHA-256 digests, SPIR-V integrity, and .meta.json schema.
+// Falls back to legacy unversioned <sha>.meta.json + <sha>.spv ONLY when <sha>.pub is absent (never on corrupt .pub).
+static inline int n48x_user_cache_read_pair_locked(const char *dir, const char *sha, n48x_cache_pair_t *out, char *why, size_t whyn) {
+    if (out) memset(out, 0, sizeof *out);
+    if (why && whyn) why[0] = 0;
+    if (!dir || !dir[0] || !n48x_sha_ok(sha)) return N48X_READ_MISS;
+
+    char crashP[N48X_PATH_MAX], pubP[N48X_PATH_MAX];
+    if (!n48x_file_path(crashP, sizeof crashP, dir, sha, N48X_EXT_CRASH) ||
+        !n48x_file_path(pubP, sizeof pubP, dir, sha, N48X_EXT_PUB)) return N48X_READ_MISS;
+
+    struct stat cst;
+    if (lstat(crashP, &cst) == 0) {
+        if (why && whyn) snprintf(why, whyn, "entry is quarantined (.crash)");
+        return N48X_READ_QUARANTINED;
+    }
+
+    n48x_pub_t pub; struct stat pst;
+    const int pr = n48x_parse_pub_file(pubP, &pub, &pst);
+    if (pr < 0) {
+        if (why && whyn) snprintf(why, whyn, "corrupt .pub manifest");
+        return N48X_READ_CORRUPT;
+    }
+    if (pr == 1) {
+        char gMeta[N48X_PATH_MAX], gSpv[N48X_PATH_MAX];
+        if (!n48x_gen_file_path(gMeta, sizeof gMeta, dir, sha, pub.gen, N48X_EXT_META) ||
+            !n48x_gen_file_path(gSpv, sizeof gSpv, dir, sha, pub.gen, N48X_EXT_SPV)) return N48X_READ_CORRUPT;
+        struct stat mst, sst;
+        if (lstat(gMeta, &mst) != 0 || !S_ISREG(mst.st_mode) || (uint64_t)mst.st_size != pub.meta_len ||
+            lstat(gSpv, &sst) != 0 || !S_ISREG(sst.st_mode) || (uint64_t)sst.st_size != pub.spv_len) {
+            if (why && whyn) snprintf(why, whyn, "generation %llu pair missing or size mismatch", (unsigned long long)pub.gen);
+            return N48X_READ_CORRUPT;
+        }
+        size_t sl = 0, ml = 0;
+        uint8_t *spvBuf = n48x_slurp_reg(gSpv, N48X_MAX_SPV, &sl);
+        uint8_t *metaBuf = n48x_slurp_reg(gMeta, N48X_MAX_META, &ml);
+        if (!spvBuf || !metaBuf || sl != (size_t)pub.spv_len || ml != (size_t)pub.meta_len) {
+            free(spvBuf); free(metaBuf);
+            if (why && whyn) snprintf(why, whyn, "generation %llu pair read mismatch", (unsigned long long)pub.gen);
+            return N48X_READ_CORRUPT;
+        }
+        char spvHash[65], metaHash[65];
+        n48x_sha256_hex(spvBuf, sl, spvHash);
+        n48x_sha256_hex(metaBuf, ml, metaHash);
+        if (strcmp(spvHash, pub.spv_sha) != 0 || strcmp(metaHash, pub.meta_sha) != 0) {
+            free(spvBuf); free(metaBuf);
+            if (why && whyn) snprintf(why, whyn, "generation %llu SHA-256 integrity mismatch", (unsigned long long)pub.gen);
+            return N48X_READ_CORRUPT;
+        }
+        if (!n48_spv_valid(spvBuf, sl, why, whyn) || !n48x_meta_json_valid(metaBuf, ml, why, whyn)) {
+            free(spvBuf); free(metaBuf);
+            return N48X_READ_CORRUPT;
+        }
+        if (out) {
+            int64_t mt = n48x_stat_mtime_ns(&pst);
+            const int64_t smt = n48x_stat_mtime_ns(&sst), mmt = n48x_stat_mtime_ns(&mst);
+            if (smt > mt) mt = smt;
+            if (mmt > mt) mt = mmt;
+            out->gen = pub.gen;
+            out->spv = spvBuf; out->spvLen = sl;
+            out->meta = metaBuf; out->metaLen = ml;
+            out->mtimeNs = mt;
+        } else {
+            free(spvBuf); free(metaBuf);
+        }
+        return N48X_READ_OK;
+    }
+
+    // pr == 0: no .pub manifest -> accept ONLY a complete, validated legacy unversioned <sha>.meta.json + <sha>.spv pair (never a half-pair!).
+    char mp[N48X_PATH_MAX], sp[N48X_PATH_MAX]; struct stat mst, sst;
+    if (!n48x_file_path(mp, sizeof mp, dir, sha, N48X_EXT_META) || !n48x_file_path(sp, sizeof sp, dir, sha, N48X_EXT_SPV)) return N48X_READ_MISS;
+    const int hasM = (lstat(mp, &mst) == 0 && S_ISREG(mst.st_mode));
+    const int hasS = (lstat(sp, &sst) == 0 && S_ISREG(sst.st_mode));
+    if (!hasM || !hasS) return N48X_READ_MISS;
+    if (!n48x_meta_size_ok((size_t)mst.st_size) || !n48x_spv_size_ok((size_t)sst.st_size)) {
+        if (why && whyn) snprintf(why, whyn, "legacy pair outside size caps");
+        return N48X_READ_CORRUPT;
+    }
+    size_t sl = 0, ml = 0;
+    uint8_t *spvBuf = n48x_slurp_reg(sp, N48X_MAX_SPV, &sl);
+    uint8_t *metaBuf = n48x_slurp_reg(mp, N48X_MAX_META, &ml);
+    if (!spvBuf || !metaBuf || !n48_spv_valid(spvBuf, sl, why, whyn) || !n48x_meta_json_valid(metaBuf, ml, why, whyn)) {
+        free(spvBuf); free(metaBuf);
+        return N48X_READ_CORRUPT;
+    }
+    if (out) {
+        int64_t mt = n48x_stat_mtime_ns(&sst);
+        const int64_t mmt = n48x_stat_mtime_ns(&mst);
+        if (mmt > mt) mt = mmt;
+        out->gen = 0;
+        out->spv = spvBuf; out->spvLen = sl;
+        out->meta = metaBuf; out->metaLen = ml;
+        out->mtimeNs = mt;
+    } else {
+        free(spvBuf); free(metaBuf);
+    }
+    return N48X_READ_OK;
+}
+
+// Acquires Level-1 version LOCK_SH -> Level-2 <sha>.lock LOCK_SH with bounded timeoutMs and reads a complete same-gen pair atomically.
+static inline int n48x_user_cache_read_pair_timed(const char *dir, const char *sha, int timeoutMs, n48x_cache_pair_t *out, char *why, size_t whyn) {
+    if (out) memset(out, 0, sizeof *out);
+    if (why && whyn) why[0] = 0;
+    if (!dir || !dir[0] || !n48x_sha_ok(sha)) return N48X_READ_MISS;
+    if (n48xm_is(dir)) {
+        char sn[N48XM_NAME_MAX], mn[N48XM_NAME_MAX];
+        const void *sp = NULL, *mp = NULL; size_t sl = 0, ml = 0;
+        if (!n48xm_name(sn, sizeof sn, sha, N48X_EXT_SPV) || !n48xm_name(mn, sizeof mn, sha, N48X_EXT_META) ||
+            !n48xm_get(n48xm_shared(), sn, &sp, &sl) || !n48xm_get(n48xm_shared(), mn, &mp, &ml) || !sl || !ml)
+            return N48X_READ_MISS;
+        if (!n48_spv_valid((const uint8_t *)sp, sl, why, whyn) || !n48x_meta_json_valid((const uint8_t *)mp, ml, why, whyn))
+            return N48X_READ_CORRUPT;
+        if (out) {
+            uint8_t *sc = (uint8_t *)malloc(sl), *mc = (uint8_t *)malloc(ml);
+            if (!sc || !mc) { free(sc); free(mc); return N48X_READ_MISS; }
+            memcpy(sc, sp, sl); memcpy(mc, mp, ml);
+            out->gen = 1; out->spv = sc; out->spvLen = sl; out->meta = mc; out->metaLen = ml; out->mtimeNs = 1;
+        }
+        return N48X_READ_OK;
+    }
+    struct stat dst;
+    if (lstat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) || S_ISLNK(dst.st_mode)) return N48X_READ_MISS;
+    const int klock = n48x_key_lock_mode(dir, sha, 1, timeoutMs);
+    if (klock < 0) {
+        if (errno == EWOULDBLOCK || errno == EAGAIN || errno == ETIMEDOUT) {
+            if (why && whyn) snprintf(why, whyn, "user cache lock contended");
+            return N48X_READ_CONTENDED;
+        }
+        return N48X_READ_MISS;
+    }
+    const int rc = n48x_user_cache_read_pair_locked(dir, sha, out, why, whyn);
+    n48x_key_unlock(klock);
+    return rc;
+}
+static inline int n48x_user_cache_read_pair(const char *dir, const char *sha, n48x_cache_pair_t *out, char *why, size_t whyn) {
+    return n48x_user_cache_read_pair_timed(dir, sha, N48X_FG_LOCK_TIMEOUT_MS, out, why, whyn);
+}
+
+// Lightweight same-generation metadata probe for hot-swap polling / sync-wait on user cache (checks .crash absent + pair completeness under LOCK_SH).
+static inline int n48x_user_cache_probe_pair(const char *dir, const char *sha, int wantSpv, uint64_t *sizeOut, int64_t *mtimeNsOut) {
+    if (sizeOut) *sizeOut = 0;
+    if (mtimeNsOut) *mtimeNsOut = 0;
+    if (!dir || !dir[0] || !n48x_sha_ok(sha)) return 0;
+    if (n48xm_is(dir)) {
+        char sn[N48XM_NAME_MAX], mn[N48XM_NAME_MAX];
+        const void *sp = NULL, *mp = NULL; size_t sl = 0, ml = 0;
+        if (!n48xm_name(sn, sizeof sn, sha, N48X_EXT_SPV) || !n48xm_name(mn, sizeof mn, sha, N48X_EXT_META) ||
+            !n48xm_get(n48xm_shared(), sn, &sp, &sl) || !n48xm_get(n48xm_shared(), mn, &mp, &ml) || !sl || !ml) return 0;
+        if (sizeOut) *sizeOut = (uint64_t)(wantSpv ? sl : ml);
+        if (mtimeNsOut) *mtimeNsOut = 1;
+        return 1;
+    }
+    struct stat dst;
+    if (lstat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) || S_ISLNK(dst.st_mode)) return 0;
+    const int klock = n48x_key_lock_mode(dir, sha, 1, N48X_FG_LOCK_TIMEOUT_MS);
+    if (klock < 0) return 0;
+    int ok = 0;
+    char crashP[N48X_PATH_MAX], pubP[N48X_PATH_MAX]; struct stat cst;
+    if (n48x_file_path(crashP, sizeof crashP, dir, sha, N48X_EXT_CRASH) &&
+        n48x_file_path(pubP, sizeof pubP, dir, sha, N48X_EXT_PUB) &&
+        lstat(crashP, &cst) != 0) {
+        n48x_pub_t pub; struct stat pst;
+        const int pr = n48x_parse_pub_file(pubP, &pub, &pst);
+        if (pr == 1) {
+            char gm[N48X_PATH_MAX], gs[N48X_PATH_MAX]; struct stat mst, sst;
+            if (n48x_gen_file_path(gm, sizeof gm, dir, sha, pub.gen, N48X_EXT_META) &&
+                n48x_gen_file_path(gs, sizeof gs, dir, sha, pub.gen, N48X_EXT_SPV) &&
+                lstat(gm, &mst) == 0 && S_ISREG(mst.st_mode) && (uint64_t)mst.st_size == pub.meta_len &&
+                lstat(gs, &sst) == 0 && S_ISREG(sst.st_mode) && (uint64_t)sst.st_size == pub.spv_len) {
+                int64_t mt = n48x_stat_mtime_ns(&pst);
+                const int64_t smt = n48x_stat_mtime_ns(&sst), mmt = n48x_stat_mtime_ns(&mst);
+                if (smt > mt) mt = smt;
+                if (mmt > mt) mt = mmt;
+                if (sizeOut) *sizeOut = wantSpv ? pub.spv_len : pub.meta_len;
+                if (mtimeNsOut) *mtimeNsOut = mt;
+                ok = 1;
+            }
+        } else if (pr == 0) {
+            char mp[N48X_PATH_MAX], sp[N48X_PATH_MAX]; struct stat mst, sst;
+            if (n48x_file_path(mp, sizeof mp, dir, sha, N48X_EXT_META) &&
+                n48x_file_path(sp, sizeof sp, dir, sha, N48X_EXT_SPV) &&
+                lstat(mp, &mst) == 0 && S_ISREG(mst.st_mode) && n48x_meta_size_ok((size_t)mst.st_size) &&
+                lstat(sp, &sst) == 0 && S_ISREG(sst.st_mode) && n48x_spv_size_ok((size_t)sst.st_size)) {
+                int64_t mt = n48x_stat_mtime_ns(&sst);
+                const int64_t mmt = n48x_stat_mtime_ns(&mst);
+                if (mmt > mt) mt = mmt;
+                if (sizeOut) *sizeOut = (uint64_t)(wantSpv ? sst.st_size : mst.st_size);
+                if (mtimeNsOut) *mtimeNsOut = mt;
+                ok = 1;
+            }
+        }
+    }
+    n48x_key_unlock(klock);
+    return ok;
+}
+
+// True iff a complete, non-quarantined, valid pair is already landed in dir (caller ALREADY holds <sha>.lock!).
+static inline int n48x_pair_landed_locked(const char *dir, const char *sha) {
+    return n48x_user_cache_read_pair_locked(dir, sha, NULL, NULL, 0) == N48X_READ_OK;
+}
+// True iff a complete, non-quarantined, valid pair is already landed in dir (acquires LOCK_SH).
+static inline int n48x_pair_landed(const char *dir, const char *sha) {
+    return n48x_user_cache_read_pair_timed(dir, sha, -1, NULL, NULL, 0) == N48X_READ_OK;
+}
+
+static inline int n48x_parse_gen_suffix(const char *ext, uint64_t *genOut) {
+    if (genOut) *genOut = 0;
+    if (!ext || ext[0] != '.' || ext[1] != 'g') return 0;
+    const char *p = ext + 2;
+    uint64_t g = 0;
+    if (!n48x_parse_u64_dec(p, &p, &g, 0)) return 0;
+    if (strcmp(p, N48X_EXT_SPV) != 0 && strcmp(p, N48X_EXT_META) != 0) return 0;
+    if (genOut) *genOut = g;
+    return 1;
+}
+// O(1) direct regular-file unlink with exact byte accounting (ZERO readdir calls).
+static inline void n48x_unlink_reg_sized(const char *path, uint64_t *removedBytesAcc) {
+    struct stat st;
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        if (unlink(path) == 0 && removedBytesAcc) *removedBytesAcc += (uint64_t)st.st_size;
+    }
+}
+
+#define N48X_RV_STAGE_BEFORE_TRANSLATE    1
+#define N48X_RV_STAGE_MID_TRANSLATE       2
+#define N48X_RV_STAGE_PRE_PUBLISH         3
+#define N48X_RV_STAGE_AFTER_META          4
+#define N48X_RV_STAGE_AFTER_SPV           5
+#define N48X_RV_STAGE_BEFORE_UNQUARANTINE 6
+
+#ifdef N48X_TESTHOOKS
+#define N48X_HOOK_AFTER_GEN_META()  do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_GEN_META"); if (h_ && h_[0] == '1') _exit(81); } while (0)
+#define N48X_HOOK_AFTER_GEN_SPV()   do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_GEN_SPV"); if (h_ && h_[0] == '1') _exit(82); } while (0)
+#define N48X_HOOK_AFTER_PUB_SWAP()  do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_SPV"); if (h_ && h_[0] == '1') _exit(79); } while (0)
+#else
+#define N48X_HOOK_AFTER_GEN_META()  do { } while (0)
+#define N48X_HOOK_AFTER_GEN_SPV()   do { } while (0)
+#define N48X_HOOK_AFTER_PUB_SWAP()  do { } while (0)
+#endif
+
+static inline void n48x_retry_reset_locked(const char *dir, const char *sha);
+static inline void n48x_unlink_dead_inflight_locked(const char *inflPath);
+
+// O(1) unified atomic same-generation publisher (CALLER ALREADY HOLDS Level-1 version LOCK_SH -> Level-2 <sha>.lock LOCK_EX!).
+// Performs ZERO full-directory readdir scans and ZERO duplicate bare-file writes:
+//   1. Reads prev_gen and prev_pub_bytes directly from <sha>.pub in O(1).
+//   2. Refuses stale generation overwrite (when checkBaseGen != 0 && prev_gen > expectedBaseGen).
+//   3. Writes ONLY canonical <sha>.g<nextGen>.meta.json -> <sha>.g<nextGen>.spv -> atomic <sha>.pub.
+//   4. Lifts .crash (if liftQuarantine), clears .fail/.retry, and directly unlinks ONLY the exact previous
+//      generation pair <sha>.g<prev_gen>.{meta.json,spv} (and legacy bare <sha>.{meta.json,spv} once on upgrade).
+//   5. Reports exact net disk-byte delta (*deltaBytesOut = written_bytes - replaced_and_unlinked_bytes).
+// Rare crash-orphan .g<M>.* files from interrupted publishes are reclaimed by budgeted sweep during trim passes.
+static inline int n48x_publish_pair_locked_ex(const char *dir, const char *sha,
+                                              const uint8_t *meta, size_t metaLen,
+                                              const uint8_t *spv, size_t spvLen,
+                                              uint64_t expectedBaseGen, int checkBaseGen,
+                                              int liftQuarantine, int fireRvHooks,
+                                              uint64_t *genOut, int64_t *deltaBytesOut,
+                                              char *why, size_t whyn) {
+    if (genOut) *genOut = 0;
+    if (deltaBytesOut) *deltaBytesOut = 0;
+    if (!dir || !dir[0] || !n48x_sha_ok(sha) || !meta || !spv || !n48x_meta_size_ok(metaLen) || !n48x_spv_size_ok(spvLen)) {
+        if (why && whyn) snprintf(why, whyn, "invalid publish arguments or caps");
+        return N48X_E_IO;
+    }
+    if (!n48_spv_valid(spv, spvLen, why, whyn) || !n48x_meta_json_valid(meta, metaLen, why, whyn)) return N48X_E_REFUSED;
+
+    char crashP[N48X_PATH_MAX], failP[N48X_PATH_MAX], inflP[N48X_PATH_MAX], pubP[N48X_PATH_MAX], cMeta[N48X_PATH_MAX], cSpv[N48X_PATH_MAX];
+    if (!n48x_file_path(crashP, sizeof crashP, dir, sha, N48X_EXT_CRASH) ||
+        !n48x_file_path(failP, sizeof failP, dir, sha, N48X_EXT_FAIL) ||
+        !n48x_file_path(inflP, sizeof inflP, dir, sha, N48X_EXT_INFLIGHT) ||
+        !n48x_file_path(pubP, sizeof pubP, dir, sha, N48X_EXT_PUB) ||
+        !n48x_file_path(cMeta, sizeof cMeta, dir, sha, N48X_EXT_META) ||
+        !n48x_file_path(cSpv, sizeof cSpv, dir, sha, N48X_EXT_SPV)) return N48X_E_IO;
+
+    if (!liftQuarantine && n48x_exists(crashP)) {
+        if (why && whyn) snprintf(why, whyn, "stopped automatic retries for this shader under this key (.crash)");
+        return N48X_E_SKIP_CRASH;
+    }
+
+    // O(1) current-generation lookup directly from <sha>.pub (0 readdir calls).
+    n48x_pub_t curPub; struct stat curPubSt; memset(&curPubSt, 0, sizeof curPubSt);
+    const int pr = n48x_parse_pub_file(pubP, &curPub, &curPubSt);
+    uint64_t prevPubBytes = 0;
+    if (pr == 1) {
+        prevPubBytes = (uint64_t)curPubSt.st_size;
+    } else if (pr < 0) {
+        struct stat rawPst;
+        if (lstat(pubP, &rawPst) == 0 && S_ISREG(rawPst.st_mode)) prevPubBytes = (uint64_t)rawPst.st_size;
+    }
+    const uint64_t prevGen = (pr == 1) ? curPub.gen : 0;
+    if (checkBaseGen && prevGen > expectedBaseGen) {
+        if (why && whyn) snprintf(why, whyn, "stale generation: published gen %llu is newer than base gen %llu",
+                                  (unsigned long long)prevGen, (unsigned long long)expectedBaseGen);
+        return N48X_E_STALE_GEN;
+    }
+    const uint64_t nextGen = prevGen + 1ull;
+    if (nextGen == 0) return N48X_E_IO;
+
+    char gMeta[N48X_PATH_MAX], gSpv[N48X_PATH_MAX];
+    if (!n48x_gen_file_path(gMeta, sizeof gMeta, dir, sha, nextGen, N48X_EXT_META) ||
+        !n48x_gen_file_path(gSpv, sizeof gSpv, dir, sha, nextGen, N48X_EXT_SPV)) return N48X_E_IO;
+
+    // Account for any unpublished crash-orphan files at nextGen that atomic rename will replace (O(1) lstat).
+    uint64_t removedBytes = prevPubBytes;
+    {
+        struct stat ost;
+        if (lstat(gMeta, &ost) == 0 && S_ISREG(ost.st_mode)) removedBytes += (uint64_t)ost.st_size;
+        if (lstat(gSpv, &ost) == 0 && S_ISREG(ost.st_mode)) removedBytes += (uint64_t)ost.st_size;
+    }
+
+    char spvSha[65], metaSha[65];
+    n48x_sha256_hex(spv, spvLen, spvSha);
+    n48x_sha256_hex(meta, metaLen, metaSha);
+
+    if (n48x_write_atomic(gMeta, meta, metaLen) != 0) {
+        if (why && whyn) snprintf(why, whyn, "cannot write the meta file");
+        return N48X_E_IO;
+    }
+    N48X_HOOK_AFTER_GEN_META();
+    if (fireRvHooks) n48x_fire_rv_hook(N48X_RV_STAGE_AFTER_META);
+
+    if (n48x_write_atomic(gSpv, spv, spvLen) != 0) {
+        (void)unlink(gMeta);
+        if (why && whyn) snprintf(why, whyn, "cannot write the spv file");
+        return N48X_E_IO;
+    }
+    N48X_HOOK_AFTER_GEN_SPV();
+    if (fireRvHooks) n48x_fire_rv_hook(N48X_RV_STAGE_AFTER_SPV);
+
+    char pubLine[N48X_MARKER_BUF];
+    const int pl = snprintf(pubLine, sizeof pubLine, "v1 %llu %s %s %zu %zu\n",
+                            (unsigned long long)nextGen, spvSha, metaSha, spvLen, metaLen);
+    if (pl <= 0 || (size_t)pl >= sizeof pubLine || n48x_write_atomic(pubP, pubLine, (size_t)pl) != 0) {
+        (void)unlink(gSpv); (void)unlink(gMeta);
+        if (why && whyn) snprintf(why, whyn, "cannot publish generation manifest");
+        return N48X_E_IO;
+    }
+
+    if (fireRvHooks) n48x_fire_rv_hook(N48X_RV_STAGE_BEFORE_UNQUARANTINE);
+
+    // Commit complete under held LOCK_EX: lift quarantine (if reverify), clear .fail/.retry, and directly unlink ONLY
+    // the superseded generation files (plus legacy bare files once on upgrade) — ZERO readdir calls!
+    if (liftQuarantine) (void)unlink(crashP);
+    n48x_unlink_reg_sized(failP, &removedBytes);
+    if (!liftQuarantine) N48X_HOOK_AFTER_PUB_SWAP();
+    n48x_retry_reset_locked(dir, sha);
+    if (liftQuarantine) n48x_unlink_dead_inflight_locked(inflP);
+
+    if (prevGen > 0 && prevGen != nextGen) {
+        char oldMeta[N48X_PATH_MAX], oldSpv[N48X_PATH_MAX];
+        if (n48x_gen_file_path(oldMeta, sizeof oldMeta, dir, sha, prevGen, N48X_EXT_META))
+            n48x_unlink_reg_sized(oldMeta, &removedBytes);
+        if (n48x_gen_file_path(oldSpv, sizeof oldSpv, dir, sha, prevGen, N48X_EXT_SPV))
+            n48x_unlink_reg_sized(oldSpv, &removedBytes);
+    }
+    if (prevGen == 0 || liftQuarantine) {
+        n48x_unlink_reg_sized(cMeta, &removedBytes);
+        n48x_unlink_reg_sized(cSpv, &removedBytes);
+    }
+
+    const uint64_t writtenBytes = (uint64_t)metaLen + (uint64_t)spvLen + (uint64_t)pl;
+    if (deltaBytesOut) *deltaBytesOut = (int64_t)writtenBytes - (int64_t)removedBytes;
+    if (genOut) *genOut = nextGen;
+    return N48X_OK;
+}
+static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
+                                           const uint8_t *meta, size_t metaLen,
+                                           const uint8_t *spv, size_t spvLen,
+                                           uint64_t expectedBaseGen, int checkBaseGen,
+                                           int liftQuarantine, int fireRvHooks,
+                                           uint64_t *genOut, char *why, size_t whyn) {
+    return n48x_publish_pair_locked_ex(dir, sha, meta, metaLen, spv, spvLen,
+                                       expectedBaseGen, checkBaseGen, liftQuarantine, fireRvHooks,
+                                       genOut, NULL, why, whyn);
+}
+
+static inline void n48x_retry_reset_locked(const char *dir, const char *sha) {
+    char rp[N48X_PATH_MAX];
+    if (n48x_file_path(rp, sizeof rp, dir, sha, N48X_EXT_RETRY)) (void)unlink(rp);
+}
+static inline void n48x_unlink_dead_inflight_locked(const char *inflPath) {
+    struct stat st;
+    if (lstat(inflPath, &st) != 0 || !S_ISREG(st.st_mode)) return;
+    const int fd = open(inflPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        (void)unlink(inflPath);
+        (void)flock(fd, LOCK_UN);
+    }
+    close(fd);
+}
+
+#ifdef N48X_TESTHOOKS
+#define N48X_HOOK_AFTER_RETRY_WRITE() do { const char *h_ = getenv("N48X_TEST_SKIP_UNLINK_AFTER_RETRY"); if (h_ && h_[0] == '1') return N48X_PL_SKIP_BACKOFF; } while (0)
+#define N48X_HOOK_EMPTY_INFLIGHT()    do { const char *h_ = getenv("N48X_TEST_EXIT_EMPTY_INFLIGHT"); if (h_ && h_[0] == '1') _exit(78); } while (0)
+#else
+#define N48X_HOOK_AFTER_RETRY_WRITE() do { } while (0)
+#define N48X_HOOK_EMPTY_INFLIGHT()    do { } while (0)
+#endif
+
+// Re-reads disk state under held <sha>.lock and advances dead .inflight -> .retry (backoff) -> .crash idempotently.
+static inline int n48x_probe_locked(const char *dir, const char *sha, int *landedOut) {
+    if (landedOut) *landedOut = 0;
+    char crash[N48X_PATH_MAX], fail[N48X_PATH_MAX], infl[N48X_PATH_MAX], retry[N48X_PATH_MAX];
+    if (!n48x_file_path(crash, sizeof crash, dir, sha, N48X_EXT_CRASH) ||
+        !n48x_file_path(fail, sizeof fail, dir, sha, N48X_EXT_FAIL) ||
+        !n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT) ||
+        !n48x_file_path(retry, sizeof retry, dir, sha, N48X_EXT_RETRY)) return N48X_PL_SKIP_CRASH;
+
+    struct stat cst;
+    if (lstat(crash, &cst) == 0) {
+        if (S_ISREG(cst.st_mode)) {
+            n48x_unlink_dead_inflight_locked(infl);
+            (void)unlink(retry);
+        }
+        return N48X_PL_SKIP_CRASH;
+    }
+    if (n48x_pair_landed_locked(dir, sha)) {
+        if (landedOut) *landedOut = 1;
+        n48x_unlink_dead_inflight_locked(infl);
+        (void)unlink(retry);
+        (void)unlink(fail);   // keep .spv and .fail strictly distinct
+        return N48X_PL_TRANSLATE;
+    }
+
+    struct stat ist;
+    if (lstat(infl, &ist) == 0) {
+        if (!S_ISREG(ist.st_mode)) return N48X_PL_SKIP_BACKOFF;
+        const int lfd = open(infl, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (lfd < 0) return errno == ENOENT ? N48X_PL_TRANSLATE : N48X_PL_SKIP_BACKOFF;
+        if (flock(lfd, LOCK_EX | LOCK_NB) != 0) {
+            const int e = errno;
+            close(lfd);
+            return (e == EWOULDBLOCK || e == EAGAIN) ? N48X_PL_SKIP_LIVE : N48X_PL_SKIP_BACKOFF;
+        }
+        struct stat fst;
+        const int okStat = (fstat(lfd, &fst) == 0 && S_ISREG(fst.st_mode));
+        char ibuf[N48X_MARKER_BUF]; size_t ilen = 0;
+        const int irr = okStat ? n48x_read_line_strict(lfd, ibuf, &ilen) : -1;
+        (void)flock(lfd, LOCK_UN);
+        close(lfd);
+        if (!okStat || irr == -1) return N48X_PL_SKIP_BACKOFF;
+
+        long pid = -1;
+        char tok[N48X_TOK_MAX]; tok[0] = 0;
+        int ikind = (irr == 0) ? n48x_parse_inflight_line(ibuf, &pid, tok) : 0;
+        if (ikind == 1) {   // legacy "<pid>\n" without flock: check pid liveness
+            if (n48x_pid_alive(pid)) return N48X_PL_SKIP_LIVE;
+            snprintf(tok, sizeof tok, "legacy:%llu:%llu:%lld:%ld",
+                     (unsigned long long)fst.st_dev, (unsigned long long)fst.st_ino,
+                     (long long)fst.st_mtimespec.tv_sec, (long)fst.st_mtimespec.tv_nsec);
+        } else if (ikind == 0) {   // empty (0 B) or truncated / half-written / malformed .inflight whose writer holds no flock
+            snprintf(tok, sizeof tok, "incomplete:%llu:%llu:%lld:%lld:%ld",
+                     (unsigned long long)fst.st_dev, (unsigned long long)fst.st_ino, (long long)fst.st_size,
+                     (long long)fst.st_mtimespec.tv_sec, (long)fst.st_mtimespec.tv_nsec);
+        }
+        // ikind == 2: v3 "<pid> <tok>\n" ALWAYS holds flock while alive; acquiring flock above proves the holder died (immune to PID reuse).
+
+        // Re-check if .fail or .spv+.meta.json already landed right before termination: do not miscount as unexplained termination.
+        if (n48x_pair_landed_locked(dir, sha)) {
+            if (landedOut) *landedOut = 1;
+            (void)unlink(infl);
+            (void)unlink(retry);
+            (void)unlink(fail);
+            return N48X_PL_TRANSLATE;
+        }
+        struct stat flst;
+        if (lstat(fail, &flst) == 0) {
+            if (!S_ISREG(flst.st_mode)) return N48X_PL_SKIP_BACKOFF;
+            (void)unlink(infl);
+            (void)unlink(retry);
+            return N48X_PL_SKIP_FAIL;
+        }
+
+        int tries = 0; int64_t until = 0; char lastTok[N48X_TOK_MAX]; struct stat rst;
+        const int rkind = n48x_parse_retry_file(retry, &tries, &until, lastTok, &rst);
+        const int64_t now = n48x_now_sec();   // death_basis = first_claim_sec (never .inflight creation mtime)
+        char rbuf[N48X_MARKER_BUF];
+
+        if (rkind == -1) return N48X_PL_SKIP_BACKOFF;
+        if (rkind == 0) {
+            const int nw = snprintf(rbuf, sizeof rbuf, "v3 1 %lld %s\n", (long long)(now + N48X_BACKOFF_1_SEC), tok);
+            if (nw <= 0 || (size_t)nw >= sizeof rbuf || n48x_write_atomic(retry, rbuf, (size_t)nw) != 0) return N48X_PL_SKIP_BACKOFF;
+            N48X_HOOK_AFTER_RETRY_WRITE();
+            (void)unlink(infl);
+            return N48X_PL_SKIP_BACKOFF;
+        }
+        if (rkind == 1) {
+            if (strcmp(lastTok, tok) == 0) {   // idempotent replay: .retry was written before .inflight unlink completed
+                (void)unlink(infl);
+                return (now < until) ? N48X_PL_SKIP_BACKOFF : N48X_PL_TRANSLATE;
+            }
+            if (tries == 1) {
+                const int nw = snprintf(rbuf, sizeof rbuf, "v3 2 %lld %s\n", (long long)(now + N48X_BACKOFF_2_SEC), tok);
+                if (nw <= 0 || (size_t)nw >= sizeof rbuf || n48x_write_atomic(retry, rbuf, (size_t)nw) != 0) return N48X_PL_SKIP_BACKOFF;
+                N48X_HOOK_AFTER_RETRY_WRITE();
+                (void)unlink(infl);
+                return N48X_PL_SKIP_BACKOFF;
+            }
+            const int nw = snprintf(rbuf, sizeof rbuf, "%s\n", N48X_CRASH_MSG_3TOK);
+            if (nw > 0 && (size_t)nw < sizeof rbuf && n48x_write_atomic(crash, rbuf, (size_t)nw) == 0) {
+                (void)unlink(infl);
+                (void)unlink(retry);
+            }
+            return N48X_PL_PROMOTE_THEN_SKIP;
+        }
+        if (rkind == 2) {   // legacy headerless .retry lacks token count evidence: record distinct legacy reason
+            const int nw = snprintf(rbuf, sizeof rbuf, "%s\n", N48X_CRASH_MSG_LEGACY);
+            if (nw > 0 && (size_t)nw < sizeof rbuf && n48x_write_atomic(crash, rbuf, (size_t)nw) == 0) {
+                (void)unlink(infl);
+                (void)unlink(retry);
+            }
+            return N48X_PL_PROMOTE_THEN_SKIP;
+        }
+        // rkind == 3: truncated / half-written / corrupt .retry alongside dead .inflight -> temporary backoff, never unverified .crash
+        {
+            const int nw = snprintf(rbuf, sizeof rbuf, "v3 2 %lld %s\n", (long long)(now + N48X_BACKOFF_2_SEC), tok);
+            if (nw > 0 && (size_t)nw < sizeof rbuf && n48x_write_atomic(retry, rbuf, (size_t)nw) == 0) {
+                N48X_HOOK_AFTER_RETRY_WRITE();
+                (void)unlink(infl);
+            }
+            return N48X_PL_SKIP_BACKOFF;
+        }
+    }
+
+    struct stat flst;
+    if (lstat(fail, &flst) == 0) {
+        if (!S_ISREG(flst.st_mode)) return N48X_PL_SKIP_BACKOFF;
+        (void)unlink(retry);
+        return N48X_PL_SKIP_FAIL;
+    }
+
+    int tries = 0; int64_t until = 0; char lastTok[N48X_TOK_MAX]; struct stat rst;
+    const int rkind = n48x_parse_retry_file(retry, &tries, &until, lastTok, &rst);
+    if (rkind == -1) return N48X_PL_SKIP_BACKOFF;
+    if (rkind == 1) return (n48x_now_sec() < until) ? N48X_PL_SKIP_BACKOFF : N48X_PL_TRANSLATE;
+    if (rkind == 2) return N48X_PL_TRANSLATE;   // legacy .retry with no active .inflight: allow its retry
+    if (rkind == 3) {   // truncated / empty / malformed .retry -> temporary backoff with bounded self-heal
+        const int64_t now = n48x_now_sec();
+        char rbuf[N48X_MARKER_BUF];
+        const int nw = snprintf(rbuf, sizeof rbuf, "v3 2 %lld malformed:%llu:%llu:%lld:%lld:%ld\n",
+                                (long long)(now + N48X_BACKOFF_2_SEC),
+                                (unsigned long long)rst.st_dev, (unsigned long long)rst.st_ino, (long long)rst.st_size,
+                                (long long)rst.st_mtimespec.tv_sec, (long)rst.st_mtimespec.tv_nsec);
+        if (nw > 0 && (size_t)nw < sizeof rbuf) (void)n48x_write_atomic(retry, rbuf, (size_t)nw);
+        return N48X_PL_SKIP_BACKOFF;
+    }
+    return N48X_PL_TRANSLATE;
+}
+
+// One sha's state in dir -> plan under persistent <sha>.lock.
+static inline int n48x_probe(const char *dir, const char *sha) {
+    char crash[N48X_PATH_MAX], fail[N48X_PATH_MAX], infl[N48X_PATH_MAX];
+    if (!n48x_file_path(crash, sizeof crash, dir, sha, N48X_EXT_CRASH) ||
+        !n48x_file_path(fail, sizeof fail, dir, sha, N48X_EXT_FAIL) ||
+        !n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) return N48X_PL_SKIP_CRASH;   // unusable names: never translate
+    const int klock = n48x_key_lock(dir, sha);
+    if (klock < 0) return N48X_PL_SKIP_BACKOFF;
+    const int plan = n48x_probe_locked(dir, sha, NULL);
+    n48x_key_unlock(klock);
+    return plan;
+}
+
+static inline void n48x_cleanup_slot_token(const char *dir, const char *sha, const char *myTok, int fdToClose, int verFdToClose) {
+    const int klock = n48x_key_lock(dir, sha);
+    if (klock >= 0) {
+        char infl[N48X_PATH_MAX];
+        if (n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) {
+            const int rfd = open(infl, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (rfd >= 0) {
+                char b[N48X_MARKER_BUF], diskTok[N48X_TOK_MAX]; long pid = -1;
+                if (n48x_read_line_strict(rfd, b, NULL) == 0) {
+                    const int k = n48x_parse_inflight_line(b, &pid, diskTok);
+                    if (myTok && myTok[0]) {
+                        if (k == 2 && strcmp(diskTok, myTok) == 0) (void)unlink(infl);
+                    } else if (k == 1 && pid == (long)getpid()) {
+                        (void)unlink(infl);
+                    }
+                }
+                close(rfd);
+            }
+        }
+        if (fdToClose >= 0) { (void)flock(fdToClose, LOCK_UN); (void)close(fdToClose); fdToClose = -1; }
+        n48x_key_unlock(klock);
+    }
+    if (fdToClose >= 0) { (void)flock(fdToClose, LOCK_UN); (void)close(fdToClose); }
+    n48x_ver_unlock(verFdToClose);
+}
+
+static inline void n48x_atfork_child(void) {
+    pthread_mutex_init(&n48x_pstate.mu, NULL);
+    pthread_mutex_init(&n48x_pstate.trim_mu, NULL);
+    n48x_pstate.trim_dir[0] = 0;
+    n48x_pstate.trim_total = 0;
+    n48x_pstate.trim_ops = 0;
+    n48x_pstate.trim_valid = 0;
+    n48x_pstate.seq = 0;
+    n48x_pstate.proc_start_ns = 0;
+    for (size_t i = 0; i < N48X_ACTIVE_SLOTS; i++) {
+        if (n48x_pstate.slots[i].used) {
+            if (n48x_pstate.slots[i].fd >= 0) close(n48x_pstate.slots[i].fd);
+            if (n48x_pstate.slots[i].ver_fd >= 0) close(n48x_pstate.slots[i].ver_fd);
+        }
+        memset(&n48x_pstate.slots[i], 0, sizeof n48x_pstate.slots[i]);
+        n48x_pstate.slots[i].fd = -1;
+        n48x_pstate.slots[i].ver_fd = -1;
+    }
+    for (size_t i = 0; i < N48X_KLOCK_SLOTS; i++) {
+        if (n48x_pstate.klocks[i].used && n48x_pstate.klocks[i].ver_fd >= 0)
+            close(n48x_pstate.klocks[i].ver_fd);
+        memset(&n48x_pstate.klocks[i], 0, sizeof n48x_pstate.klocks[i]);
+        n48x_pstate.klocks[i].key_fd = -1;
+        n48x_pstate.klocks[i].ver_fd = -1;
+    }
+}
+static inline void n48x_atexit_cleanup(void) {
+    const pid_t me = getpid();
+    for (;;) {
+        n48x_active_marker_t snap; memset(&snap, 0, sizeof snap); snap.fd = -1; snap.ver_fd = -1;
+        int found = 0;
+        pthread_mutex_lock(&n48x_pstate.mu);
+        for (size_t i = 0; i < N48X_ACTIVE_SLOTS; i++) {
+            if (n48x_pstate.slots[i].used && n48x_pstate.slots[i].owner_pid == me) {
+                snap = n48x_pstate.slots[i];
+                n48x_pstate.slots[i].used = 0;
+                n48x_pstate.slots[i].fd = -1;
+                n48x_pstate.slots[i].ver_fd = -1;
+                found = 1;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&n48x_pstate.mu);
+        if (!found) break;
+        n48x_cleanup_slot_token(snap.dir, snap.sha, snap.tok, snap.fd, snap.ver_fd);
+    }
+}
+static inline void n48x_next_token(char out[N48X_TOK_MAX]) {
+    n48x_ensure_hooks();
+    pthread_mutex_lock(&n48x_pstate.mu);
+    if (n48x_pstate.proc_start_ns == 0) {
+        struct timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+            n48x_pstate.proc_start_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+        else
+            n48x_pstate.proc_start_ns = (uint64_t)time(NULL) * 1000000000ull + 1ull;
+        if (n48x_pstate.proc_start_ns == 0) n48x_pstate.proc_start_ns = 1ull;
+    }
+    const uint64_t sq = ++n48x_pstate.seq;
+    const uint64_t stns = n48x_pstate.proc_start_ns;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    snprintf(out, N48X_TOK_MAX, "%d:%llu:%llu", (int)getpid(), (unsigned long long)stns, (unsigned long long)sq);
+}
+
+// Atomically re-reads disk state under version LOCK_SH -> <sha>.lock LOCK_EX, creates <sha>.inflight (mode 0600) holding "<pid> <tok>\n",
+// retains flock(LOCK_EX|LOCK_NB) on .inflight AND retains enclosing version LOCK_SH while translating.
+// Returns: 0 = created, 1 = live holder already active, 2 = .spv+.meta.json already landed, 3 = SKIP_BACKOFF, 4 = SKIP_CRASH, 5 = SKIP_FAIL, -1 = error.
+static inline int n48x_marker_create_ex(const char *dir, const char *sha, char tokOut[N48X_TOK_MAX]) {
+    if (tokOut) tokOut[0] = 0;
+    char infl[N48X_PATH_MAX];
+    if (!n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) return -1;
+    int markerVerFd = -1;
+    char vpar[N48X_PATH_MAX], vkey[17];
+    if (n48x_split_ver_dir(dir, vpar, vkey)) {
+        markerVerFd = n48x_ver_lock_sh(vpar, vkey);
+        if (markerVerFd < 0) return -1;
+    }
+    const int klock = n48x_key_lock(dir, sha);
+    if (klock < 0) { n48x_ver_unlock(markerVerFd); return -1; }
+    int landed = 0;
+    const int plan = n48x_probe_locked(dir, sha, &landed);
+    if (landed) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return 2; }
+    if (plan == N48X_PL_SKIP_LIVE) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return 1; }
+    if (plan == N48X_PL_SKIP_BACKOFF) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return 3; }
+    if (plan == N48X_PL_SKIP_CRASH || plan == N48X_PL_PROMOTE_THEN_SKIP) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return 4; }
+    if (plan == N48X_PL_SKIP_FAIL) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return 5; }
+
+    char tok[N48X_TOK_MAX];
+    n48x_next_token(tok);
+    pthread_mutex_lock(&n48x_pstate.mu);
+    int slotIdx = -1;
+    for (size_t i = 0; i < N48X_ACTIVE_SLOTS; i++) if (!n48x_pstate.slots[i].used) { slotIdx = (int)i; break; }
+    if (slotIdx >= 0) {
+        n48x_pstate.slots[slotIdx].used = 1;
+        n48x_pstate.slots[slotIdx].fd = -1;
+        n48x_pstate.slots[slotIdx].ver_fd = -1;
+        n48x_pstate.slots[slotIdx].owner_pid = 0;
+    }
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (slotIdx < 0) { n48x_key_unlock(klock); n48x_ver_unlock(markerVerFd); return -1; }
+
+    int fd = open(infl, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0 && errno == ENOENT && n48x_mkdir_checked(dir) == 0)
+        fd = open(infl, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        const int e = errno;
+        pthread_mutex_lock(&n48x_pstate.mu); n48x_pstate.slots[slotIdx].used = 0; pthread_mutex_unlock(&n48x_pstate.mu);
+        n48x_key_unlock(klock);
+        n48x_ver_unlock(markerVerFd);
+        return e == EEXIST ? 1 : -1;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        (void)unlink(infl);
+        close(fd);
+        pthread_mutex_lock(&n48x_pstate.mu); n48x_pstate.slots[slotIdx].used = 0; pthread_mutex_unlock(&n48x_pstate.mu);
+        n48x_key_unlock(klock);
+        n48x_ver_unlock(markerVerFd);
+        return -1;
+    }
+    N48X_HOOK_EMPTY_INFLIGHT();
+    char b[N48X_MARKER_BUF];
+    const int n = snprintf(b, sizeof b, "%d %s\n", (int)getpid(), tok);
+    int ok = (n > 0 && (size_t)n < sizeof b);
+    size_t off = 0;
+    while (ok && off < (size_t)n) {
+        const ssize_t w = write(fd, b + off, (size_t)n - off);
+        if (w < 0) { if (errno == EINTR) continue; ok = 0; break; }
+        if (w == 0) { ok = 0; break; }
+        off += (size_t)w;
+    }
+    if (!ok) {
+        (void)unlink(infl);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        pthread_mutex_lock(&n48x_pstate.mu); n48x_pstate.slots[slotIdx].used = 0; pthread_mutex_unlock(&n48x_pstate.mu);
+        n48x_key_unlock(klock);
+        n48x_ver_unlock(markerVerFd);
+        return -1;
+    }
+    pthread_mutex_lock(&n48x_pstate.mu);
+    n48x_pstate.slots[slotIdx].fd = fd;
+    n48x_pstate.slots[slotIdx].ver_fd = markerVerFd;
+    n48x_pstate.slots[slotIdx].owner_pid = getpid();
+    snprintf(n48x_pstate.slots[slotIdx].dir, sizeof n48x_pstate.slots[slotIdx].dir, "%s", dir);
+    memcpy(n48x_pstate.slots[slotIdx].sha, sha, 65);
+    snprintf(n48x_pstate.slots[slotIdx].tok, sizeof n48x_pstate.slots[slotIdx].tok, "%s", tok);
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (tokOut) snprintf(tokOut, N48X_TOK_MAX, "%s", tok);
+    n48x_key_unlock(klock);
+    return 0;
+}
+static inline int n48x_marker_create(const char *dir, const char *sha) {
+    return n48x_marker_create_ex(dir, sha, NULL);
+}
+
+// Token-verified removal under <sha>.lock: never deletes a marker that another holder has already replaced.
+static inline void n48x_marker_remove(const char *dir, const char *sha) {
+    if (!dir || !n48x_sha_ok(sha)) return;
+    n48x_active_marker_t snap; memset(&snap, 0, sizeof snap); snap.fd = -1; snap.ver_fd = -1;
+    int found = 0;
+    const pid_t me = getpid();
+    pthread_mutex_lock(&n48x_pstate.mu);
+    for (size_t i = 0; i < N48X_ACTIVE_SLOTS; i++) {
+        if (n48x_pstate.slots[i].used && n48x_pstate.slots[i].owner_pid == me &&
+            strcmp(n48x_pstate.slots[i].sha, sha) == 0 && strcmp(n48x_pstate.slots[i].dir, dir) == 0) {
+            snap = n48x_pstate.slots[i];
+            n48x_pstate.slots[i].used = 0;
+            n48x_pstate.slots[i].fd = -1;
+            n48x_pstate.slots[i].ver_fd = -1;
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (found) n48x_cleanup_slot_token(dir, sha, snap.tok, snap.fd, snap.ver_fd);
+    else n48x_cleanup_slot_token(dir, sha, NULL, -1, -1);
+}
+// The first miss in a process: every leftover dead marker in dir enters backoff (.retry, not counted) or promotes to .crash (3rd token / legacy .retry, counted).
 static inline int n48x_sweep(const char *dir) {
     DIR *d = opendir(dir);
     if (!d) return 0;
@@ -409,15 +1512,27 @@ static inline size_t n48x_trim_select(const n48x_ent *e, size_t n, uint64_t capB
 }
 // Executes the trim on one cache directory. Plain files only (lstat); .crash / .inflight markers are never counted and never removed. Returns the number of shas removed.
 static inline int n48x_ent_cmp(const void *a, const void *b) { return memcmp(((const n48x_ent *)a)->sha, ((const n48x_ent *)b)->sha, 64); }
-// One pass over a cache directory: the bytes of its .meta.json / .spv / .fail files (the quantity the cap is about). No grouping.
+// True iff filename `nm` belongs to cache payload files counted/trimmed for a 64-hex sha (.spv, .meta.json, .fail, .pub, .g<N>.spv, .g<N>.meta.json).
+// Never matches .crash, .inflight, .retry, or .lock!
+static inline int n48x_trim_file_match(const char *nm, char shaOut[65]) {
+    const size_t l = strlen(nm);
+    if (l < 65 || nm[64] != '.') return 0;
+    const char *ext = nm + 64;
+    if (strcmp(ext, N48X_EXT_SPV) != 0 && strcmp(ext, N48X_EXT_META) != 0 &&
+        strcmp(ext, N48X_EXT_FAIL) != 0 && strcmp(ext, N48X_EXT_PUB) != 0 &&
+        !n48x_parse_gen_suffix(ext, NULL)) return 0;
+    char sha[65]; memcpy(sha, nm, 64); sha[64] = 0;
+    if (!n48x_sha_ok(sha)) return 0;
+    if (shaOut) memcpy(shaOut, sha, 65);
+    return 1;
+}
+// One pass over a cache directory: the bytes of its payload files (the quantity the cap is about). No grouping.
 static inline uint64_t n48x_dir_bytes(const char *dir) {
     DIR *d = opendir(dir); if (!d) return 0;
     uint64_t total = 0; struct dirent *de;
     while ((de = readdir(d)) != NULL) {
-        const char *nm = de->d_name; const size_t l = strlen(nm);
-        if (l < 65 || nm[64] != '.') continue;
-        const char *ext = nm + 64;
-        if (strcmp(ext, N48X_EXT_SPV) && strcmp(ext, N48X_EXT_META) && strcmp(ext, N48X_EXT_FAIL)) continue;
+        const char *nm = de->d_name;
+        if (!n48x_trim_file_match(nm, NULL)) continue;
         char p[N48X_PATH_MAX]; struct stat st;
         if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p || lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
         total += (uint64_t)st.st_size;
@@ -425,62 +1540,184 @@ static inline uint64_t n48x_dir_bytes(const char *dir) {
     closedir(d);
     return total;
 }
+typedef struct { char sha[65]; char name[128]; int64_t mtime; uint64_t bytes; } n48x_fent;
+typedef struct { size_t start, count; } n48x_fspan;
+static inline int n48x_fent_cmp(const void *a, const void *b) {
+    return memcmp(((const n48x_fent *)a)->sha, ((const n48x_fent *)b)->sha, 64);
+}
+// Single-pass O(N log N) LRU trim: ONE opendir/readdir total (ZERO per-key readdir scans during bulk eviction),
+// plus budgeted orphan-generation reclamation for non-evicted keys carrying leftover crash-orphan files.
 static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
     DIR *d = opendir(dir);
     if (!d) return 0;
-    size_t cap = 256, n = 0; n48x_ent *e = (n48x_ent *)malloc(cap * sizeof *e);
-    if (!e) { closedir(d); return 0; }
+    atomic_fetch_add(&n48x_pstate.trim_readdirs, 1);
+    size_t fcap = 256, nf = 0;
+    n48x_fent *files = (n48x_fent *)malloc(fcap * sizeof *files);
+    if (!files) { closedir(d); return 0; }
     struct dirent *de;
-    while ((de = readdir(d)) != NULL) {   // One entry per FILE first (was a linear search per file: 14000 shaders = 10^8 string compares, a second of CPU per trim)
-        const char *nm = de->d_name; const size_t l = strlen(nm);
-        if (l < 65 || nm[64] != '.') continue;
-        const char *ext = nm + 64;
-        if (strcmp(ext, N48X_EXT_SPV) && strcmp(ext, N48X_EXT_META) && strcmp(ext, N48X_EXT_FAIL)) continue;
-        char sha[65]; memcpy(sha, nm, 64); sha[64] = 0;
-        if (!n48x_sha_ok(sha)) continue;
+    while ((de = readdir(d)) != NULL) {
+        const char *nm = de->d_name;
+        const size_t nml = strlen(nm);
+        if (nml >= sizeof files[0].name) continue;
+        char sha[65];
+        if (!n48x_trim_file_match(nm, sha)) continue;
         char p[N48X_PATH_MAX]; struct stat st;
         if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p || lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (n == cap) { n48x_ent *g = (n48x_ent *)realloc(e, cap * 2 * sizeof *e); if (!g) break; e = g; cap *= 2; }
-        memcpy(e[n].sha, sha, 65); e[n].mtime = (int64_t)st.st_mtimespec.tv_sec; e[n].bytes = (uint64_t)st.st_size; n++;
+        if (nf == fcap) {
+            n48x_fent *g = (n48x_fent *)realloc(files, fcap * 2 * sizeof *files);
+            if (!g) break;
+            files = g; fcap *= 2;
+        }
+        memcpy(files[nf].sha, sha, 65);
+        memcpy(files[nf].name, nm, nml + 1);
+        files[nf].mtime = n48x_stat_mtime_ns(&st);
+        files[nf].bytes = (uint64_t)st.st_size;
+        nf++;
     }
     closedir(d);
-    if (n > 1) {   // then one entry per sha: sorted by name, neighbours merged (newest time, summed bytes)
-        qsort(e, n, sizeof *e, n48x_ent_cmp);
-        size_t m = 0;
-        for (size_t i = 1; i < n; i++) {
-            if (!memcmp(e[m].sha, e[i].sha, 64)) { if (e[i].mtime > e[m].mtime) e[m].mtime = e[i].mtime; e[m].bytes += e[i].bytes; }
-            else e[++m] = e[i];
+    if (nf == 0) { free(files); return 0; }
+
+    if (nf > 1) qsort(files, nf, sizeof *files, n48x_fent_cmp);
+
+    n48x_ent *e = (n48x_ent *)malloc(nf * sizeof *e);
+    n48x_fspan *sp = (n48x_fspan *)malloc(nf * sizeof *sp);
+    if (!e || !sp) { free(e); free(sp); free(files); return 0; }
+
+    size_t n = 0;
+    for (size_t i = 0; i < nf; ) {
+        size_t j = i + 1;
+        int64_t maxMt = files[i].mtime;
+        uint64_t sumB = files[i].bytes;
+        while (j < nf && memcmp(files[i].sha, files[j].sha, 64) == 0) {
+            if (files[j].mtime > maxMt) maxMt = files[j].mtime;
+            sumB += files[j].bytes;
+            j++;
         }
-        n = m + 1;
+        memcpy(e[n].sha, files[i].sha, 65);
+        e[n].mtime = maxMt;
+        e[n].bytes = sumB;
+        sp[n].start = i;
+        sp[n].count = j - i;
+        n++;
+        i = j;
     }
+
     unsigned char *del = (unsigned char *)calloc(n ? n : 1, 1);
     size_t removed = 0;
     if (del && n48x_trim_select(e, n, capBytes, del)) {
         for (size_t i = 0; i < n; i++) if (del[i]) {
-            static const char *const exts[] = { N48X_EXT_META, N48X_EXT_SPV, N48X_EXT_FAIL, N48X_EXT_VARY };
-            for (size_t x = 0; x < 4; x++) { char p[N48X_PATH_MAX]; struct stat st; if (n48x_file_path(p, sizeof p, dir, e[i].sha, exts[x]) && lstat(p, &st) == 0 && S_ISREG(st.st_mode)) (void)unlink(p); }
+            const int klock = n48x_key_lock_mode(dir, e[i].sha, 0, 0);   // non-blocking: skip active entries
+            if (klock < 0) continue;
+            // Read current .pub first (in case a newer generation landed between scan and lock), then unlink .pub first.
+            char pubP[N48X_PATH_MAX]; n48x_pub_t curPub; int hasCurPub = 0;
+            if (n48x_file_path(pubP, sizeof pubP, dir, e[i].sha, N48X_EXT_PUB)) {
+                hasCurPub = (n48x_parse_pub_file(pubP, &curPub, NULL) == 1);
+                n48x_unlink_reg_sized(pubP, NULL);
+            }
+            if (hasCurPub && curPub.gen > 0) {
+                char gp[N48X_PATH_MAX];
+                if (n48x_gen_file_path(gp, sizeof gp, dir, e[i].sha, curPub.gen, N48X_EXT_META)) n48x_unlink_reg_sized(gp, NULL);
+                if (n48x_gen_file_path(gp, sizeof gp, dir, e[i].sha, curPub.gen, N48X_EXT_SPV)) n48x_unlink_reg_sized(gp, NULL);
+            }
+            for (size_t k = 0; k < sp[i].count; k++) {
+                char fp[N48X_PATH_MAX];
+                if (snprintf(fp, sizeof fp, "%s/%s", dir, files[sp[i].start + k].name) < (int)sizeof fp)
+                    n48x_unlink_reg_sized(fp, NULL);
+            }
+            {
+                char vp[N48X_PATH_MAX];
+                if (n48x_file_path(vp, sizeof vp, dir, e[i].sha, N48X_EXT_VARY)) n48x_unlink_reg_sized(vp, NULL);
+            }
+            n48x_key_unlock(klock);
             removed++;
         }
     }
-    free(del); free(e);
+    // Budgeted crash-orphan / stale-gen reclamation for non-evicted keys (ZERO extra readdir calls).
+    size_t orphanBudget = N48X_ORPHAN_SWEEP_BUDGET;
+    for (size_t i = 0; i < n && orphanBudget > 0; i++) {
+        if ((del && del[i]) || sp[i].count <= 3) continue;
+        const int klock = n48x_key_lock_mode(dir, e[i].sha, 0, 0);
+        if (klock < 0) continue;
+        char pubP[N48X_PATH_MAX]; n48x_pub_t curPub;
+        if (n48x_file_path(pubP, sizeof pubP, dir, e[i].sha, N48X_EXT_PUB) &&
+            n48x_parse_pub_file(pubP, &curPub, NULL) == 1) {
+            for (size_t k = 0; k < sp[i].count && orphanBudget > 0; k++) {
+                const char *nm = files[sp[i].start + k].name;
+                const char *ext = nm + 64;
+                uint64_t fg = 0;
+                const int isStaleGen = n48x_parse_gen_suffix(ext, &fg) && fg != curPub.gen;
+                const int isStaleBare = (strcmp(ext, N48X_EXT_SPV) == 0 || strcmp(ext, N48X_EXT_META) == 0);
+                if (!isStaleGen && !isStaleBare) continue;
+                char fp[N48X_PATH_MAX];
+                if (snprintf(fp, sizeof fp, "%s/%s", dir, nm) < (int)sizeof fp) {
+                    n48x_unlink_reg_sized(fp, NULL);
+                    orphanBudget--;
+                }
+            }
+        }
+        n48x_key_unlock(klock);
+    }
+    free(del); free(sp); free(e); free(files);
     return removed;
 }
-// The trim after a translation, without scanning the directory every time. The directory's size is measured once per process
-// (and again after a trim), then kept up to date with the bytes each translation adds; the full trim runs only when that total is above
-// the cap. Before, every translated shader was followed by a scan of the whole directory (42000 files in Rise of the Tomb Raider's cache,
-// about a second on the single translation thread), so in a new scene the shaders waited behind the scans.
-static inline size_t n48x_trim_maybe(const char *dir, uint64_t capBytes, uint64_t addedBytes) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static char known[N48X_PATH_MAX]; static uint64_t total; static int valid;
+// Exact signed-delta byte accounting with periodic full-dir reconciliation (shared across bundle TUs via n48x_pstate).
+static inline size_t n48x_trim_maybe_delta(const char *dir, uint64_t capBytes, int64_t deltaBytes) {
     size_t removed = 0;
-    pthread_mutex_lock(&mu);
-    if (!valid || strcmp(known, dir) != 0) { total = n48x_dir_bytes(dir); snprintf(known, sizeof known, "%s", dir); valid = 1; }   // includes the files just written
-    else total += addedBytes;
-    if (total > capBytes) { removed = n48x_trim_dir(dir, capBytes); valid = 0; }
-    pthread_mutex_unlock(&mu);
+    pthread_mutex_lock(&n48x_pstate.trim_mu);
+    if (!n48x_pstate.trim_valid || strcmp(n48x_pstate.trim_dir, dir) != 0) {
+        n48x_pstate.trim_total = n48x_dir_bytes(dir);
+        snprintf(n48x_pstate.trim_dir, sizeof n48x_pstate.trim_dir, "%s", dir);
+        n48x_pstate.trim_valid = 1;
+        n48x_pstate.trim_ops = 0;
+    } else {
+        if (deltaBytes >= 0) {
+            n48x_pstate.trim_total += (uint64_t)deltaBytes;
+        } else {
+            const uint64_t dec = (uint64_t)(-(deltaBytes + 1)) + 1ull;
+            n48x_pstate.trim_total = (n48x_pstate.trim_total > dec) ? (n48x_pstate.trim_total - dec) : 0;
+        }
+        if (++n48x_pstate.trim_ops >= N48X_TRIM_RECONCILE_EVERY) {
+            n48x_pstate.trim_total = n48x_dir_bytes(dir);
+            n48x_pstate.trim_ops = 0;
+        }
+    }
+    if (n48x_pstate.trim_total > capBytes) {
+        removed = n48x_trim_dir(dir, capBytes);
+        n48x_pstate.trim_total = n48x_dir_bytes(dir);
+        n48x_pstate.trim_ops = 0;
+        n48x_pstate.trim_valid = 1;
+    }
+    pthread_mutex_unlock(&n48x_pstate.trim_mu);
     return removed;
+}
+static inline size_t n48x_trim_maybe(const char *dir, uint64_t capBytes, uint64_t addedBytes) {
+    const int64_t d = (addedBytes > (uint64_t)INT64_MAX) ? INT64_MAX : (int64_t)addedBytes;
+    return n48x_trim_maybe_delta(dir, capBytes, d);
+}
+static inline uint64_t n48x_test_trim_tracked_bytes(const char *dir) {
+    uint64_t out = 0;
+    pthread_mutex_lock(&n48x_pstate.trim_mu);
+    if (n48x_pstate.trim_valid && dir && strcmp(n48x_pstate.trim_dir, dir) == 0) out = n48x_pstate.trim_total;
+    pthread_mutex_unlock(&n48x_pstate.trim_mu);
+    return out;
 }
 // Modification time touched on a cache hit (the caller does it once per sha per process).
 static inline void n48x_touch(const char *path) { (void)utimes(path, NULL); }
+static inline void n48x_touch_entry(const char *dir, const char *sha) {
+    if (!dir || !dir[0] || n48xm_is(dir) || !n48x_sha_ok(sha)) return;
+    const int klock = n48x_key_lock_mode(dir, sha, 1, N48X_FG_LOCK_TIMEOUT_MS);
+    if (klock < 0) return;
+    char p[N48X_PATH_MAX];
+    n48x_pub_t pub;
+    if (n48x_file_path(p, sizeof p, dir, sha, N48X_EXT_PUB) && n48x_parse_pub_file(p, &pub, NULL) == 1) {
+        n48x_touch(p);
+        if (n48x_gen_file_path(p, sizeof p, dir, sha, pub.gen, N48X_EXT_SPV)) n48x_touch(p);
+        if (n48x_gen_file_path(p, sizeof p, dir, sha, pub.gen, N48X_EXT_META)) n48x_touch(p);
+    }
+    if (n48x_file_path(p, sizeof p, dir, sha, N48X_EXT_SPV)) n48x_touch(p);
+    if (n48x_file_path(p, sizeof p, dir, sha, N48X_EXT_META)) n48x_touch(p);
+    n48x_key_unlock(klock);
+}
 
 // ======================================================================================================================================================================
 // 7. Mach-O UUID of an image in memory (the translator library is read from its file; a loaded reader through dladdr)
@@ -536,7 +1773,14 @@ static inline int n48x_spawn(pthread_t *t, void *(*fn)(void *), void *arg, size_
 static inline int n48x_write_atomic(const char *path, const void *data, size_t n) {
     char tmp[N48X_PATH_MAX + 32];
     if (snprintf(tmp, sizeof tmp, "%s.tmp%d", path, (int)getpid()) >= (int)sizeof tmp) return -1;
-    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (fd < 0 && errno == ENOENT) {
+        const char *sl = strrchr(path, '/');
+        if (sl && sl > path && (size_t)(sl - path) < N48X_PATH_MAX) {
+            char pdir[N48X_PATH_MAX]; memcpy(pdir, path, (size_t)(sl - path)); pdir[sl - path] = 0;
+            if (n48x_mkdir_checked(pdir) == 0) fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+        }
+    }
     if (fd < 0) return -1;
     const char *p = (const char *)data; size_t left = n; int ok = 1;
     while (left) { const ssize_t w = write(fd, p, left); if (w <= 0) { ok = 0; break; } p += w; left -= (size_t)w; }
@@ -658,13 +1902,24 @@ static inline int n48x_spv_flattened(const uint8_t *spv, size_t bytes) {
 
 // ---- the crash-test hook: compiled in only with -DN48X_TESTHOOKS (test-xlate.c); the shipped bundle has none ----
 #ifdef N48X_TESTHOOKS
-#define N48X_HOOK_AFTER_MARKER() do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_MARKER"); if (h_ && h_[0] == '1') _exit(77); } while (0)
+#define N48X_HOOK_AFTER_MARKER()      do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_MARKER"); if (h_ && h_[0] == '1') _exit(77); } while (0)
+#define N48X_HOOK_AFTER_SPV_LANDED()  do { const char *h_ = getenv("N48X_TEST_EXIT_AFTER_SPV"); if (h_ && h_[0] == '1') _exit(79); } while (0)
 #else
-#define N48X_HOOK_AFTER_MARKER() do { } while (0)
+#define N48X_HOOK_AFTER_MARKER()      do { } while (0)
+#define N48X_HOOK_AFTER_SPV_LANDED()  do { } while (0)
 #endif
 
+static inline int n48x_clean_landed_markers(const char *dir, const char *sha) {
+    const int klock = n48x_key_lock(dir, sha);
+    if (klock < 0) return -1;
+    int landed = 0;
+    (void)n48x_probe_locked(dir, sha, &landed);
+    n48x_key_unlock(klock);
+    return landed ? 0 : -1;
+}
+
 // One translation, run on the worker (or directly by a test). Order matters and is pinned by test-xlate.c:
-//   caps -> plan against the markers -> write <sha>.inflight (O_EXCL) -> bitcode to text -> text cap -> translate -> caps -> .meta.json -> .spv -> remove the marker -> trim.
+//   caps -> plan against the markers -> write <sha>.inflight (under <sha>.lock + flock) -> bitcode to text -> text cap -> translate -> caps -> .meta.json -> .spv -> remove the marker -> trim.
 // A refusal (reader, translator, a cap) writes <sha>.fail; an I/O problem writes nothing. The marker is removed on every path that returns (a crash leaves it: that is the point).
 static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
@@ -679,30 +1934,41 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
         if (n48xm_name(mname, sizeof mname, sha, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), mname)) return N48X_OK;
         if (n48xm_name(mname, sizeof mname, sha, N48X_EXT_FAIL) && n48xm_has(n48xm_shared(), mname)) { n48x_set_err(err, errn, "the translator refused this shader before (in this process)%s", ""); return N48X_E_SKIP_FAIL; }
     } else
-    {   // P4 (build 16): a repeat of a translation that has already been installed (a caller that missed the running job by a hair) is answered, not run again: the .spv is written LAST, so its presence means the pair is complete
-        char done[N48X_PATH_MAX]; struct stat dst;
-        if (n48x_file_path(done, sizeof done, dir, sha, N48X_EXT_SPV) && lstat(done, &dst) == 0 && S_ISREG(dst.st_mode)) return N48X_OK;
+    {   // P4 (build 16): a repeat of an installed sha (with complete same-gen pair or legacy pair, no .crash) cleans any dead markers under <sha>.lock and returns early
+        char done[N48X_PATH_MAX], doneLeg[N48X_PATH_MAX], crashPre[N48X_PATH_MAX]; struct stat dst;
+        const int hasDone = (n48x_file_path(done, sizeof done, dir, sha, N48X_EXT_PUB) && lstat(done, &dst) == 0 && S_ISREG(dst.st_mode)) ||
+                            (n48x_file_path(doneLeg, sizeof doneLeg, dir, sha, N48X_EXT_SPV) && lstat(doneLeg, &dst) == 0);
+        if (n48x_file_path(crashPre, sizeof crashPre, dir, sha, N48X_EXT_CRASH) && !n48x_exists(crashPre) &&
+            hasDone && n48x_pair_landed(dir, sha) && n48x_clean_landed_markers(dir, sha) == 0 &&
+            S_ISREG(dst.st_mode)) return N48X_OK;
     }
     if (!mem) switch (n48x_probe(dir, sha)) {
-    case N48X_PL_SKIP_CRASH: case N48X_PL_PROMOTE_THEN_SKIP: n48x_set_err(err, errn, "a translation of this shader crashed a process before (.crash)%s", ""); return N48X_E_SKIP_CRASH;
-    case N48X_PL_SKIP_FAIL:  n48x_set_err(err, errn, "the translator refused this shader before (.fail)%s", ""); return N48X_E_SKIP_FAIL;
-    case N48X_PL_SKIP_LIVE:  n48x_set_err(err, errn, "another process is translating this shader%s", ""); return N48X_E_SKIP_LIVE;
+    case N48X_PL_SKIP_CRASH: case N48X_PL_PROMOTE_THEN_SKIP: n48x_set_err(err, errn, "stopped automatic retries for this shader under this key (.crash)%s", ""); return N48X_E_SKIP_CRASH;
+    case N48X_PL_SKIP_FAIL:    n48x_set_err(err, errn, "the translator refused this shader before (.fail)%s", ""); return N48X_E_SKIP_FAIL;
+    case N48X_PL_SKIP_LIVE:    n48x_set_err(err, errn, "another process is translating this shader%s", ""); return N48X_E_SKIP_LIVE;
+    case N48X_PL_SKIP_BACKOFF: n48x_set_err(err, errn, "automatic retry backoff is active for this shader%s", ""); return N48X_E_SKIP_BACKOFF;
     default: break;
     }
     const int mk = mem ? 0 : n48x_marker_create(dir, sha);
+    if (mk == 2) return N48X_OK;
     if (mk == 1) { n48x_set_err(err, errn, "another process is translating this shader%s", ""); return N48X_E_SKIP_LIVE; }
+    if (mk == 3) { n48x_set_err(err, errn, "automatic retry backoff is active for this shader%s", ""); return N48X_E_SKIP_BACKOFF; }
+    if (mk == 4) { n48x_set_err(err, errn, "stopped automatic retries for this shader under this key (.crash)%s", ""); return N48X_E_SKIP_CRASH; }
+    if (mk == 5) { n48x_set_err(err, errn, "the translator refused this shader before (.fail)%s", ""); return N48X_E_SKIP_FAIL; }
     if (mk != 0) { n48x_set_err(err, errn, "cannot create the crash marker%s", ""); return N48X_E_IO; }
     N48X_HOOK_AFTER_MARKER();
-    char path[N48X_PATH_MAX], failPath[N48X_PATH_MAX], why[512]; why[0] = 0;
+    char failPath[N48X_PATH_MAX], crashPath[N48X_PATH_MAX], why[512]; why[0] = 0;
     (void)n48x_file_path(failPath, sizeof failPath, dir, sha, N48X_EXT_FAIL);
+    (void)n48x_file_path(crashPath, sizeof crashPath, dir, sha, N48X_EXT_CRASH);
     char *text = NULL; size_t tl = 0; uint8_t *spv = NULL, *meta = NULL; size_t sl = 0, ml = 0; int rc = N48X_OK;
+    int64_t diskDelta = 0; int hasDiskDelta = 0;
     n48x_ldep_ll *dl = NULL; char **dtext = NULL; size_t ndt = 0;
     if (dp->air_to_text(dp->ctx, air, airLen, &text, &tl, why, sizeof why) != 0 || !text) { rc = N48X_E_READER; goto refused; }
     if (!n48x_ll_size_ok(tl)) { snprintf(why, sizeof why, "LLVM text of %zu bytes is outside the cap", tl); rc = N48X_E_CAP; goto refused; }
     if (nld) {   // build 18 (P3): every dependency goes through the SAME reader as the entry; the library then sanitises each one like the entry
         if (!dp->translate_linked || nld > N48X_MAX_DEPS || !ld) { snprintf(why, sizeof why, "linked translation unavailable or too many dependencies (%zu)", nld); rc = N48X_E_UNAVAILABLE; goto refused; }
         dl = (n48x_ldep_ll *)calloc(nld, sizeof *dl); dtext = (char **)calloc(nld, sizeof *dtext);
-        if (!dl || !dtext) { snprintf(why, sizeof why, "out of memory"); rc = N48X_E_IO; goto refused; }
+        if (!dl || !dtext) { snprintf(why, sizeof why, "out of memory"); rc = N48X_E_IO; goto done; }
         size_t tot = tl;
         for (size_t i = 0; i < nld; i++) {
             char *t = NULL; size_t l = 0;
@@ -753,30 +2019,56 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
         if (tr2 != 0) { rc = N48X_E_REFUSED; goto refused; }
     }
     if (!n48x_spv_size_ok(sl) || !n48x_meta_size_ok(ml)) { snprintf(why, sizeof why, "SPIR-V %zu bytes / meta %zu bytes outside the caps", sl, ml); rc = N48X_E_CAP; goto refused; }
-    {   // (B2) a module that would not pass the reader's check is never installed (a .fail records why instead)
+    {   // (B2) a module or meta that would not pass the reader's check is never installed (a .fail records why instead)
         char bad[200];
         if (!n48_spv_valid(spv, sl, bad, sizeof bad)) { snprintf(why, sizeof why, "the translator produced an invalid module: %s", bad); rc = N48X_E_REFUSED; goto refused; }
+        if (!n48x_meta_json_valid(meta, ml, bad, sizeof bad)) { snprintf(why, sizeof why, "the translator produced an invalid meta: %s", bad); rc = N48X_E_REFUSED; goto refused; }
     }
-    // .meta.json FIRST, .spv LAST: the lookup keys on the .spv, so a reader that sees it always finds the meta.
+    // Atomic same-generation publish under Level-1 version LOCK_SH -> Level-2 <sha>.lock LOCK_EX.
     if (mem) {
         if (!n48xm_name(mname, sizeof mname, sha, N48X_EXT_META) || n48xm_put(n48xm_shared(), mname, meta, ml) != 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot keep the meta in memory (store full?)"); goto done; }
         if (!n48xm_name(mname, sizeof mname, sha, N48X_EXT_SPV) || n48xm_put(n48xm_shared(), mname, spv, sl) != 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot keep the spv in memory (store full?)"); goto done; }
         goto done;
     }
-    if (!n48x_file_path(path, sizeof path, dir, sha, N48X_EXT_META) || n48x_write_atomic(path, meta, ml) != 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot write the meta file"); goto done; }
-    if (!n48x_file_path(path, sizeof path, dir, sha, N48X_EXT_SPV) || n48x_write_atomic(path, spv, sl) != 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot write the spv file"); goto done; }
+    {
+        const int plock = n48x_key_lock(dir, sha);
+        if (plock < 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot lock the shader key"); goto done; }
+        int64_t pubDelta = 0;
+        rc = n48x_publish_pair_locked_ex(dir, sha, meta, ml, spv, sl, 0, 0, 0, 0, NULL, &pubDelta, why, sizeof why);
+        n48x_key_unlock(plock);
+        if (rc == N48X_OK) { diskDelta = pubDelta; hasDiskDelta = 1; }
+    }
     goto done;
 refused:
     if (text) { dp->free_text(dp->ctx, text); text = NULL; }
     for (size_t i = 0; i < ndt; i++) dp->free_text(dp->ctx, dtext[i]);
     free(dl); free(dtext); dl = NULL; dtext = NULL; ndt = 0;
     if (mem) { if (n48xm_name(mname, sizeof mname, sha, N48X_EXT_FAIL)) (void)n48xm_put(n48xm_shared(), mname, why, strlen(why)); }
-    else (void)n48x_write_atomic(failPath, why, strlen(why));
+    else {
+        const int flock_ = n48x_key_lock(dir, sha);
+        if (flock_ >= 0) {
+            if (n48x_pair_landed_locked(dir, sha)) { rc = N48X_OK; why[0] = 0; }
+            else if (!n48x_exists(crashPath)) {
+                uint64_t oldFail = 0; struct stat fst;
+                if (lstat(failPath, &fst) == 0 && S_ISREG(fst.st_mode)) oldFail = (uint64_t)fst.st_size;
+                const size_t newFail = strlen(why);
+                if (n48x_write_atomic(failPath, why, newFail) == 0) {
+                    n48x_retry_reset_locked(dir, sha);
+                    diskDelta = (int64_t)newFail - (int64_t)oldFail;
+                    hasDiskDelta = 1;
+                }
+            }
+            n48x_key_unlock(flock_);
+        }
+    }
 done:
+    if (text) { dp->free_text(dp->ctx, text); text = NULL; }
+    for (size_t i = 0; i < ndt; i++) dp->free_text(dp->ctx, dtext[i]);
+    free(dl); free(dtext); dl = NULL; dtext = NULL; ndt = 0;
     if (spv) dp->release(dp->ctx, spv, sl);
     if (meta) dp->release(dp->ctx, meta, ml);
     if (!mem) n48x_marker_remove(dir, sha);
-    if (rc == N48X_OK && !mem) (void)n48x_trim_maybe(dir, N48X_CACHE_CAP, (uint64_t)ml + (uint64_t)sl);
+    if (!mem && hasDiskDelta) (void)n48x_trim_maybe_delta(dir, N48X_CACHE_CAP, diskDelta);
     if (err && errn && why[0]) snprintf(err, errn, "%s", why);
     return rc;
 }
@@ -786,382 +2078,871 @@ static inline int n48x_translate_job(const n48x_deps *dp, const char *dir, const
 }
 
 // ======================================================================================================================================================================
-// 11. The reader: Apple's LLVM from the OS (section 1.1, option A)
+// 10b. Quarantine-preserving single-key reverify (n48x_reverify_one): translates + runs spirv-val + validates .meta.json in an isolated staging dir
 // ======================================================================================================================================================================
-typedef struct {
-    void *h; char path[N48X_PATH_MAX];
-    void *(*ContextCreate)(void);
-    void (*ContextDispose)(void *);
-    void (*ContextSetDiagnosticHandler)(void *, void (*)(void *, void *), void *);
-    void *(*CreateMemoryBufferWithMemoryRangeCopy)(const char *, size_t, const char *);
-    void (*DisposeMemoryBuffer)(void *);
-    int (*ParseBitcodeInContext2)(void *, void *, void **);
-    char *(*PrintModuleToString)(void *);
-    void (*DisposeModule)(void *);
-    void (*DisposeMessage)(char *);
-    char *(*GetDiagInfoDescription)(void *);
-    void (*SetOpaquePointers)(void *, int);   // OPTIONAL 11th symbol, llvm::LLVMContext::setOpaquePointers(bool) const (LLVM 15/16's public C++ method, exported by GPUCompiler's libLLVM): see n48x_reader_bind
-    // Metal 144, all OPTIONAL: the new pass manager's C entry (LLVMRunPasses) and its options, for the loop-simplify retry.
-    void *(*RunPasses)(void *module, const char *passes, void *targetMachine, void *options);
-    void *(*CreatePassBuilderOptions)(void);
-    void (*DisposePassBuilderOptions)(void *);
-    void (*ConsumeError)(void *);
-} n48x_reader;
+#define N48X_META_MAX_ROWS             4096u
 
-static inline int n48x_reader_bind(n48x_reader *r, void *h) {
-#define N48X_SYM(F) do { *(void **)&r->F = dlsym(h, "LLVM" #F); if (!r->F) return 0; } while (0)
-    N48X_SYM(ContextCreate); N48X_SYM(ContextDispose); N48X_SYM(ContextSetDiagnosticHandler); N48X_SYM(CreateMemoryBufferWithMemoryRangeCopy); N48X_SYM(DisposeMemoryBuffer);
-    N48X_SYM(ParseBitcodeInContext2); N48X_SYM(PrintModuleToString); N48X_SYM(DisposeModule); N48X_SYM(DisposeMessage); N48X_SYM(GetDiagInfoDescription);
-#undef N48X_SYM
-    // Apple's GPUCompiler LLVM is an older LLVM that prints TYPED pointers (`%struct._sampler_t addrspace(2)*`, `bitcast ... to ...` constants) unless the context is switched to opaque pointers before
-    // the module is read; the translator reads LLVM 23's text (`ptr addrspace(2)`). The switch is the public C++ method, found by its mangled name; a library without it (an LLVM 17+, which is
-    // opaque-only, or a future OS) simply prints what it prints.
-    *(void **)&r->SetOpaquePointers = dlsym(h, "_ZNK4llvm11LLVMContext17setOpaquePointersEb");
-    *(void **)&r->RunPasses = dlsym(h, "LLVMRunPasses"); *(void **)&r->CreatePassBuilderOptions = dlsym(h, "LLVMCreatePassBuilderOptions");
-    *(void **)&r->DisposePassBuilderOptions = dlsym(h, "LLVMDisposePassBuilderOptions"); *(void **)&r->ConsumeError = dlsym(h, "LLVMConsumeError");
-    r->h = h;
+static inline void n48x_test_set_reverify_hook(void (*fn)(int stage, void *ctx), void *ctx) {
+    pthread_mutex_lock(&n48x_pstate.mu);
+    n48x_pstate.rv_hook = fn;
+    n48x_pstate.rv_hook_ctx = ctx;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+}
+static inline void n48x_fire_rv_hook(int stage) {
+#ifdef N48X_TESTHOOKS
+    void (*fn)(int, void *) = NULL; void *ctx = NULL;
+    pthread_mutex_lock(&n48x_pstate.mu);
+    fn = n48x_pstate.rv_hook;
+    ctx = n48x_pstate.rv_hook_ctx;
+    pthread_mutex_unlock(&n48x_pstate.mu);
+    if (fn) fn(stage, ctx);
+#else
+    (void)stage;
+#endif
+}
+
+// Pure-C RFC 8259 JSON + n48_metacheck.h schema validator for staged .meta.json validation prior to lifting .crash quarantine.
+typedef struct { const char *p, *end; char *why; size_t whyn; } n48x_jcur;
+static inline void n48x_jws(n48x_jcur *j) { while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\r' || *j->p == '\n')) j->p++; }
+static inline int n48x_jhex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+static inline int n48x_jstr(n48x_jcur *j, char *kout, size_t kcap) {
+    if (kout && kcap) kout[0] = 0;
+    if (j->p >= j->end || *j->p != '"') return 0;
+    j->p++;
+    size_t w = 0; int trunc = 0;
+    while (j->p < j->end) {
+        const unsigned char c = (unsigned char)*j->p++;
+        if (c == '"') { if (kout && kcap) kout[trunc ? 0 : w] = 0; return 1; }
+        if (c < 0x20u) return 0;
+        if (c == '\\') {
+            if (j->p >= j->end) return 0;
+            const char e = *j->p++;
+            char dc = e;
+            switch (e) {
+            case '"': case '\\': case '/': break;
+            case 'b': dc = '\b'; break; case 'f': dc = '\f'; break; case 'n': dc = '\n'; break; case 'r': dc = '\r'; break; case 't': dc = '\t'; break;
+            case 'u':
+                if (j->end - j->p < 4 || !n48x_jhex(j->p[0]) || !n48x_jhex(j->p[1]) || !n48x_jhex(j->p[2]) || !n48x_jhex(j->p[3])) return 0;
+                j->p += 4; dc = '?'; break;
+            default: return 0;
+            }
+            if (kout && kcap) { if (w + 1 < kcap) kout[w++] = dc; else trunc = 1; }
+        } else if (kout && kcap) {
+            if (w + 1 < kcap) kout[w++] = (char)c; else trunc = 1;
+        }
+    }
+    return 0;
+}
+static inline int n48x_jnum(n48x_jcur *j) {
+    if (j->p < j->end && *j->p == '-') j->p++;
+    if (j->p >= j->end) return 0;
+    if (*j->p == '0') { j->p++; if (j->p < j->end && *j->p >= '0' && *j->p <= '9') return 0; }
+    else if (*j->p >= '1' && *j->p <= '9') { while (j->p < j->end && *j->p >= '0' && *j->p <= '9') j->p++; }
+    else return 0;
+    if (j->p < j->end && *j->p == '.') {
+        j->p++;
+        if (j->p >= j->end || *j->p < '0' || *j->p > '9') return 0;
+        while (j->p < j->end && *j->p >= '0' && *j->p <= '9') j->p++;
+    }
+    if (j->p < j->end && (*j->p == 'e' || *j->p == 'E')) {
+        j->p++;
+        if (j->p < j->end && (*j->p == '+' || *j->p == '-')) j->p++;
+        if (j->p >= j->end || *j->p < '0' || *j->p > '9') return 0;
+        while (j->p < j->end && *j->p >= '0' && *j->p <= '9') j->p++;
+    }
     return 1;
 }
-static inline int n48x_num_desc(const void *a, const void *b) {
-    const unsigned long x = strtoul(*(const char *const *)a, NULL, 10), y = strtoul(*(const char *const *)b, NULL, 10);
-    return x < y ? 1 : (x > y ? -1 : 0);
+static inline int n48x_jlit(n48x_jcur *j, const char *lit) {
+    const size_t l = strlen(lit);
+    if ((size_t)(j->end - j->p) < l || memcmp(j->p, lit, l) != 0) return 0;
+    j->p += l;
+    return 1;
 }
-// Candidate paths, in order: Versions/Current, then every numeric Versions/<n>/ directory (highest first). Returns the count (<= max).
-static inline size_t n48x_reader_candidates(const char *base, char out[][N48X_PATH_MAX], size_t max) {
-    size_t n = 0;
-    if (n < max) snprintf(out[n++], N48X_PATH_MAX, "%s/Current/Libraries/libLLVM.dylib", base);
-    DIR *d = opendir(base);
-    if (!d) return n;
-    char *names[64]; size_t nn = 0; struct dirent *e;
-    while ((e = readdir(d)) != NULL && nn < 64) {
-        const char *s = e->d_name; size_t i = 0;
-        if (!*s) continue;
-        while (s[i] >= '0' && s[i] <= '9') i++;
-        if (s[i] != 0 || i == 0 || i > 12) continue;
-        names[nn++] = strdup(s);
-    }
-    closedir(d);
-    qsort(names, nn, sizeof names[0], n48x_num_desc);
-    for (size_t i = 0; i < nn; i++) { if (n < max) snprintf(out[n++], N48X_PATH_MAX, "%s/%s/Libraries/libLLVM.dylib", base, names[i]); free(names[i]); }
-    return n;
-}
-// override != NULL: only that path (tests; the bundle honours it for N48M_ALLOW root tools only). Otherwise the candidates under base. 0 = loaded.
-static inline int n48x_reader_load(n48x_reader *r, const char *base, const char *override, char *err, size_t errn) {
-    memset(r, 0, sizeof *r);
-    char cand[16][N48X_PATH_MAX]; size_t n = 0;
-    if (override && override[0]) { snprintf(cand[0], N48X_PATH_MAX, "%s", override); n = 1; }
-    else n = n48x_reader_candidates(base, cand, 16);
-    for (size_t i = 0; i < n; i++) {
-        void *h = dlopen(cand[i], RTLD_NOW | RTLD_LOCAL);
-        if (!h) continue;
-        if (n48x_reader_bind(r, h)) { snprintf(r->path, sizeof r->path, "%s", cand[i]); return 0; }
-        dlclose(h);
-    }
-    n48x_set_err(err, errn, "no usable LLVM bitcode reader (%s)", override && override[0] ? override : base);
-    return -1;
-}
-typedef struct { const n48x_reader *r; char msg[256]; } n48x_diag;
-static inline void n48x_diag_cb(void *info, void *opaque) {
-    n48x_diag *d = (n48x_diag *)opaque;
-    if (d->msg[0] || !info) return;
-    char *s = d->r->GetDiagInfoDescription(info);
-    if (s) { snprintf(d->msg, sizeof d->msg, "%s", s); d->r->DisposeMessage(s); }
-}
-#include "n48_glir_impl.inc"   // M84: loaded only for GLIR, never for ordinary AIR
-#define N48X_PASSES_2 "function(lowerswitch,fix-irreducible,unify-loop-exits,structurizecfg)"   /* Metal 146: what LLVM's GPU back ends run to get a structured CFG */
-#define N48X_SIMPLIFY_PASSES "function(loop-simplify)"   /* dedicated preheaders, exits and a single latch per loop: what the translator's structured tier accepts */
-static inline int n48x_reader_can_simplify(const n48x_reader *r) { return r && r->RunPasses && r->CreatePassBuilderOptions && r->DisposePassBuilderOptions; }
-static inline int n48x_reader_print_x(const n48x_reader *r, const uint8_t *air, size_t n, int simplify, char **text, size_t *len, char *err, size_t errn) {
-    if (n48glir_is(air, n)) { if (simplify) { *text = NULL; *len = 0; n48x_set_err(err, errn, "no pass runs on GLIR%s", ""); return -1; } return n48glir_to_text(air, n, text, len, err, errn); }
-    if (simplify && !n48x_reader_can_simplify(r)) { *text = NULL; *len = 0; n48x_set_err(err, errn, "this LLVM has no LLVMRunPasses%s", ""); return -1; }
-    *text = NULL; *len = 0;
-    n48x_diag dg; dg.r = r; dg.msg[0] = 0;
-    void *ctx = r->ContextCreate();
-    if (!ctx) { n48x_set_err(err, errn, "LLVMContextCreate failed%s", ""); return -1; }
-    if (r->SetOpaquePointers) r->SetOpaquePointers(ctx, 1);   // before anything is read into the context
-    r->ContextSetDiagnosticHandler(ctx, n48x_diag_cb, &dg);
-    void *buf = r->CreateMemoryBufferWithMemoryRangeCopy((const char *)air, n, "air");
-    void *mod = NULL; int rc = -1;
-    int passFailed = 0;
-    if (buf && r->ParseBitcodeInContext2(ctx, buf, &mod) == 0 && mod && simplify) {   // Metal 144
-        void *opts = r->CreatePassBuilderOptions();
-        const char *passes = simplify >= 2 ? N48X_PASSES_2 : N48X_SIMPLIFY_PASSES;   // `simplify` is the pass level
-        void *e = opts ? r->RunPasses(mod, passes, NULL, opts) : (void *)1;
-        if (e) { passFailed = 1; if (opts && r->ConsumeError) r->ConsumeError(e); n48x_set_err(err, errn, "LLVM refused the passes %s", passes); }
-        if (opts) r->DisposePassBuilderOptions(opts);
-    }
-    if (passFailed) { /* nothing is printed */ }
-    else if (buf && mod) {
-        char *s = r->PrintModuleToString(mod);
-        if (s) {
-            const size_t l = strlen(s);
-            char *copy = (char *)malloc(l + 1);   // the library's string is released with LLVMDisposeMessage; hand out our own so the caller frees it with free()
-            if (copy) { memcpy(copy, s, l + 1); *text = copy; *len = l; rc = 0; }
-            r->DisposeMessage(s);
+static inline int n48x_jskip(n48x_jcur *j, int depth) {
+    if (depth > 64) return 0;
+    n48x_jws(j);
+    if (j->p >= j->end) return 0;
+    const char c = *j->p;
+    if (c == '"') return n48x_jstr(j, NULL, 0);
+    if (c == '-' || (c >= '0' && c <= '9')) return n48x_jnum(j);
+    if (c == 't') return n48x_jlit(j, "true");
+    if (c == 'f') return n48x_jlit(j, "false");
+    if (c == 'n') return n48x_jlit(j, "null");
+    if (c == '[') {
+        j->p++; n48x_jws(j);
+        if (j->p < j->end && *j->p == ']') { j->p++; return 1; }
+        for (;;) {
+            if (!n48x_jskip(j, depth + 1)) return 0;
+            n48x_jws(j);
+            if (j->p < j->end && *j->p == ',') { j->p++; continue; }
+            if (j->p < j->end && *j->p == ']') { j->p++; return 1; }
+            return 0;
         }
-    } else n48x_set_err(err, errn, "bitcode not readable: %s", dg.msg[0] ? dg.msg : "parse failed");
-    if (mod) r->DisposeModule(mod);
-    if (buf) r->DisposeMemoryBuffer(buf);
-    r->ContextDispose(ctx);
-    return rc;
-}
-static inline int n48x_reader_print(const n48x_reader *r, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn) { return n48x_reader_print_x(r, air, n, 0, text, len, err, errn); }
-
-// ======================================================================================================================================================================
-// 12. The translator library (Resources/libn48xlate.dylib)
-// ======================================================================================================================================================================
-typedef struct {
-    void *h;
-    uint32_t (*abi_version)(void);
-    int (*translate)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);
-    void (*freep)(uint8_t *, size_t);
-    int (*translate_linked)(const uint8_t *, size_t, const uint32_t *, const void *, size_t, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // build 18 (P3), ABI 2
-    void (*set_rsc)(uint32_t);   // Optional (n48x_set_raster_sample_count)
-    int (*translate_reflected)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // Optional (n48x_translate_reflected_v1)
-} n48x_xlib;
-static inline int n48x_xlib_load(n48x_xlib *x, const char *path, char *err, size_t errn) {
-    memset(x, 0, sizeof *x);
-    void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!h) { n48x_set_err(err, errn, "cannot load the translator library %s", path); return -1; }
-    *(void **)&x->abi_version = dlsym(h, "n48x_abi_version");
-    *(void **)&x->translate = dlsym(h, "n48x_translate");
-    *(void **)&x->freep = dlsym(h, "n48x_free");
-    *(void **)&x->translate_linked = dlsym(h, "n48x_translate_linked");
-    *(void **)&x->set_rsc = dlsym(h, "n48x_set_raster_sample_count");   // Optional
-    *(void **)&x->translate_reflected = dlsym(h, "n48x_translate_reflected_v1");   // Optional
-    if (!x->abi_version || !x->translate || !x->freep || !x->translate_linked) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library lacks the n48x_* entry points: %s", path); return -1; }
-    if (x->abi_version() != N48X_ABI_VERSION) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library has an unknown ABI version: %s", path); return -1; }
-    x->h = h;
-    return 0;
-}
-
-typedef struct { n48x_reader rd; n48x_xlib xl; } n48x_real;
-static inline int n48x_real_air_to_text(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print(&((n48x_real *)c)->rd, air, n, t, l, e, en); }
-static inline int n48x_real_air_to_text_simplified(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print_x(&((n48x_real *)c)->rd, air, n, 1, t, l, e, en); }
-static inline int n48x_real_air_to_text_level(void *c, const uint8_t *air, size_t n, int level, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print_x(&((n48x_real *)c)->rd, air, n, level < 1 ? 1 : level > 2 ? 2 : level, t, l, e, en); }
-static inline void n48x_real_free_text(void *c, char *t) { (void)c; free(t); }
-static inline int n48x_real_translate(void *c, const char *ll, size_t ll_len, const uint32_t *local, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
-    return ((n48x_real *)c)->xl.translate((const uint8_t *)ll, ll_len, local, spv, sl, meta, ml, e, en);
-}
-static inline void n48x_real_release(void *c, uint8_t *p, size_t n) { ((n48x_real *)c)->xl.freep(p, n); }
-static inline int n48x_real_reflect(void *c, const char *ll, size_t ll_len, uint8_t **meta, size_t *ml, char *e, size_t en) {   // Metal 149
-    n48x_real *r = (n48x_real *)c; uint8_t *spv = NULL; size_t sl = 0;
-    const int rc = r->xl.translate_reflected((const uint8_t *)ll, ll_len, NULL, &spv, &sl, meta, ml, e, en);
-    if (spv) r->xl.freep(spv, sl);
-    return rc;
-}
-static inline void n48x_real_set_rsc(void *c, uint32_t rsc) { if (((n48x_real *)c)->xl.set_rsc) ((n48x_real *)c)->xl.set_rsc(rsc); }
-// The library's N48xDep: { symbol, symbol_len, ll, ll_len }.
-typedef struct { const uint8_t *symbol; size_t symbol_len; const uint8_t *ll; size_t ll_len; } n48x_cdep;
-static inline int n48x_real_translate_linked(void *c, const char *ll, size_t ll_len, const uint32_t *local, const n48x_ldep_ll *deps, size_t nd, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
-    n48x_cdep *cd = (n48x_cdep *)calloc(nd ? nd : 1, sizeof *cd);
-    if (!cd) { n48x_set_err(e, en, "out of memory%s", ""); return 3; }
-    for (size_t i = 0; i < nd; i++) { cd[i].symbol = (const uint8_t *)deps[i].symbol; cd[i].symbol_len = strlen(deps[i].symbol); cd[i].ll = (const uint8_t *)deps[i].ll; cd[i].ll_len = deps[i].llLen; }
-    const int rc = ((n48x_real *)c)->xl.translate_linked((const uint8_t *)ll, ll_len, local, cd, nd, spv, sl, meta, ml, e, en);
-    free(cd);
-    return rc;
-}
-// Loads both libraries (reader override only for tests / root tools). 0 = ready; dp is filled.
-static inline int n48x_real_open(n48x_real *r, n48x_deps *dp, const char *gpucBase, const char *readerOverride, const char *xlPath, char *err, size_t errn) {
-    memset(r, 0, sizeof *r);
-    if (n48x_reader_load(&r->rd, gpucBase, readerOverride, err, errn) != 0) return -1;
-    if (n48x_xlib_load(&r->xl, xlPath, err, errn) != 0) return -1;
-    dp->ctx = r; dp->air_to_text = n48x_real_air_to_text; dp->free_text = n48x_real_free_text; dp->translate = n48x_real_translate; dp->release = n48x_real_release; dp->translate_linked = n48x_real_translate_linked;
-    dp->set_rsc = r->xl.set_rsc ? n48x_real_set_rsc : NULL;
-    dp->air_to_text_simplified = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_simplified : NULL;   // Metal 144
-    dp->air_to_text_level = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_level : NULL;   // Metal 146
-    dp->reflect = r->xl.translate_reflected ? n48x_real_reflect : NULL;   // Metal 149
-    return 0;
-}
-
-// ======================================================================================================================================================================
-// 13. The engine: one worker thread, jobs one at a time, the caller waits up to a deadline (section 1.5)
-// ======================================================================================================================================================================
-typedef struct n48x_job {
-    struct n48x_job *next;
-    char dir[N48X_PATH_MAX], sha[65], name[128];
-    uint8_t *air; size_t airLen;
-    n48x_ldep *deps; size_t nd;   // build 18 (P3): owned copies (name + bitcode) of the linked dependencies
-    uint32_t rsc;                 // Raster sample count for this translation (0 = none); part of the caller's key, so jobs never mix
-    int refs, done, rc; char err[256];
-    int mode; char *out; size_t outLen;   // Mode 1 = a varyings job (n48x_vary_job): nothing is written, the array text comes back in out
-} n48x_job;
-typedef struct n48x_engine {
-    pthread_mutex_t mu; pthread_cond_t cvWork, cvDone;
-    n48x_job *head, *tail, *running;
-    int started, tried, ready; size_t stack;
-    n48x_deps deps; n48x_real real;
-    int useReal; char gpucBase[N48X_PATH_MAX], readerOverride[N48X_PATH_MAX], xlPath[N48X_PATH_MAX];
-    char sweptDir[N48X_PATH_MAX];
-    char loadErr[256];
-} n48x_engine;
-
-// deps != NULL: use those (tests). deps == NULL: load the real reader and translator on the worker thread, on the first job. stack: the worker's stack size (N48X_WORKER_STACK in the bundle).
-static inline void n48x_engine_init(n48x_engine *e, const n48x_deps *deps, const char *gpucBase, const char *readerOverride, const char *xlPath, size_t stack) {
-    memset(e, 0, sizeof *e);
-    pthread_mutex_init(&e->mu, NULL); pthread_cond_init(&e->cvWork, NULL); pthread_cond_init(&e->cvDone, NULL);
-    e->stack = stack;
-    if (deps) { e->deps = *deps; e->ready = 1; }
-    else {
-        e->useReal = 1;
-        snprintf(e->gpucBase, sizeof e->gpucBase, "%s", gpucBase ? gpucBase : N48X_GPUC_BASE);
-        snprintf(e->readerOverride, sizeof e->readerOverride, "%s", readerOverride ? readerOverride : "");
-        snprintf(e->xlPath, sizeof e->xlPath, "%s", xlPath ? xlPath : "");
     }
+    if (c == '{') {
+        j->p++; n48x_jws(j);
+        if (j->p < j->end && *j->p == '}') { j->p++; return 1; }
+        for (;;) {
+            n48x_jws(j);
+            if (!n48x_jstr(j, NULL, 0)) return 0;
+            n48x_jws(j);
+            if (j->p >= j->end || *j->p != ':') return 0;
+            j->p++;
+            if (!n48x_jskip(j, depth + 1)) return 0;
+            n48x_jws(j);
+            if (j->p < j->end && *j->p == ',') { j->p++; continue; }
+            if (j->p < j->end && *j->p == '}') { j->p++; return 1; }
+            return 0;
+        }
+    }
+    return 0;
 }
-static inline void n48x_job_unref(n48x_engine *e, n48x_job *j) {   // caller holds e->mu
-    (void)e;
-    if (--j->refs == 0) { for (size_t i = 0; i < j->nd; i++) { free((void *)j->deps[i].symbol); free((void *)j->deps[i].air); } free(j->deps); free(j->air); free(j->out); free(j); }
-}
-static inline void *n48x_worker_main(void *arg) {
-    n48x_engine *e = (n48x_engine *)arg;
-    pthread_mutex_lock(&e->mu);
+static inline int n48x_jopt_num(n48x_jcur *j) { n48x_jws(j); return n48x_jlit(j, "null") || n48x_jnum(j); }
+static inline int n48x_jopt_str(n48x_jcur *j) { n48x_jws(j); return n48x_jlit(j, "null") || n48x_jstr(j, NULL, 0); }
+static inline int n48x_jopt_obj_nums(n48x_jcur *j, const char *const *numKeys, size_t nNum, const char *const *strKeys, size_t nStr) {
+    n48x_jws(j);
+    if (n48x_jlit(j, "null")) return 1;
+    if (j->p >= j->end || *j->p != '{') return 0;
+    j->p++; n48x_jws(j);
+    if (j->p < j->end && *j->p == '}') { j->p++; return 1; }
     for (;;) {
-        while (!e->head) pthread_cond_wait(&e->cvWork, &e->mu);
-        n48x_job *j = e->head; e->head = j->next; if (!e->head) e->tail = NULL;
-        e->running = j;
-        if (!e->ready && !e->tried) {   // first job: load the reader and the translator, here, off the caller's thread
-            e->tried = 1;
-            pthread_mutex_unlock(&e->mu);
-            const int lr = n48x_real_open(&e->real, &e->deps, e->gpucBase, e->readerOverride[0] ? e->readerOverride : NULL, e->xlPath, e->loadErr, sizeof e->loadErr);
-            pthread_mutex_lock(&e->mu);
-            e->ready = (lr == 0);
-        }
-        pthread_mutex_unlock(&e->mu);
-        int rc;
-        if (!e->ready) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "%s", e->loadErr[0] ? e->loadErr : "translator unavailable"); }
-        else if (j->mode == 1) {   // Metal 149; Metal 233: a function asking air.get_num_samples is read for the pipeline's sample count (j->rsc)
-            if (j->rsc && e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);
-            rc = n48x_vary_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);
-            if (j->rsc && e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, 0);
-        }
-        else if (j->mode == 2) rc = n48x_airtext_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);   // Metal 177
-        else {
-            if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .retry or .crash
-            if (j->rsc && !e->deps.set_rsc) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "the translator library cannot take a raster sample count"); }
-            else {
-                if (e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);   // On this (worker) thread, for this job only
-                rc = n48x_translate_job_x(&e->deps, j->dir, j->sha, j->name, j->air, j->airLen, j->deps, j->nd, j->err, sizeof j->err);
-                if (e->deps.set_rsc && j->rsc) e->deps.set_rsc(e->deps.ctx, 0);
-            }
-        }
-        pthread_mutex_lock(&e->mu);
-        j->rc = rc; j->done = 1; e->running = NULL;
-        pthread_cond_broadcast(&e->cvDone);
-        n48x_job_unref(e, j);
+        char k[64]; n48x_jws(j);
+        if (!n48x_jstr(j, k, sizeof k)) return 0;
+        n48x_jws(j);
+        if (j->p >= j->end || *j->p != ':') return 0;
+        j->p++;
+        int matched = 0;
+        for (size_t i = 0; i < nNum && !matched; i++) if (strcmp(k, numKeys[i]) == 0) { if (!n48x_jopt_num(j)) return 0; matched = 1; }
+        for (size_t i = 0; i < nStr && !matched; i++) if (strcmp(k, strKeys[i]) == 0) { if (!n48x_jopt_str(j)) return 0; matched = 1; }
+        if (!matched && !n48x_jskip(j, 2)) return 0;
+        n48x_jws(j);
+        if (j->p < j->end && *j->p == ',') { j->p++; continue; }
+        if (j->p < j->end && *j->p == '}') { j->p++; return 1; }
+        return 0;
     }
-    return NULL;
 }
-static inline n48x_job *n48x_find_job(n48x_engine *e, const char *dir, const char *sha) {   // caller holds e->mu
-    for (n48x_job *j = e->head; j; j = j->next) if (!strcmp(j->sha, sha) && !strcmp(j->dir, dir)) return j;
-    if (e->running && !strcmp(e->running->sha, sha) && !strcmp(e->running->dir, dir)) return e->running;
-    return NULL;
+static inline int n48x_jopt_num_arr(n48x_jcur *j, size_t exactCount, size_t maxCount) {
+    n48x_jws(j);
+    if (n48x_jlit(j, "null")) return 1;
+    if (j->p >= j->end || *j->p != '[') return 0;
+    j->p++; n48x_jws(j);
+    if (j->p < j->end && *j->p == ']') { j->p++; return exactCount == 0; }
+    size_t cnt = 0;
+    for (;;) {
+        n48x_jws(j);
+        if (!n48x_jnum(j)) return 0;   // null inside numeric arrays is refused (matches n48_metacheck.h)
+        cnt++;
+        if (cnt > maxCount) return 0;
+        n48x_jws(j);
+        if (j->p < j->end && *j->p == ',') { j->p++; continue; }
+        if (j->p < j->end && *j->p == ']') { j->p++; return exactCount ? (cnt == exactCount) : 1; }
+        return 0;
+    }
 }
-// Submits one translation and waits up to waitMs (0 = do not wait; the worker still finishes it and installs the result). A second request for a sha already queued or running shares that job.
-// Returns the job's code, or N48X_E_TIMEOUT when the wait ran out. err (optional) gets a message.
-static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, uint32_t rsc, int waitMs, char *err, size_t errn);
-static inline int n48x_engine_run_linked(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int waitMs, char *err, size_t errn) {
-    return n48x_engine_run_linked_rsc(e, dir, sha, fname, air, airLen, ld, nld, 0, waitMs, err, errn);
+static inline int n48x_jopt_rows(n48x_jcur *j, const char *const *numKeys, size_t nNum, const char *const *strKeys, size_t nStr) {
+    n48x_jws(j);
+    if (n48x_jlit(j, "null")) return 1;
+    if (j->p >= j->end || *j->p != '[') return 0;
+    j->p++; n48x_jws(j);
+    if (j->p < j->end && *j->p == ']') { j->p++; return 1; }
+    size_t cnt = 0;
+    for (;;) {
+        n48x_jws(j);
+        if (j->p >= j->end || *j->p != '{') return 0;
+        if (!n48x_jopt_obj_nums(j, numKeys, nNum, strKeys, nStr)) return 0;
+        if (++cnt > N48X_META_MAX_ROWS) return 0;
+        n48x_jws(j);
+        if (j->p < j->end && *j->p == ',') { j->p++; continue; }
+        if (j->p < j->end && *j->p == ']') { j->p++; return 1; }
+        return 0;
+    }
 }
-// The same with a raster sample count (rsc 0 = none). The caller's sha must already include rsc (Navi48Pipelines.m n48_rsc_key).
-static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, uint32_t rsc, int waitMs, char *err, size_t errn) {
-    if (err && errn) err[0] = 0;
-    if (nld > N48X_MAX_DEPS || (nld && !ld)) { n48x_set_err(err, errn, "too many linked dependencies%s", ""); return N48X_E_CAP; }
-    { size_t tot = 0; for (size_t i = 0; i < nld; i++) { tot += ld[i].airLen; if (!ld[i].symbol || !ld[i].symbol[0] || !n48x_air_size_ok(ld[i].airLen) || !ld[i].air || tot > N48X_MAX_DEP_AIR) { if (err && errn) snprintf(err, errn, "linked dependency %zu: bad name or bitcode outside the caps", i); return N48X_E_CAP; } } }
-    if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
-    if (!n48x_sha_ok(sha) || !dir || strlen(dir) >= N48X_PATH_MAX) return N48X_E_IO;
-    pthread_mutex_lock(&e->mu);
-    n48x_job *j = n48x_find_job(e, dir, sha);
-    if (j) j->refs++;
+static inline int n48x_meta_json_valid(const uint8_t *bytes, size_t len, char *why, size_t whyn) {
+#define N48XM_BAD(MSG) do { if (why && whyn) snprintf(why, whyn, "%s", (MSG)); return 0; } while (0)
+    if (!bytes || !n48x_meta_size_ok(len)) N48XM_BAD("meta size outside bounds");
+    for (size_t i = 0; i < len; i++) if (bytes[i] == 0) N48XM_BAD("meta contains embedded NUL");
+    n48x_jcur j = { (const char *)bytes, (const char *)bytes + len, why, whyn };
+    n48x_jws(&j);
+    if (j.p >= j.end || *j.p != '{') N48XM_BAD("the meta is not an object");
+    j.p++; n48x_jws(&j);
+    if (j.p < j.end && *j.p == '}') { j.p++; n48x_jws(&j); if (j.p != j.end) N48XM_BAD("trailing bytes after meta object"); return 1; }
+    for (;;) {
+        char k[64]; n48x_jws(&j);
+        if (!n48x_jstr(&j, k, sizeof k)) N48XM_BAD("invalid key in meta object");
+        n48x_jws(&j);
+        if (j.p >= j.end || *j.p != ':') N48XM_BAD("missing ':' in meta object");
+        j.p++;
+        if (strcmp(k, "stage") == 0) {
+            if (!n48x_jopt_str(&j)) N48XM_BAD("stage is not a string");
+        } else if (strcmp(k, "bindings") == 0) {
+            n48x_jws(&j);
+            if (!n48x_jlit(&j, "null")) {
+                if (j.p >= j.end || *j.p != '[') N48XM_BAD("bindings is not an array");
+                j.p++; n48x_jws(&j);
+                if (!(j.p < j.end && *j.p == ']')) {
+                    size_t nb = 0;
+                    for (;;) {
+                        n48x_jws(&j);
+                        if (j.p >= j.end || *j.p != '{') N48XM_BAD("a binding is not an object");
+                        if (++nb > N48X_META_MAX_ROWS) N48XM_BAD("too many bindings");
+                        j.p++; n48x_jws(&j);
+                        if (!(j.p < j.end && *j.p == '}')) {
+                            for (;;) {
+                                char bk[64]; n48x_jws(&j);
+                                if (!n48x_jstr(&j, bk, sizeof bk)) N48XM_BAD("invalid binding key");
+                                n48x_jws(&j);
+                                if (j.p >= j.end || *j.p != ':') N48XM_BAD("missing ':' in binding");
+                                j.p++;
+                                static const char *const dk[] = { "binding", "set", "count" };
+                                static const char *const sk[] = { "lod_min_clamp", "lod_max_clamp" };
+                                if (strcmp(bk, "kind") == 0) { if (!n48x_jopt_str(&j)) N48XM_BAD("a binding's kind is not a string"); }
+                                else if (strcmp(bk, "metal_index") == 0) { if (!n48x_jopt_num(&j)) N48XM_BAD("a binding's metal_index is not a number"); }
+                                else if (strcmp(bk, "descriptor") == 0) { if (!n48x_jopt_obj_nums(&j, dk, 3, NULL, 0)) N48XM_BAD("invalid binding descriptor"); }
+                                else if (strcmp(bk, "static_sampler") == 0) { if (!n48x_jopt_obj_nums(&j, sk, 2, NULL, 0)) N48XM_BAD("invalid static_sampler"); }
+                                else if (strcmp(bk, "embedded_source") == 0) { if (!n48x_jopt_obj_nums(&j, NULL, 0, NULL, 0)) N48XM_BAD("a binding's embedded_source is not an object"); }
+                                else if (!n48x_jskip(&j, 3)) N48XM_BAD("malformed value in binding");
+                                n48x_jws(&j);
+                                if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+                                if (j.p < j.end && *j.p == '}') break;
+                                N48XM_BAD("unclosed binding object");
+                            }
+                        }
+                        j.p++; n48x_jws(&j);
+                        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+                        if (j.p < j.end && *j.p == ']') break;
+                        N48XM_BAD("unclosed bindings array");
+                    }
+                }
+                j.p++;
+            }
+        } else if (strcmp(k, "kernel_dispatch") == 0) {
+            n48x_jws(&j);
+            if (!n48x_jlit(&j, "null") && !(j.p < j.end && *j.p == '"' && n48x_jstr(&j, NULL, 0))) {
+                if (j.p >= j.end || *j.p != '{') N48XM_BAD("kernel_dispatch is neither a string nor an object");
+                j.p++; n48x_jws(&j);
+                if (!(j.p < j.end && *j.p == '}')) {
+                    for (;;) {
+                        char kk[64]; n48x_jws(&j);
+                        if (!n48x_jstr(&j, kk, sizeof kk)) N48XM_BAD("invalid kernel_dispatch key");
+                        n48x_jws(&j);
+                        if (j.p >= j.end || *j.p != ':') N48XM_BAD("missing ':' in kernel_dispatch");
+                        j.p++;
+                        static const char *const ok_[] = { "offset" };
+                        if (strcmp(kk, "ThreadsDynamic") == 0) { if (!n48x_jopt_obj_nums(&j, ok_, 1, NULL, 0)) N48XM_BAD("invalid kernel_dispatch.ThreadsDynamic"); }
+                        else if (!n48x_jskip(&j, 3)) N48XM_BAD("invalid value in kernel_dispatch");
+                        n48x_jws(&j);
+                        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+                        if (j.p < j.end && *j.p == '}') break;
+                        N48XM_BAD("unclosed kernel_dispatch object");
+                    }
+                }
+                j.p++;
+            }
+        } else if (strcmp(k, "local_size") == 0) {
+            if (!n48x_jopt_num_arr(&j, 3, 3)) N48XM_BAD("local_size is not an array of three numbers");
+        } else if (strcmp(k, "rt72") == 0) {
+            n48x_jws(&j);
+            if (!n48x_jlit(&j, "null")) {
+                if (j.p >= j.end || *j.p != '{') N48XM_BAD("rt72 is not an object");
+                j.p++; n48x_jws(&j);
+                if (!(j.p < j.end && *j.p == '}')) {
+                    for (;;) {
+                        char rk[64]; n48x_jws(&j);
+                        if (!n48x_jstr(&j, rk, sizeof rk)) N48XM_BAD("invalid rt72 key");
+                        n48x_jws(&j);
+                        if (j.p >= j.end || *j.p != ':') N48XM_BAD("missing ':' in rt72");
+                        j.p++;
+                        static const char *const fnNum[] = { "id" }, *const fnStr[] = { "name", "sha" };
+                        if (strcmp(rk, "signature") == 0 || strcmp(rk, "as_binding") == 0) { if (!n48x_jopt_num(&j)) N48XM_BAD("rt72 signature / as_binding is not a number"); }
+                        else if (strcmp(rk, "tables") == 0 || strcmp(rk, "buffers") == 0) { if (!n48x_jopt_num_arr(&j, 0, N48X_META_MAX_ROWS)) N48XM_BAD("rt72 tables / buffers is not an array of numbers"); }
+                        else if (strcmp(rk, "functions") == 0) { if (!n48x_jopt_rows(&j, fnNum, 1, fnStr, 2)) N48XM_BAD("rt72 functions invalid"); }
+                        else if (strcmp(rk, "function_shas") == 0) {
+                            n48x_jws(&j);
+                            if (!n48x_jlit(&j, "null")) {
+                                if (j.p >= j.end || *j.p != '{') N48XM_BAD("rt72 function_shas is not an object");
+                                j.p++; n48x_jws(&j);
+                                if (!(j.p < j.end && *j.p == '}')) {
+                                    for (;;) {
+                                        n48x_jws(&j);
+                                        if (!n48x_jstr(&j, NULL, 0)) N48XM_BAD("invalid function_shas key");
+                                        n48x_jws(&j);
+                                        if (j.p >= j.end || *j.p != ':') N48XM_BAD("missing ':' in function_shas");
+                                        j.p++;
+                                        if (!n48x_jopt_str(&j)) N48XM_BAD("rt72 function_shas holds non-string");
+                                        n48x_jws(&j);
+                                        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+                                        if (j.p < j.end && *j.p == '}') break;
+                                        N48XM_BAD("unclosed function_shas");
+                                    }
+                                }
+                                j.p++;
+                            }
+                        } else if (!n48x_jskip(&j, 3)) N48XM_BAD("malformed value in rt72");
+                        n48x_jws(&j);
+                        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+                        if (j.p < j.end && *j.p == '}') break;
+                        N48XM_BAD("unclosed rt72 object");
+                    }
+                }
+                j.p++;
+            }
+        } else if (strcmp(k, "visible_table_version") == 0 || strcmp(k, "m104_workgroup_bytes") == 0) {
+            if (!n48x_jopt_num(&j)) N48XM_BAD("visible_table_version / m104_workgroup_bytes is not a number");
+        } else if (strcmp(k, "visible_candidates") == 0) {
+            static const char *const vcNum[] = { "id" }, *const vcStr[] = { "symbol" };
+            if (!n48x_jopt_rows(&j, vcNum, 1, vcStr, 1)) N48XM_BAD("visible_candidates invalid");
+        } else if (strcmp(k, "visible_tables") == 0) {
+            static const char *const vtNum[] = { "metal_index" };
+            if (!n48x_jopt_rows(&j, vtNum, 1, NULL, 0)) N48XM_BAD("visible_tables invalid");
+        } else {
+            if (!n48x_jskip(&j, 2)) N48XM_BAD("malformed JSON value in meta");
+        }
+        n48x_jws(&j);
+        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+        if (j.p < j.end && *j.p == '}') { j.p++; break; }
+        N48XM_BAD("unclosed meta object");
+    }
+    n48x_jws(&j);
+    if (j.p != j.end) N48XM_BAD("trailing bytes after meta object");
+    return 1;
+#undef N48XM_BAD
+}
+
+static inline int n48x_run_spirv_val(const char *spirvValPath, const char *spvFile, char *why, size_t whyn) {
+    const char *prog = spirvValPath && spirvValPath[0] ? spirvValPath : NULL;
+    if (!prog) { const char *e = getenv("N48X_SPIRV_VAL"); if (e && e[0]) prog = e; }
+    if (!prog) { const char *e = getenv("METAL2VULKAN_SPIRV_VAL"); if (e && e[0]) prog = e; }
+    if (!prog && access("/usr/local/navi48/spirv-val", X_OK) == 0) prog = "/usr/local/navi48/spirv-val";
+    if (!prog && access("/opt/homebrew/bin/spirv-val", X_OK) == 0) prog = "/opt/homebrew/bin/spirv-val";
+    if (!prog && access("/usr/local/bin/spirv-val", X_OK) == 0) prog = "/usr/local/bin/spirv-val";
+    if (!prog) prog = "spirv-val";
+
+    int pfd[2] = { -1, -1 };
+    if (pipe(pfd) != 0) { if (why && whyn) snprintf(why, whyn, "pipe failed for spirv-val"); return N48X_E_IO; }
+    const pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); if (why && whyn) snprintf(why, whyn, "fork failed for spirv-val"); return N48X_E_IO; }
+    if (pid == 0) {
+        close(pfd[0]);
+        (void)dup2(pfd[1], STDOUT_FILENO);
+        (void)dup2(pfd[1], STDERR_FILENO);
+        if (pfd[1] > STDERR_FILENO) close(pfd[1]);
+        const int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { (void)dup2(dn, STDIN_FILENO); if (dn > STDERR_FILENO) close(dn); }
+        char *const av[] = { (char *)prog, (char *)"--target-env", (char *)"vulkan1.2", (char *)spvFile, NULL };
+        execvp(prog, av);
+        _exit(127);
+    }
+    close(pfd[1]);
+    char msg[240]; size_t got = 0;
+    while (got + 1 < sizeof msg) {
+        const ssize_t r = read(pfd[0], msg + got, sizeof msg - 1 - got);
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    msg[got] = 0;
+    close(pfd[0]);
+    for (size_t i = 0; i < got; i++) if (msg[i] == '\n' || msg[i] == '\r') msg[i] = ' ';
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) break;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return N48X_OK;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 127) {
+        if (why && whyn) snprintf(why, whyn, "spirv-val not executable (%s)", prog);
+        return N48X_E_UNAVAILABLE;
+    }
+    if (why && whyn) snprintf(why, whyn, "spirv-val rejected staged module: %s", msg[0] ? msg : "non-zero exit");
+    return N48X_E_REFUSED;
+}
+
+typedef struct { const n48x_deps *inner; } n48x_rv_wrap_ctx;
+static inline int n48x_rv_air(void *c, const uint8_t *a, size_t n, char **t, size_t *l, char *e, size_t en) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; return d->air_to_text(d->ctx, a, n, t, l, e, en); }
+static inline void n48x_rv_free_text(void *c, char *t) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; d->free_text(d->ctx, t); }
+static inline int n48x_rv_xl(void *c, const char *ll, size_t llLen, const uint32_t *loc, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
+    n48x_fire_rv_hook(N48X_RV_STAGE_MID_TRANSLATE);
+    const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner;
+    return d->translate(d->ctx, ll, llLen, loc, spv, sl, meta, ml, e, en);
+}
+static inline int n48x_rv_xl_linked(void *c, const char *ll, size_t llLen, const uint32_t *loc, const n48x_ldep_ll *deps, size_t nd, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
+    n48x_fire_rv_hook(N48X_RV_STAGE_MID_TRANSLATE);
+    const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner;
+    return d->translate_linked(d->ctx, ll, llLen, loc, deps, nd, spv, sl, meta, ml, e, en);
+}
+static inline void n48x_rv_release(void *c, uint8_t *p, size_t n) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; d->release(d->ctx, p, n); }
+static inline void n48x_rv_set_rsc(void *c, uint32_t r) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; if (d->set_rsc) d->set_rsc(d->ctx, r); }
+static inline int n48x_rv_air_simp(void *c, const uint8_t *a, size_t n, char **t, size_t *l, char *e, size_t en) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; return d->air_to_text_simplified(d->ctx, a, n, t, l, e, en); }
+static inline int n48x_rv_air_lvl(void *c, const uint8_t *a, size_t n, int lv, char **t, size_t *l, char *e, size_t en) { const n48x_deps *d = ((const n48x_rv_wrap_ctx *)c)->inner; return d->air_to_text_level(d->ctx, a, n, lv, t, l, e, en); }
+
+static inline uint8_t *n48x_slurp_reg(const char *path, size_t maxBytes, size_t *lenOut) {
+    if (lenOut) *lenOut = 0;
+    const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > maxBytes) { close(fd); return NULL; }
+    const size_t sz = (size_t)st.st_size;
+    uint8_t *b = (uint8_t *)malloc(sz);
+    if (!b) { close(fd); return NULL; }
+    size_t got = 0;
+    while (got < sz) {
+        const ssize_t r = pread(fd, b + got, sz - got, (off_t)got);
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    if (got != sz) { free(b); return NULL; }
+    if (lenOut) *lenOut = sz;
+    return b;
+}
+static inline void n48x_rm_flat_dir(const char *dpath) {
+    if (!dpath || !dpath[0]) return;
+    DIR *d = opendir(dpath);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char fp[N48X_PATH_MAX + 300]; struct stat st;
+            if (snprintf(fp, sizeof fp, "%s/%s", dpath, e->d_name) < (int)sizeof fp && lstat(fp, &st) == 0 && S_ISREG(st.st_mode))
+                (void)unlink(fp);
+        }
+        closedir(d);
+    }
+    (void)rmdir(dpath);
+}
+
+// Validates that top-level "stage" in a valid .meta.json matches expectedStage (vertex|fragment|kernel|compute, case-insensitive).
+static inline int n48x_meta_stage_matches(const uint8_t *bytes, size_t len, const char *expectedStage, char *why, size_t whyn) {
+    if (!expectedStage || !expectedStage[0]) return 1;
+    const char *want = NULL;
+    if (!strcasecmp(expectedStage, "vertex")) want = "Vertex";
+    else if (!strcasecmp(expectedStage, "fragment")) want = "Fragment";
+    else if (!strcasecmp(expectedStage, "kernel") || !strcasecmp(expectedStage, "compute")) want = "Kernel";
     else {
-        j = (n48x_job *)calloc(1, sizeof *j);
-        uint8_t *copy = (uint8_t *)malloc(airLen);
-        if (!j || !copy) { free(j); free(copy); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
-        memcpy(copy, air, airLen);
-        j->air = copy; j->airLen = airLen; j->refs = 2;   // the waiter and the worker
-        if (nld) {   // build 18 (P3): the worker outlives the caller's arrays
-            j->deps = (n48x_ldep *)calloc(nld, sizeof *j->deps);
-            int bad = j->deps == NULL;
-            for (size_t i = 0; i < nld && !bad; i++) {
-                char *sy = strdup(ld[i].symbol); uint8_t *ab = (uint8_t *)malloc(ld[i].airLen);
-                if (!sy || !ab) { free(sy); free(ab); bad = 1; break; }
-                memcpy(ab, ld[i].air, ld[i].airLen); j->deps[i].symbol = sy; j->deps[i].air = ab; j->deps[i].airLen = ld[i].airLen; j->nd = i + 1;
+        if (why && whyn) snprintf(why, whyn, "unsupported expected stage '%s' (want vertex|fragment|kernel)", expectedStage);
+        return 0;
+    }
+    n48x_jcur j = { (const char *)bytes, (const char *)bytes + len, why, whyn };
+    n48x_jws(&j);
+    if (j.p >= j.end || *j.p != '{') return 0;
+    j.p++; n48x_jws(&j);
+    if (j.p < j.end && *j.p == '}') {
+        if (why && whyn) snprintf(why, whyn, "meta has no stage field (expected %s)", want);
+        return 0;
+    }
+    for (;;) {
+        char k[64]; n48x_jws(&j);
+        if (!n48x_jstr(&j, k, sizeof k)) return 0;
+        n48x_jws(&j);
+        if (j.p >= j.end || *j.p != ':') return 0;
+        j.p++; n48x_jws(&j);
+        if (strcmp(k, "stage") == 0) {
+            char val[64];
+            if (!n48x_jstr(&j, val, sizeof val)) {
+                if (why && whyn) snprintf(why, whyn, "meta stage field is missing or not a string (expected %s)", want);
+                return 0;
             }
-            if (bad) { j->refs = 1; n48x_job_unref(e, j); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
+            if (strcmp(val, want) != 0) {
+                if (why && whyn) snprintf(why, whyn, "meta stage '%s' does not match expected '%s'", val, want);
+                return 0;
+            }
+            return 1;
         }
-        snprintf(j->dir, sizeof j->dir, "%s", dir); memcpy(j->sha, sha, 65); snprintf(j->name, sizeof j->name, "%s", fname ? fname : ""); j->rsc = rsc;
-        if (!e->started) {
-            pthread_t t;
-            if (n48x_spawn(&t, n48x_worker_main, e, e->stack) != 0) { j->refs = 1; n48x_job_unref(e, j); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
-            e->started = 1;
+        if (!n48x_jskip(&j, 2)) return 0;
+        n48x_jws(&j);
+        if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+        if (j.p < j.end && *j.p == '}') break;
+        return 0;
+    }
+    if (why && whyn) snprintf(why, whyn, "meta has no stage field (expected %s)", want);
+    return 0;
+}
+
+// Section 4.1: Shared runtime-parity shader key derivation and cache version-directory verification.
+// Matches Navi48CoreResources.m:n48_rsc_key, Navi48Pipelines.m:n48x_linkage_check + n48x_setup_locked, and n48x_link_sha.
+static inline int n48x_compute_key_linked(const uint8_t *air, size_t airLen,
+                                          const n48x_ldep *ld, size_t nld,
+                                          char out[65], char *why, size_t whyn) {
+    if (out) out[0] = 0;
+    if (why && whyn) why[0] = 0;
+    if (!out || !air || !n48x_air_size_ok(airLen)) {
+        if (why && whyn) snprintf(why, whyn, "invalid entry AIR bitcode");
+        return -1;
+    }
+    if (nld > N48X_MAX_DEPS || (nld && !ld)) {
+        if (why && whyn) snprintf(why, whyn, "too many linked dependencies (%zu > %u)", nld, N48X_MAX_DEPS);
+        return -1;
+    }
+    char entrySha[65];
+    n48x_sha256_hex(air, airLen, entrySha);
+    char (*depShas)[65] = NULL;
+    const char **syms = NULL;
+    const char **shas = NULL;
+    if (nld > 0) {
+        depShas = (char (*)[65])calloc(nld, sizeof *depShas);
+        syms = (const char **)calloc(nld, sizeof *syms);
+        shas = (const char **)calloc(nld, sizeof *shas);
+        if (!depShas || !syms || !shas) {
+            free(depShas); free(syms); free(shas);
+            if (why && whyn) snprintf(why, whyn, "out of memory");
+            return -1;
         }
-        if (e->tail) e->tail->next = j; else e->head = j;
-        e->tail = j;
-        pthread_cond_signal(&e->cvWork);
+        size_t totAir = 0;
+        for (size_t i = 0; i < nld; i++) {
+            if (!ld[i].symbol || !ld[i].symbol[0] || !ld[i].air || !n48x_air_size_ok(ld[i].airLen)) {
+                free(depShas); free(syms); free(shas);
+                if (why && whyn) snprintf(why, whyn, "linked dependency %zu has missing symbol or invalid AIR size", i);
+                return -1;
+            }
+            totAir += ld[i].airLen;
+            if (totAir > N48X_MAX_DEP_AIR) {
+                free(depShas); free(syms); free(shas);
+                if (why && whyn) snprintf(why, whyn, "linked dependencies exceed %u byte cap", N48X_MAX_DEP_AIR);
+                return -1;
+            }
+            n48x_sha256_hex(ld[i].air, ld[i].airLen, depShas[i]);
+            for (size_t k = 0; k < i; k++) {
+                if (strcmp(syms[k], ld[i].symbol) == 0 && strcmp(depShas[k], depShas[i]) != 0) {
+                    if (why && whyn) snprintf(why, whyn, "linked symbol '%s' maps to two different AIR bodies", ld[i].symbol);
+                    free(depShas); free(syms); free(shas);
+                    return -1;
+                }
+            }
+            syms[i] = ld[i].symbol;
+            shas[i] = depShas[i];
+        }
     }
-    int rc = N48X_E_TIMEOUT;
-    if (waitMs > 0) {
-        struct timeval tv; gettimeofday(&tv, NULL);
-        struct timespec ts; ts.tv_sec = tv.tv_sec + waitMs / 1000; ts.tv_nsec = (long)tv.tv_usec * 1000 + (long)(waitMs % 1000) * 1000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-        while (!j->done) { if (pthread_cond_timedwait(&e->cvDone, &e->mu, &ts) == ETIMEDOUT) break; }
+    const int rc = n48x_link_sha(out, entrySha, nld, syms, shas);
+    free(depShas); free(syms); free(shas);
+    if (rc != 0) {
+        if (why && whyn) snprintf(why, whyn, "cannot form linked shader key");
+        return -1;
     }
-    if (j->done) { rc = j->rc; if (err && errn) snprintf(err, errn, "%s", j->err); }
-    n48x_job_unref(e, j);
-    pthread_mutex_unlock(&e->mu);
+    return 0;
+}
+
+static inline int n48x_compute_shader_key(const uint8_t *air, size_t airLen,
+                                          const n48x_ldep *ld, size_t nld, int linkedMode,
+                                          uint32_t sampleCount, int sampleCountExplicit,
+                                          const char *stage,
+                                          char outSha[65], uint32_t *effectiveRscOut,
+                                          char *why, size_t whyn) {
+    if (outSha) outSha[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (why && whyn) why[0] = 0;
+    if (!outSha || !air || !n48x_air_size_ok(airLen)) {
+        if (why && whyn) snprintf(why, whyn, "invalid AIR bitcode");
+        return -1;
+    }
+    if (sampleCount > 64u) {
+        if (why && whyn) snprintf(why, whyn, "invalid sample count %u (expected 0..64)", (unsigned)sampleCount);
+        return -1;
+    }
+    const int isKernel = (stage && stage[0] && (!strcasecmp(stage, "kernel") || !strcasecmp(stage, "compute")));
+    if (isKernel && sampleCount != 0) {
+        if (why && whyn) snprintf(why, whyn, "inconsistent context: compute/kernel stage cannot use non-zero --sample-count (%u)", (unsigned)sampleCount);
+        return -1;
+    }
+    if (nld > 0 || linkedMode) {
+        if (sampleCount != 0) {
+            if (why && whyn) snprintf(why, whyn, "inconsistent context: linked pipeline key does not take non-zero --sample-count (%u)", (unsigned)sampleCount);
+            return -1;
+        }
+        return n48x_compute_key_linked(air, airLen, ld, nld, outSha, why, whyn);
+    }
+    char plain[65];
+    if (n48x_compute_key_plain(air, airLen, plain) != 0) {
+        if (why && whyn) snprintf(why, whyn, "failed to hash AIR bitcode");
+        return -1;
+    }
+    if (n48x_air_needs_rsc(air, airLen)) {
+        if (sampleCount == 0) {
+            if (why && whyn) snprintf(why, whyn, "missing required context: AIR references air.get_num_samples; specify non-zero --sample-count (1..64)%s",
+                                      sampleCountExplicit ? " (got 0)" : "");
+            return -1;
+        }
+        return n48x_compute_key_rsc(plain, air, airLen, sampleCount, outSha, effectiveRscOut);
+    }
+    return n48x_compute_key_rsc(plain, air, airLen, sampleCount, outSha, effectiveRscOut);
+}
+
+static inline int n48x_verify_reverify_key(const char *expectedSha,
+                                           const uint8_t *air, size_t airLen,
+                                           const n48x_ldep *ld, size_t nld, int linkedMode,
+                                           uint32_t sampleCount, int sampleCountExplicit,
+                                           const char *stage,
+                                           char computedShaOut[65], uint32_t *effectiveRscOut,
+                                           char *why, size_t whyn) {
+    if (computedShaOut) computedShaOut[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (why && whyn) why[0] = 0;
+    if (!n48x_sha_ok(expectedSha)) {
+        if (why && whyn) snprintf(why, whyn, "expected --sha must be 64 lowercase hex characters");
+        return N48X_E_REFUSED;
+    }
+    char computed[65]; uint32_t effRsc = 0;
+    if (n48x_compute_shader_key(air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
+                                stage, computed, &effRsc, why, whyn) != 0) {
+        return N48X_E_REFUSED;
+    }
+    if (computedShaOut) memcpy(computedShaOut, computed, 65);
+    if (effectiveRscOut) *effectiveRscOut = effRsc;
+    if (strcmp(computed, expectedSha) != 0) {
+        if (why && whyn) snprintf(why, whyn, "shader key mismatch: computed %.16s... from AIR/context does not match expected --sha %.16s...", computed, expectedSha);
+        return N48X_E_REFUSED;
+    }
+    return N48X_OK;
+}
+
+static inline int n48x_compute_dir_key(const char *xlPath, const char *readerOverride,
+                                       const char *osVersionOverride, char outKey[17],
+                                       char *why, size_t whyn) {
+    if (outKey) outKey[0] = 0;
+    if (why && whyn) why[0] = 0;
+    if (!outKey || !xlPath || !xlPath[0]) {
+        if (why && whyn) snprintf(why, whyn, "missing translator dylib path for cache version key");
+        return -1;
+    }
+    uint8_t xl[16], rd[16];
+    memset(rd, 0, sizeof rd);
+    if (!n48x_file_uuid(xlPath, xl)) {
+        if (why && whyn) snprintf(why, whyn, "translator dylib '%s' is missing or has no LC_UUID", xlPath);
+        return -1;
+    }
+    if (readerOverride && readerOverride[0]) {
+        if (!n48x_file_uuid(readerOverride, rd)) {
+            if (why && whyn) snprintf(why, whyn, "reader library '%s' is missing or has no LC_UUID", readerOverride);
+            return -1;
+        }
+    } else {
+        uuid_t cu;
+        if (!_dyld_get_shared_cache_uuid(cu)) {
+            if (why && whyn) snprintf(why, whyn, "cannot read dyld shared cache UUID for reader identity");
+            return -1;
+        }
+        memcpy(rd, cu, 16);
+    }
+    char osvBuf[64] = "";
+    const char *osv = osVersionOverride;
+    if (!osv || !osv[0]) {
+        size_t osn = sizeof osvBuf;
+        if (sysctlbyname("kern.osversion", osvBuf, &osn, NULL, 0) != 0 || !osvBuf[0]) {
+            if (why && whyn) snprintf(why, whyn, "cannot determine kern.osversion");
+            return -1;
+        }
+        osv = osvBuf;
+    }
+    uint8_t ov[CC_SHA256_DIGEST_LENGTH];
+    n48x_override_hash(ov);
+    n48x_key(outKey, xl, rd, ov, osv);
+    return 0;
+}
+
+static inline int n48x_parent_is_cache_root(const char *parent) {
+    if (!parent || !parent[0]) return 0;
+    size_t len = strlen(parent);
+    while (len > 1 && parent[len - 1] == '/') len--;
+    const char *base = parent;
+    for (size_t i = len; i > 0; i--) { if (parent[i - 1] == '/') { base = parent + i; break; } }
+    const size_t bl = (size_t)((parent + len) - base);
+    return (bl == sizeof N48X_CACHE_SUB - 1 && memcmp(base, N48X_CACHE_SUB, bl) == 0) ||
+           (bl == sizeof N48X_CACHE_SUB_LEGACY - 1 && memcmp(base, N48X_CACHE_SUB_LEGACY, bl) == 0);
+}
+
+static inline int n48x_extract_parent_dir(const char *dir, char parentOut[N48X_PATH_MAX]) {
+    if (parentOut) parentOut[0] = 0;
+    if (!dir || !dir[0]) return 0;
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/') len--;
+    if (len >= N48X_PATH_MAX) return 0;
+    const char *sl = NULL;
+    for (size_t i = len; i > 0; i--) { if (dir[i - 1] == '/') { sl = dir + (i - 1); break; } }
+    if (!sl || sl == dir) return 0;
+    const size_t plen = (size_t)(sl - dir);
+    if (plen == 0 || plen >= N48X_PATH_MAX) return 0;
+    if (parentOut) { memcpy(parentOut, dir, plen); parentOut[plen] = 0; }
+    return 1;
+}
+
+static inline int n48x_verify_dir_key(const char *dir, const char *xlPath, const char *readerOverride,
+                                      const char *osVersionOverride, const char *expectedDirKeyOpt,
+                                      int forceVerify, char computedKeyOut[17], char *why, size_t whyn) {
+    if (computedKeyOut) computedKeyOut[0] = 0;
+    if (why && whyn) why[0] = 0;
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
+        if (why && whyn) snprintf(why, whyn, "cache directory '%s' is not an accessible non-symlink directory owned by current user", dir ? dir : "");
+        return N48X_E_IO;
+    }
+    char canonPar[N48X_PATH_MAX], rawPar[N48X_PATH_MAX], vpar[N48X_PATH_MAX], vkey[17];
+    const int hasCanonPar = n48x_extract_parent_dir(canonDir, canonPar);
+    const int hasRawPar = n48x_extract_parent_dir(dir, rawPar);
+    const int splitOk = n48x_split_canonical_ver_path(canonDir, vpar, vkey);
+    const int autoVerify = (hasCanonPar && n48x_parent_is_cache_root(canonPar)) ||
+                           (hasRawPar && n48x_parent_is_cache_root(rawPar));
+    const int mustVerify = forceVerify || autoVerify ||
+                           (osVersionOverride && osVersionOverride[0]) ||
+                           (expectedDirKeyOpt && expectedDirKeyOpt[0]);
+    if (!mustVerify) return N48X_OK;
+    if (!splitOk) {
+        if (why && whyn) snprintf(why, whyn, "cache directory '%s' does not end in a valid 16-hex version key", canonDir);
+        return N48X_E_REFUSED;
+    }
+    char expected[17];
+    if (n48x_compute_dir_key(xlPath, readerOverride, osVersionOverride, expected, why, whyn) != 0)
+        return N48X_E_REFUSED;
+    if (computedKeyOut) memcpy(computedKeyOut, expected, 17);
+    if (expectedDirKeyOpt && expectedDirKeyOpt[0]) {
+        if (!n48x_key_ok(expectedDirKeyOpt)) {
+            if (why && whyn) snprintf(why, whyn, "invalid --expected-dir-key '%s' (must be 16 lowercase hex)", expectedDirKeyOpt);
+            return N48X_E_REFUSED;
+        }
+        if (strcmp(expectedDirKeyOpt, expected) != 0) {
+            if (why && whyn) snprintf(why, whyn, "expected dir key '%s' does not match runtime key '%s'", expectedDirKeyOpt, expected);
+            return N48X_E_REFUSED;
+        }
+    }
+    if (strcmp(vkey, expected) != 0) {
+        if (why && whyn) snprintf(why, whyn, "cache dir version key '%s' does not match runtime key '%s' (translator/reader/overrides/osversion mismatch)", vkey, expected);
+        return N48X_E_REFUSED;
+    }
+    return N48X_OK;
+}
+
+// Quarantine-preserving single-key reverify:
+// NEVER unlinks <dir>/<sha>.crash or <dir>/<sha>.retry before reverifying! Holds Level-1 version LOCK_SH on target dir, snapshots
+// the current published generation, runs translation + spirv-val + .meta.json (and optional expectedStage) validation inside an isolated
+// private temporary staging directory while <sha>.crash remains intact in dir. ONLY when all checks pass, acquires <sha>.lock LOCK_EX,
+// refuses to overwrite a newer published generation, atomically publishes generation-tagged .meta.json + .spv + .pub manifest, and
+// ONLY THEN lifts .crash / .retry / .fail while still holding LOCK_EX. Any failure or SIGKILL leaves .crash / prior gen untouched.
+static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, const char *sha, const char *fname, const char *expectedStage,
+                                          const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, uint32_t rsc,
+                                          const char *spirvValPath, uint64_t *genOut, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (genOut) *genOut = 0;
+    if (!dp || !dp->air_to_text || !dp->translate || !dp->free_text || !dp->release) return N48X_E_UNAVAILABLE;
+    if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
+    if (!n48x_sha_ok(sha) || !dir || !dir[0] || n48xm_is(dir)) { n48x_set_err(err, errn, "bad sha or directory%s", ""); return N48X_E_IO; }
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
+        n48x_set_err(err, errn, "cache directory unavailable%s", "");
+        return N48X_E_IO;
+    }
+    if (rsc && !dp->set_rsc) { n48x_set_err(err, errn, "the translator library cannot take a raster sample count%s", ""); return N48X_E_UNAVAILABLE; }
+
+    int targetVerFd = -1;
+    char vpar[N48X_PATH_MAX], vkey[17];
+    if (n48x_split_canonical_ver_path(canonDir, vpar, vkey)) {
+        targetVerFd = n48x_ver_lock_sh(vpar, vkey);
+        if (targetVerFd < 0) {
+            n48x_set_err(err, errn, "cannot lock target cache version directory%s", "");
+            return N48X_E_IO;
+        }
+    }
+
+    // Snapshot currently published generation under LOCK_SH so an older reverify can never overwrite a newer published generation.
+    uint64_t baseGen = 0;
+    {
+        const int rlock = n48x_key_lock_sh(canonDir, sha);
+        if (rlock < 0) {
+            n48x_ver_unlock(targetVerFd);
+            n48x_set_err(err, errn, "cannot lock target shader key%s", "");
+            return N48X_E_IO;
+        }
+        char pubP[N48X_PATH_MAX]; n48x_pub_t curPub;
+        if (n48x_file_path(pubP, sizeof pubP, canonDir, sha, N48X_EXT_PUB) && n48x_parse_pub_file(pubP, &curPub, NULL) == 1)
+            baseGen = curPub.gen;
+        n48x_key_unlock(rlock);
+    }
+
+    const char *tbase = getenv("N48_TEST_TMP");
+    if (!tbase || !tbase[0]) tbase = getenv("TMPDIR");
+    if (!tbase || !tbase[0]) tbase = "/private/tmp";
+    char stageDir[N48X_PATH_MAX];
+    const size_t tbl = strlen(tbase);
+    if (snprintf(stageDir, sizeof stageDir, "%s%sn48x-reverify.XXXXXX", tbase, tbase[tbl - 1] == '/' ? "" : "/") >= (int)sizeof stageDir || !mkdtemp(stageDir)) {
+        n48x_ver_unlock(targetVerFd);
+        n48x_set_err(err, errn, "cannot create isolated staging directory%s", "");
+        return N48X_E_IO;
+    }
+
+    n48x_fire_rv_hook(N48X_RV_STAGE_BEFORE_TRANSLATE);
+
+    n48x_rv_wrap_ctx wctx = { dp };
+    n48x_deps wdp; memset(&wdp, 0, sizeof wdp);
+    wdp.ctx = &wctx;
+    wdp.air_to_text = n48x_rv_air;
+    wdp.free_text = n48x_rv_free_text;
+    wdp.translate = n48x_rv_xl;
+    wdp.release = n48x_rv_release;
+    wdp.translate_linked = dp->translate_linked ? n48x_rv_xl_linked : NULL;
+    wdp.set_rsc = dp->set_rsc ? n48x_rv_set_rsc : NULL;
+    wdp.air_to_text_simplified = dp->air_to_text_simplified ? n48x_rv_air_simp : NULL;
+    wdp.air_to_text_level = dp->air_to_text_level ? n48x_rv_air_lvl : NULL;
+
+    if (dp->set_rsc) dp->set_rsc(dp->ctx, rsc);
+    int rc = n48x_translate_job_x(&wdp, stageDir, sha, fname, air, airLen, ld, nld, err, errn);
+    if (dp->set_rsc && rsc) dp->set_rsc(dp->ctx, 0);
+    if (rc != N48X_OK) { n48x_rm_flat_dir(stageDir); n48x_ver_unlock(targetVerFd); return rc; }
+
+    char stSpv[N48X_PATH_MAX], why[320]; why[0] = 0;
+    n48x_cache_pair_t stPair; memset(&stPair, 0, sizeof stPair);
+    if (n48x_user_cache_read_pair_timed(stageDir, sha, -1, &stPair, why, sizeof why) != N48X_READ_OK) {
+        if (!why[0]) snprintf(why, sizeof why, "staged output missing or corrupt");
+        rc = N48X_E_IO;
+        goto out;
+    }
+    if (stPair.gen > 0) {
+        if (!n48x_gen_file_path(stSpv, sizeof stSpv, stageDir, sha, stPair.gen, N48X_EXT_SPV)) { rc = N48X_E_IO; goto out; }
+    } else if (!n48x_file_path(stSpv, sizeof stSpv, stageDir, sha, N48X_EXT_SPV)) {
+        rc = N48X_E_IO; goto out;
+    }
+    if (!n48_spv_valid(stPair.spv, stPair.spvLen, why, sizeof why)) { rc = N48X_E_REFUSED; goto out; }
+    rc = n48x_run_spirv_val(spirvValPath, stSpv, why, sizeof why);
+    if (rc != N48X_OK) goto out;
+    if (!n48x_meta_json_valid(stPair.meta, stPair.metaLen, why, sizeof why)) { rc = N48X_E_REFUSED; goto out; }
+    if (!n48x_meta_stage_matches(stPair.meta, stPair.metaLen, expectedStage, why, sizeof why)) { rc = N48X_E_REFUSED; goto out; }
+
+    n48x_fire_rv_hook(N48X_RV_STAGE_PRE_PUBLISH);
+
+    {
+        const int klock = n48x_key_lock(canonDir, sha);
+        if (klock < 0) { snprintf(why, sizeof why, "cannot lock target shader key"); rc = N48X_E_IO; goto out; }
+        uint64_t pubGen = 0; int64_t pubDelta = 0;
+        rc = n48x_publish_pair_locked_ex(canonDir, sha, stPair.meta, stPair.metaLen, stPair.spv, stPair.spvLen,
+                                         baseGen, /*checkBaseGen=*/1, /*liftQuarantine=*/1, /*fireRvHooks=*/1,
+                                         &pubGen, &pubDelta, why, sizeof why);
+        n48x_key_unlock(klock);
+        if (rc == N48X_OK) {
+            if (genOut) *genOut = pubGen;
+            (void)n48x_trim_maybe_delta(canonDir, N48X_CACHE_CAP, pubDelta);
+        }
+    }
+out:
+    n48x_cache_pair_free(&stPair);
+    n48x_rm_flat_dir(stageDir);
+    n48x_ver_unlock(targetVerFd);
+    if (rc != N48X_OK && err && errn && why[0]) snprintf(err, errn, "%s", why);
     return rc;
 }
-// One function's varyings (see n48x_vary_extract). sha: the plain sha-256 of the bitcode. Waits up to waitMs; *out is a malloc'ed copy of the array text.
-#define N48X_VARY_DIR "vary:"   // the job's "directory": only a name that keeps these jobs apart from translations of the same sha
-static inline int n48x_engine_run_mode(n48x_engine *e, int mode, const char *jobdir, const char *sha, const uint8_t *air, size_t airLen, uint32_t rsc, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
-    if (err && errn) err[0] = 0;
-    *out = NULL; if (outLen) *outLen = 0;
-    if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
-    if (!n48x_sha_ok(sha)) return N48X_E_IO;
-    pthread_mutex_lock(&e->mu);
-    n48x_job *j = n48x_find_job(e, jobdir, sha);
-    if (j) j->refs++;
-    else {
-        j = (n48x_job *)calloc(1, sizeof *j);
-        uint8_t *copy = (uint8_t *)malloc(airLen);
-        if (!j || !copy) { free(j); free(copy); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
-        memcpy(copy, air, airLen);
-        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = mode; j->rsc = rsc;   // The caller's sha already names rsc
-        snprintf(j->dir, sizeof j->dir, "%s", jobdir); memcpy(j->sha, sha, 65);
-        if (!e->started) {
-            pthread_t t;
-            if (n48x_spawn(&t, n48x_worker_main, e, e->stack) != 0) { j->refs = 1; n48x_job_unref(e, j); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
-            e->started = 1;
-        }
-        if (e->tail) e->tail->next = j; else e->head = j;
-        e->tail = j;
-        pthread_cond_signal(&e->cvWork);
-    }
-    int rc = N48X_E_TIMEOUT;
-    if (waitMs > 0) {
-        struct timeval tv; gettimeofday(&tv, NULL);
-        struct timespec ts; ts.tv_sec = tv.tv_sec + waitMs / 1000; ts.tv_nsec = (long)tv.tv_usec * 1000 + (long)(waitMs % 1000) * 1000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-        while (!j->done) { if (pthread_cond_timedwait(&e->cvDone, &e->mu, &ts) == ETIMEDOUT) break; }
-    }
-    if (j->done) {
-        rc = j->rc; if (err && errn) snprintf(err, errn, "%s", j->err);
-        if (rc == N48X_OK && j->out) { char *o = (char *)malloc(j->outLen + 1); if (o) { memcpy(o, j->out, j->outLen + 1); *out = o; if (outLen) *outLen = j->outLen; } else rc = N48X_E_IO; }
-    }
-    n48x_job_unref(e, j);
-    pthread_mutex_unlock(&e->mu);
-    return rc;
+static inline int n48x_reverify_one_x(const n48x_deps *dp, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen,
+                                      const n48x_ldep *ld, size_t nld, uint32_t rsc, const char *spirvValPath, char *err, size_t errn) {
+    return n48x_reverify_one_stage(dp, dir, sha, fname, NULL, air, airLen, ld, nld, rsc, spirvValPath, NULL, err, errn);
 }
-static inline int n48x_engine_run_vary(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, uint32_t rsc, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
-    return n48x_engine_run_mode(e, 1, N48X_VARY_DIR, sha, air, airLen, rsc, waitMs, out, outLen, err, errn);
+static inline int n48x_reverify_one(const n48x_deps *dp, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, char *err, size_t errn) {
+    return n48x_reverify_one_stage(dp, dir, sha, fname, NULL, air, airLen, NULL, 0, 0, NULL, NULL, err, errn);
 }
-#define N48X_AIRTEXT_DIR "<airtext>"
-static inline int n48x_engine_run_airtext(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
-    return n48x_engine_run_mode(e, 2, N48X_AIRTEXT_DIR, sha, air, airLen, 0, waitMs, out, outLen, err, errn);
+// Key-verified single-key reverify: derives runtime-parity shader key from AIR + sampleCount + linked deps,
+// asserts computed key == expectedSha BEFORE touching target dir or staging, and translates with effectiveRsc.
+static inline int n48x_reverify_one_verified(const n48x_deps *dp, const char *dir, const char *expectedSha, const char *fname, const char *expectedStage,
+                                             const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int linkedMode,
+                                             uint32_t sampleCount, int sampleCountExplicit,
+                                             const char *spirvValPath, uint64_t *genOut, char *err, size_t errn) {
+    char computed[65]; uint32_t effRsc = 0;
+    const int krc = n48x_verify_reverify_key(expectedSha, air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
+                                             expectedStage, computed, &effRsc, err, errn);
+    if (krc != N48X_OK) return krc;
+    return n48x_reverify_one_stage(dp, dir, computed, fname, expectedStage, air, airLen, ld, nld, effRsc, spirvValPath, genOut, err, errn);
 }
-// The unlinked request (every caller before build 18).
-static inline int n48x_engine_run(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, int waitMs, char *err, size_t errn) {
-    return n48x_engine_run_linked(e, dir, sha, fname, air, airLen, NULL, 0, waitMs, err, errn);
-}
+
+#include "n48_xlate_runtime.inc"
 
 #endif /* N48_XLATE_H */

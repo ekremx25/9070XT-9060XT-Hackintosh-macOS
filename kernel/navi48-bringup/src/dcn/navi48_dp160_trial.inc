@@ -3,7 +3,7 @@
 #include "navi48_dp_abort_runtime.inc"
 #include "navi48_dp160_rounds.h"   // roadmap-4k160 824 (D1b-1): the round-status bits (pure)
 namespace {
-bool dp160_armed(){uint32_t value=0;return PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1;}
+bool dp160_armed(){uint32_t value=0;return (PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1)||dp4kActive();}
 bool dp160_diag_armed(){uint32_t value=0;return PE_parse_boot_argn("navi48-smu-transport-diag",&value,sizeof(value))&&value==1;}
 struct Dp160Trial : DpLinkTest {
  n48thermal::State thermal{};n48fixed::State policy{};
@@ -13,8 +13,33 @@ struct Dp160Trial : DpLinkTest {
  Dp160Trial(){targetHz=160;}
  bool admitted(){return dp160_armed()&&gDp160ForwardOwner==static_cast<DpLinkTest*>(this)&&
   !abort()&&gDcn.dev&&amdgpu::smu_boot_dpm_enabled()&&!amdgpu::smu_early_dal_blocked()&&source_precheck();}
- bool query(uint64_t end){bool attempted=false;return memory_query(end,&attempted);}
- bool inherit_memory(uint64_t end){bool attempted=false;return memory_acquire(end,&attempted);}
+ // Option 4, stage 6: beside a foreign main display the boot's clock hold already owns the HDMI / DAL gate, the memory policy and the DCF
+ // pin for the whole boot (the second display's 4K60 runs on its floors). A second owner is impossible (first hardware trial, 9 Dec 2026:
+ // MemoryQuery refused after 14 ms). The first transaction runs under THAT owner: its reservation is in exactly the state this
+ // transaction's own reservation would be in after MemoryQuery / Memory / Policy (reserved, presentation open, nothing mutated).
+ // No message here; the two thermal samples that follow renew the permit under the same owner (as a round does).
+ bool foreignOwner=false;
+ bool adopt_foreign(uint32_t t,uint64_t end){
+  if(now_us()>=end||dplt_closing()||!source_precheck())return false;
+  (void)dpForeignHold(nullptr,&memory,&policy);
+  gen=scanGeneration();lease=t;leaseTaken=true;foreignOwner=true;
+  const bool gate=gHdmiLease.owns(t)&&!gHdmiLease.presentation_only();
+  const bool dal=amdgpu::dal_hdmi_owned(t);
+  const bool mem=dal&&amdgpu::dal_dp_memory_held_ready(t);
+  const bool pol=mem&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,t);
+  N48LOG("DP160 foreign owner adopted: token %u generation %u; gate %u DAL %u memory held %u DCF policy held %u",t,gen,(unsigned)gate,(unsigned)dal,(unsigned)mem,(unsigned)pol);
+  if(mem&&!pol)amdgpu::dal_dp_fixed_policy_explain(*gDcn.dev,t);
+  return gate&&dal&&mem&&pol&&now_us()<end&&!dplt_closing()&&gen==scanGeneration();
+ }
+ bool query(uint64_t end){
+  uint32_t t=0;foreignOwner=false;
+  if((dpprod::second()||dp4kActive())&&dpMainForeign()&&dpForeignHold(&t,nullptr,nullptr))return adopt_foreign(t,end);
+  bool attempted=false;return memory_query(end,&attempted);
+ }
+ bool inherit_memory(uint64_t end){
+  if(foreignOwner){clockPolicy=n48dpclock::Ready;return amdgpu::dal_dp_memory_held_ready(lease)&&now_us()<end;}
+  bool attempted=false;return memory_acquire(end,&attempted);
+ }
  bool sample(bool second,uint64_t end){
   const bool ready=amdgpu::dal_dp_thermal_observe(*gDcn.dev,lease,&thermal,end);
   if(thermal.stopped)return false;
@@ -32,7 +57,10 @@ struct Dp160Trial : DpLinkTest {
   }
   return false;
  }
- bool pin_dcf(uint64_t end){return amdgpu::dal_dp_fixed_policy_acquire(*gDcn.dev,lease,&policy,end);}
+ bool pin_dcf(uint64_t end){
+  if(foreignOwner)return amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,lease)&&now_us()<end;   // stage 6: pinned by the boot's hold
+  return amdgpu::dal_dp_fixed_policy_acquire(*gDcn.dev,lease,&policy,end);
+ }
  bool preflight(uint64_t end){return dpAbortProviderCapable()&&DpLinkTest::preflight(end);}
  bool mark_mutation(){return cancellation.captureBaseline()&&DpLinkTest::mark_mutation();}
  bool finish_thermal_only(){
@@ -44,15 +72,15 @@ struct Dp160Trial : DpLinkTest {
   // mc/bytes to the private snapshot. Save the exact original capacity now.
   originalBytes=bytes;return DpLinkTest::capture(end);
  }
- bool cursor_off(uint64_t end){return now_us()<end&&!abort()&&gDpCursor.disable()&&now_us()<end;}
+ bool cursor_off(uint64_t end){return now_us()<end&&!abort()&&(dpprod::second()||gDpCursor.disable())&&now_us()<end;}
  bool raise720(uint64_t end){
   // roadmap-4k160 E15: quiesce() keeps its REQUESTED copy; the clock bridge must see the producer's
   // CURRENT acknowledged message (same N48DP_POLL check as Dp160ClockConnection::paused and dp_commit).
   // Read only; producerToken itself is left unchanged.
   n48dp_msg acked{};
-  const IOReturn prc=amdgpu::n1c_dp_pause_control(producerRef,N48DP_POLL,&producerToken,&acked,nullptr);
+  const IOReturn prc=dpprod::n1c_dp_pause_control(producerRef,N48DP_POLL,&producerToken,&acked,nullptr);
   if(prc!=kIOReturnSuccess||!n48dp_token(&producerToken,&acked)||acked.phase!=N48DP_ACKED||acked.fault||
-     acked.generation!=gen||acked.session!=producerRef.id||!amdgpu::n1c_dp_pause_drained(producerRef,producerToken)){
+     acked.generation!=gen||acked.session!=producerRef.id||!dpprod::n1c_dp_pause_drained(producerRef,producerToken)){
    N48LOG("DP160 clock raise refused: producer poll rc 0x%x token %u phase %u fault %u generation %llu/%u session %u/%u",
     (unsigned)prc,(unsigned)n48dp_token(&producerToken,&acked),(unsigned)acked.phase,(unsigned)acked.fault,
     (unsigned long long)acked.generation,gen,
@@ -85,10 +113,10 @@ struct Dp160Trial : DpLinkTest {
  // retain_failure, WITHOUT the preparation cancellation (that undo belongs to a forward that never reached Live).
  void retain_after_return(){
   if(leaseTaken)(void)gHdmiLease.close_present(lease);
-  scanDpHoldFault(gen);framebuffer.quarantine();
+  dpprod::scanDpHoldFault(gen);framebuffer.quarantine();
   if(begun)(void)gDpTransport.fail();
   if(pauseRequested){n48dp_msg request=producerToken,out{};request.fault=N48DP_F_GPU_UNKNOWN;
-   (void)amdgpu::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
+   (void)dpprod::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
  }
  bool return_desktop(uint64_t end){
   if(now_us()>=end||abort()||!live||!originalBytes)return false;
@@ -128,17 +156,22 @@ struct Dp160Trial : DpLinkTest {
   const bool floors=owner&&gDcn.dev&&amdgpu::dal_dp_memory_held_ready(lease)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,lease)&&
    clockPolicy==n48dpclock::Ready;
   const bool clockFree=owner&&!amdgpu::dal_dp_clock_held(lease);
-  const bool scan=gen&&gen==scanGeneration()&&scanDpReturnedHealthy(gen,lease);
+  const bool scan=gen&&gen==scanGeneration()&&dpprod::scanDpReturnedHealthy(gen,lease);
   const bool fresh=!mutationMarked&&!pauseRequested&&!holdTaken&&!begun&&!live&&framebuffer.releasedHealthy();
   N48LOG("DP160 round adopt: owner %u pins %u policy %u clock-free %u scan %u fresh %u; lease %u generation %u",
    (unsigned)owner,(unsigned)pins,(unsigned)floors,(unsigned)clockFree,(unsigned)scan,(unsigned)fresh,lease,gen);
   if(!(now_us()<end&&!abort()&&owner&&pins&&floors&&clockFree&&scan&&fresh))return false;
-  const bool first=sample(false,end);
-  const bool apart=first&&separate_samples(end);
-  const bool second=apart&&sample(true,end);
-  N48LOG("DP160 round adopt: thermal permit renewed %u (baseline %u separated %u qualified %u; samples %u reason %u stopped %u; edge %u hotspot %u memory %u C; valid until %llu us, now %llu)",
+  bool first=false,apart=false,second=false;
+  for(unsigned tries=0;tries<4u&&now_us()<end&&!abort();++tries){
+   if(tries){amdgpu::smu_s3_dp_thermal_reset();thermal={};IOSleep(300);}
+   first=sample(false,end);
+   apart=first&&separate_samples(end);
+   second=apart&&sample(true,end);
+   if(second||!thermal.stopped||thermal.reason!=n48thermal::Reason::Power)break;
+  }
+  N48LOG("DP160 round adopt: thermal permit renewed %u (baseline %u separated %u qualified %u; samples %u reason %u stopped %u; edge %u hotspot %u memory %u C; %u W; valid until %llu us, now %llu)",
    (unsigned)second,(unsigned)first,(unsigned)apart,(unsigned)second,thermal.samples,(unsigned)thermal.reason,(unsigned)thermal.stopped,
-   (unsigned)thermal.last.edgeC,(unsigned)thermal.last.hotspotC,(unsigned)thermal.last.memoryC,(unsigned long long)thermal.validUntil,(unsigned long long)now_us());
+   (unsigned)thermal.last.edgeC,(unsigned)thermal.last.hotspotC,(unsigned)thermal.last.memoryC,(unsigned)thermal.last.socketW,(unsigned long long)thermal.validUntil,(unsigned long long)now_us());
   return second&&now_us()<end&&!abort()&&amdgpu::dal_dp_memory_held_ready(lease)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,lease);
  }
  // Preflight of a round: the first round's checks, except that the lease is already the presentation-only owner, so the gate is
@@ -149,7 +182,7 @@ struct Dp160Trial : DpLinkTest {
      !source_precheck()){N48LOG("DP160 round preflight refused: owner / policy / generation / source pre-check");return false;}
   if(!route_ready())return false;
   if(!dplt_cursor_ready()){N48LOG("DP160 round preflight refused: cursor image ingress unavailable; producer not paused");return false;}
-  const IOReturn ownerRc=amdgpu::n1c_dp_pause_owner(gen,&producerRef,&producerToken);
+  const IOReturn ownerRc=dpprod::n1c_dp_pause_owner(gen,&producerRef,&producerToken);
   if(ownerRc!=kIOReturnSuccess){N48LOG("DP160 round preflight refused: producer-owner rc 0x%x generation %u",(unsigned)ownerRc,gen);return false;}
   if(!gHdmiLease.close_present(lease)){N48LOG("DP160 round preflight refused: HDMI presentation close lease %u",lease);return false;}
   roundGateClosed=true;
@@ -188,7 +221,7 @@ struct Dp160Trial : DpLinkTest {
    // The producer was asked to pause but nothing else happened (no scan hold, no private buffer, the framebuffer writers were not
    // taken again). If it acknowledged, resume it and reopen the gate: the single-pipe 60 Hz desktop continues. One attempt.
    n48dp_msg resumed{};
-   const IOReturn rc=amdgpu::n1c_dp_pause_resume(producerRef,&producerToken,&resumed);
+   const IOReturn rc=dpprod::n1c_dp_pause_resume(producerRef,&producerToken,&resumed);
    const bool reopened=rc==kIOReturnSuccess&&round_reopen_hdmi();
    N48LOG("DP160 round stopped at the producer pause: resume rc 0x%x phase %u fault %u; HDMI presentation reopened %u",(unsigned)rc,(unsigned)resumed.phase,
     (unsigned)resumed.fault,(unsigned)reopened);
@@ -197,10 +230,10 @@ struct Dp160Trial : DpLinkTest {
   // Unknown partial state: the same terminal retention as the first round without its cancellation chain.
   N48LOG("DP160 round failed after the mark: ownership retained, no restore (restart to recover)");
   if(leaseTaken)(void)gHdmiLease.close_present(lease);
-  scanDpHoldFault(gen);framebuffer.quarantine();
+  dpprod::scanDpHoldFault(gen);framebuffer.quarantine();
   if(begun)(void)gDpTransport.fail();
   if(pauseRequested){n48dp_msg request=producerToken,out{};request.fault=N48DP_F_GPU_UNKNOWN;
-   (void)amdgpu::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
+   (void)dpprod::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
  }
  void retain_failure(const n48dp160::Report&){
   if(roundMode){retain_round_failure();return;}   // 827
@@ -223,10 +256,10 @@ struct Dp160Trial : DpLinkTest {
   if(cancellation.run()||cancellation.retained)return;
   // No firmware, AUX or display restoration after an unknown partial state.
   if(leaseTaken)(void)gHdmiLease.close_present(lease);
-  scanDpHoldFault(gen);framebuffer.quarantine();
+  dpprod::scanDpHoldFault(gen);framebuffer.quarantine();
   if(begun)(void)gDpTransport.fail();
   if(pauseRequested){n48dp_msg request=producerToken,out{};request.fault=N48DP_F_GPU_UNKNOWN;
-   (void)amdgpu::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
+   (void)dpprod::n1c_dp_pause_control(producerRef,N48DP_FAULT,&request,&out,nullptr);}
  }
 };
 static Dp160Trial gDp160Trial;
@@ -266,17 +299,37 @@ uint32_t gS3PgCfg[10],gS3PgSt[10],gS3Proof[8];bool gS3RoundHave=false;
 // qualify the memory hold, acquire it, two thermal samples MinSeparationUs apart, pin the DCF policy. The lease of round 1 stays the
 // owner token. Every step goes through the existing owned senders; a refusal leaves the round refused as before (60 Hz).
 static uint32_t gS3DmFlagWas;   // The flag the return transport kept before the sleep (given back at the end of the resume)
-uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
+uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
  if(note&&cap)note[0]=0;
- auto&t=gDp160Trial;const uint32_t token=t.lease;
- if(!token||!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;}
+ auto&t=gDp160Trial;
+ uint32_t foreignToken=0u;
+ const bool haveForeign=dpForeignHold(&foreignToken,nullptr,nullptr);
+ const uint32_t token=t.lease?t.lease:foreignToken;
+ if(!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;}
+ if(!token){
+  if(dp4kActive()){
+   if(!restFloorsDone){
+    amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
+    char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
+    N48LOG("s3resume: round policy (dp4k Boot60): rest floors (rc %u): %s",frc,fn);
+    if(frc!=0u){if(note)snprintf(note,cap,"dp4k Boot60 rest floors failed (rc %u)",frc);return 2u;}
+   }
+   char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,0u,cn,sizeof(cn),gDcn.seg[1]);
+   N48LOG("s3resume: round policy (dp4k Boot60): shared clock %s: %s",rb?"rebased":"NOT rebased",cn);
+   if(note)snprintf(note,cap,"dp4k Boot60: no lease yet, shared clock %s",rb?"rebased":"NOT rebased");
+   return rb?0u:2u;
+  }
+  if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;
+ }
  amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
  // The rest floors of DISPCLK / DPPCLK to the new PMFW start (no DP owner exists here), then the shared clock controller is
  // rebased on what PMFW gave for them (600000 or 620689) and the DENTIST fields agree again.
- {char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
+ if(!restFloorsDone){
+  char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
   N48LOG("s3resume: round policy: rest floors: %s",fn);
-  char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn));
-  N48LOG("s3resume: round policy: shared clock %s after the floors (floors rc %u): %s",rb?"rebased":"NOT rebased",frc,cn);}
+  char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn),gDcn.seg[1]);
+  N48LOG("s3resume: round policy: shared clock %s after the floors (floors rc %u): %s",rb?"rebased":"NOT rebased",frc,cn);
+ }
  const uint64_t t0=::now_ns()/1000ull,end=t0+20000000ull;
  n48dpmem::State mem{};n48thermal::State th{};n48fixed::State pol{};
  const bool q=amdgpu::dal_dp_memory_qualify(*gDcn.dev,token,&mem,end)&&amdgpu::dal_dp_memory_ready(token);
@@ -302,23 +355,34 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  }
  const bool p=t2&&amdgpu::dal_dp_fixed_policy_acquire(*gDcn.dev,token,&pol,end)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,token);
  if(!p)amdgpu::dal_dp_fixed_policy_explain(*gDcn.dev,token);
- // The DCF policy just pinned DCFCLK (750 MHz): the controller's VCN57 DCF record must follow it. The rebase before the policy
- // recorded the DCF of that moment (720 MHz) when a video had run before the sleep (VCN57 record set), and every round was refused by the
- // pre-check ("verdict 1 DCF record 720000", manual sleep run 28 Nov 10:24). Same rebase again, read only + the record.
- if(p){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn));
+ bool extOk=true;
+ const bool wantExt=p&&(amdgpu::dal_dp_shared_clock_external_floor()||haveForeign);
+ if(wantExt){
+  char efn[420];efn[0]=0;
+  const uint32_t efrc=amdgpu::dal_dp_s3_external_floors(*gDcn.dev,token,end,efn,sizeof(efn));
+  extOk=(efrc==0u);
+  N48LOG("s3resume: round policy: external 720 MHz floors %s (rc %u): %s",extOk?"HELD":"FAILED",efrc,efn);
+ }
+ const bool ok=p&&extOk;
+ if(ok&&haveForeign)dpForeignHoldRefresh(mem,pol);
+ // The DCF policy just pinned DCFCLK (750 MHz) and any external 720 MHz floors are now live: rebase the shared clock controller
+ // (both Restored and Fresh states) and update the VCN57 DCF record.
+ if(ok){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn),gDcn.seg[1]);
   N48LOG("s3resume: round policy: shared clock %s after the DCF policy: %s",rb?"rebased":"NOT rebased",cn);}
  // The round's adopt step starts its own thermal permit with a NEW baseline (sample 1 = Baseline, then sample 2). Our two
  // samples are less than MaxSeparationUs old when the round comes right after the resume, so its first sample became the third one
  // (qualified, not Baseline) and the round stopped before the mark. Forget our samples; the DCF policy and the memory hold stay.
  amdgpu::smu_s3_dp_thermal_reset();
- if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u); %llu ms",
-  p?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
+ if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u)%s; %llu ms",
+  ok?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
+  wantExt?(extOk?", ext 720 MHz ok":", ext 720 MHz FAILED"):"",
   (unsigned long long)((::now_ns()/1000ull-t0)/1000ull));
  N48LOG("s3resume: round policy: %s",note?note:"");
- return p?0u:2u;
+ return ok?0u:2u;
 }
 void s3RoundCaptureImpl(){
  if(!gDcn.dev||!gDcn.armed)return;
+ if(gDpView.on)return;   // stage 5: these words are written back raw at the engine's addresses: never with the view on (the sleep is vetoed there)
  for(unsigned i=0;i<10u;i++){gS3PgCfg[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Pg[i]);gS3PgSt[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Pg[i]+1u);}
  for(unsigned i=0;i<8u;i++)gS3Proof[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Proof[i]);
  gS3RoundHave=true;
@@ -327,6 +391,7 @@ void s3RoundCaptureImpl(){
 }
 uint32_t s3RoundPrepImpl(char*note,size_t cap){
  if(note&&cap)note[0]=0;
+ if(gDpView.on){if(note)snprintf(note,cap,"not with the 4K as the second display (stage 5: nothing written)");return 1u;}
  if(!gS3RoundHave||!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no capture before the sleep");return 1u;}
  const char*savedTag=gDcn.tag;gDcn.tag="s3round";
  uint32_t pgW=0,pgOk=0,prW=0,snW=0,snSame=0,snBad=0;
@@ -345,6 +410,7 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
   N48LOG("s3resume: round: boot-proof seg2+0x%x %08x -> %08x (reads %08x)",kS3Proof[i],cur,gS3Proof[i],dcn_rreg(&gDcn,a));
  }
  const auto&t=gDp160Trial;const unsigned words=dcn41_dp160_modeset_snapshot_count();
+ bool dp4kBootPrep=false;
  if(t.snapshot.valid&&t.snapshot.count==words){
   for(unsigned i=0;i<words;i++){
    uint32_t seg=0,o=0,mask=0;
@@ -358,10 +424,21 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
    dcn_wreg(&gDcn,a,want);snW++;
    if(snW<=48u)N48LOG("s3resume: round: saved word %u seg%u+0x%x %08x -> %08x (mask %08x, reads %08x)",i,seg,o,cur,want,mask,dcn_rreg(&gDcn,a));
   }
- }else snBad=0xffffu;
+ }else{
+  snBad=0xffffu;
+  dp4kBootPrep=dp4kActive();
+ }
  gDcn.tag=savedTag;
+ if(dp4kBootPrep){
+  roleSwapRoundPrep();
+  const uint32_t g=coldLightGoldenRetake();
+  N48LOG("s3resume: round: dp4k Boot60 wake preflight applied (golden 0x%x)",g);
+ }
  {char cn[200];(void)s3DcnRestoreCursor0(cn,sizeof(cn));}
- {char cn[400];const bool rb=gDp160Trial.lease&&amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,gDp160Trial.lease,cn,sizeof(cn));
+ {uint32_t ft=0u;(void)dpForeignHold(&ft,nullptr,nullptr);
+  const uint32_t tok=t.lease?t.lease:ft;
+  char cn[400];cn[0]=0;
+  const bool rb=(tok||dp4kActive())&&amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,tok,cn,sizeof(cn),gDcn.seg[1]);
   N48LOG("s3resume: round: shared clock %s: %s",rb?"rebased":"NOT rebased",cn);}   // 0.1.60   // 0.1.59: RDNA4FB's round Begin checks the legacy cursor registers
  // Before the sleep the completed return transport kept the firmware-command flag (its "completed return idle" state, which the
  // next round's re-arm needs and then releases). The resume took the flag over for its own firmware load; give it back now, when the
@@ -413,7 +490,7 @@ uint32_t dp160TransportReadiness(Navi48DpReadinessReport*out){
   out->romIdentity=1;out->factsOk=n48dpboot::board((const uint8_t*)rom->getBytesNoCopy(),rom->getLength());
  }else out->factsOk=DpTransport::factsOf(fb,nullptr);
  if(!out->factsOk)return refuse(2);
- auto*edid=OSDynamicCast(OSData,fb->getProperty(amdgpu::dp_edid_key()));
+ auto*edid=OSDynamicCast(OSData,fb->getProperty(dpvEdidKey()));
  out->edidOk=edid&&n48dpboot::sinkIdentity((const uint8_t*)edid->getBytesNoCopy(),edid->getLength());
  if(!out->edidOk)return refuse(3);
  // 2) boot-proof register rules (initial, then stable), read only
@@ -422,7 +499,7 @@ uint32_t dp160TransportReadiness(Navi48DpReadinessReport*out){
   const unsigned count=set?unsigned(sizeof(n48dpboot::stable)/sizeof(n48dpboot::stable[0])):unsigned(sizeof(n48dpboot::initial)/sizeof(n48dpboot::initial[0]));
   for(unsigned i=0;i<count;++i){const auto&r=rules[i];const uint64_t a=uint64_t(gDcn.seg[2])+r.off;
    if(a>=gDcn.dev->rmmioSize/4){out->ruleSet=set;out->ruleIndex=i;out->ruleOffset=r.off;return refuse(4);}
-   const uint32_t v=dcn_rreg(&gDcn,uint32_t(a));
+   const uint32_t v=dpvRead(uint32_t(a));
    if(!n48dpboot::rule(r,v)){out->ruleSet=set;out->ruleIndex=i;out->ruleOffset=r.off;out->ruleMask=r.mask;out->ruleExpected=r.value;out->ruleObserved=v;return refuse(5);}
   }
  }
@@ -494,9 +571,9 @@ static uint32_t dp160RoundFacts(Navi48Dp160TrialReport*out){
  bit(n48rounds::kPinsOpen,t.lease&&hdmiBuffersPinnedOpen(t.lease));
  bit(n48rounds::kPolicyHeld,t.lease&&gDcn.dev&&amdgpu::dal_dp_memory_held_ready(t.lease)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,t.lease));
  bit(n48rounds::kScanGeneration,t.gen&&t.gen==scanGeneration());
- bit(n48rounds::kScanTableKept,scanDpHoldBlocksStop());
+ bit(n48rounds::kScanTableKept,dpprod::scanDpRoundKept());
  bit(n48rounds::kFramebufferHealthy,t.framebuffer.healthy());
- {n48dp_msg now{};const IOReturn prc=amdgpu::n1c_dp_pause_control(t.producerRef,N48DP_POLL,&t.producerToken,&now,nullptr);
+ {n48dp_msg now{};const IOReturn prc=dpprod::n1c_dp_pause_control(t.producerRef,N48DP_POLL,&t.producerToken,&now,nullptr);
   bit(n48rounds::kProducerResumed,prc==kIOReturnSuccess&&now.phase==N48DP_RESUMED&&!now.fault);
   out->thermalReason=(uint32_t)now.phase;out->thermalSamples=(uint32_t)now.request;}   // reused fields: the producer's phase and request count
  dcn41_dp_profile60 profile{};auto live=dplt_live(&profile);live.armed=true;live.ran=false;
@@ -510,7 +587,7 @@ static uint32_t dp160RoundFacts(Navi48Dp160TrialReport*out){
  const auto readSeg=[](void*,unsigned seg,uint32_t o,uint32_t*v){
   if(seg<1||seg>3||!gDcn.dev)return false;
   const uint64_t a=(uint64_t)gDcn.seg[seg]+o;if(a>=gDcn.dev->rmmioSize/4)return false;
-  *v=dcn_rreg(&gDcn,(uint32_t)a);return *v!=0xffffffffu;};
+  *v=dpvRead((uint32_t)a);return *v!=0xffffffffu;};
  const int row=gDcn.dev&&gDcn.armed?dcn41_dp160_modeset_precheck(nullptr,readSeg,&pc):0;
  bit(n48rounds::kFrontendPrecheck,gDcn.dev&&gDcn.armed&&row<0);out->registerStage=row<0?0u:(uint32_t)row+1u;
  // the saved 60 Hz words of round 1 against the registers now
@@ -526,7 +603,7 @@ static uint32_t dp160RoundFacts(Navi48Dp160TrialReport*out){
  bit(n48rounds::kTransportsClean,!gDpTransport.faulted&&!gDp160ReturnHardware.transport.faulted&&!gDp160ReturnHardware.failed);
  bit(n48rounds::kDriverHealthy,!amdgpu::n1c_hung()&&!dplt_closing());
  bit(n48rounds::kDmubDal,dmubMode()==n48dmubmode::Dal);
- bit(n48rounds::kInfoScanHoldHealthy,t.gen&&scanDpHoldHealthy(t.gen));
+ bit(n48rounds::kInfoScanHoldHealthy,t.gen&&dpprod::scanDpHoldHealthy(t.gen));
  bit(n48rounds::kInfoArmed,dp160_armed());
  out->quiesceStep=m;out->quiesceRc=n48rounds::kWanted;out->lease=t.lease;out->generation=t.gen;
  out->returnResult=(uint32_t)rr.result;out->returnPhase=(uint32_t)rr.phase;out->clockState=(uint32_t)c.report.state;
@@ -554,7 +631,7 @@ static uint32_t dp160RoundDrySteps(uint32_t facts,Navi48Dp160TrialReport*out,uin
   const auto readSeg=[](void*,unsigned seg,uint32_t o,uint32_t*v){
    if(seg<1||seg>3||!gDcn.dev)return false;
    const uint64_t a=(uint64_t)gDcn.seg[seg]+o;if(a>=gDcn.dev->rmmioSize/4)return false;
-   *v=dcn_rreg(&gDcn,(uint32_t)a);return *v!=0xffffffffu;};
+   *v=dpvRead((uint32_t)a);return *v!=0xffffffffu;};
   if(!gDcn.dev||!gDcn.armed)return n48rounds::kDryFrontend;
   failing=dcn41_dp160_modeset_precheck_all(nullptr,readSeg,rows,8);
   for(unsigned i=0;i<failing&&i<8;++i){
@@ -572,7 +649,7 @@ static uint32_t dp160RoundDrySteps(uint32_t facts,Navi48Dp160TrialReport*out,uin
   if(foreign)return n48rounds::kDryFrontend;}
  if(!t.receiver_ready())return n48rounds::kDryReceiver;
  {amdgpu::N1cRef ref{};n48dp_msg owner{};
-  const IOReturn orc=amdgpu::n1c_dp_pause_owner(t.gen,&ref,&owner);
+  const IOReturn orc=dpprod::n1c_dp_pause_owner(t.gen,&ref,&owner);
   if(orc!=kIOReturnSuccess){N48LOG("DP160 dry round: producer owner rc 0x%x generation %u",(unsigned)orc,t.gen);return n48rounds::kDryProducer;}}
  return n48rounds::kDryHdmiGate;
 }
@@ -588,11 +665,11 @@ static uint32_t dp160RoundResetCheck(){
  if(!r.bound||!r.started||r.failed||!r.transport.completedReturnIdle())return 1;
  if(!gDpTransport.handedOverIdle())return 2;
  if(!c.restoredForRound()||c.fb!=&t.framebuffer||c.cursor!=&gDpCursor)return 3;
- if(!gDpCursor.retiredForRound())return 4;
+ if(!dpprod::second()&&!gDpCursor.retiredForRound())return 4;
  if(__atomic_load_n(&gDp160ReturnHardwareOperation,__ATOMIC_ACQUIRE)!=2u||__atomic_load_n(&gDp160ReturnOperation,__ATOMIC_ACQUIRE)!=2u)return 5;
  if(gDp160ReturnReport.result!=n48return60::Result::Complete||!gDp160DesktopReturn.report().resumed)return 6;
  if(!t.framebuffer.releasedHealthy()||!gDcn.dev||!t.live||!t.leaseTaken||t.clockOnly)return 7;
- if(!navi48_dp_snapshot_copy_rearmable())return 8;   // 829: the one transition copy completed and was published
+ if(!dpprod::second()&&!navi48_dp_snapshot_copy_rearmable())return 8;   // 829: the one transition copy completed and was published
  // 831 / 832: the forward command sequence must fit in the DMUB inbox; in DAL mode the ring wraps, so only a sane pointer is needed
  if(!n48dpringreturn::mode_room_for_forward(r.transport.dmubModeBound,r.transport.ring.capacity,r.transport.ring.wptr))return 9;
  return 0;
@@ -602,9 +679,9 @@ static uint32_t dp160RoundResetApply(){
  const uint32_t ringW=r.transport.ring.wptr,ringCap=r.transport.ring.capacity;
  n48shared::Report clock{};
  if(!amdgpu::dal_dp_shared_clock_rearm(*gDcn.dev,t.lease,&clock)||clock.state!=n48shared::State::Fresh)return 20;
- const IOReturn nrc=amdgpu::n1c_dp_round_rearm(t.producerRef);
+ const IOReturn nrc=dpprod::n1c_dp_round_rearm(t.producerRef);
  if(nrc!=kIOReturnSuccess){N48LOG("DP160 round re-arm: native session rc 0x%x",(unsigned)nrc);return 21;}
- if(!navi48_dp_snapshot_copy_rearm())return 26;   // 829: the transition copy operator (live 828: Capture stopped with "Spent")
+ if(!dpprod::second()&&!navi48_dp_snapshot_copy_rearm())return 26;   // 829: the transition copy operator (live 828: Capture stopped with "Spent")
  if(!r.transport.releaseCompletedReturn())return 22;
  gDpTransport.dropReferences();gDpTransport=gDpTransportPristine;
  r=gDp160ReturnHardwarePristine;
@@ -613,7 +690,7 @@ static uint32_t dp160RoundResetApply(){
  __atomic_store_n(&gDp160ReturnOperation,0u,__ATOMIC_RELEASE);gDp160ReturnReport=n48return60::Report{};
  gDp160DesktopReturn=n48desktop::Return{};
  if(!c.rearmRound())return 24;
- if(!gDpCursor.rearmRound())return 25;
+ if(!dpprod::second()&&!gDpCursor.rearmRound())return 25;
  t.rearm_round_state();
  N48LOG("DP160 round re-arm: every layer starts over (shared clock base DISP %u DPP %u kHz; DMUB lock released, inbox write pointer %u of %u; 3 frame buffers and the cursor storage kept)",
   amdgpu::dal_dp_shared_clock_base_khz(0),amdgpu::dal_dp_shared_clock_base_khz(1),ringW,ringCap);
@@ -623,11 +700,13 @@ static uint32_t dp160RoundResetApply(){
 // completed return): the first transition of a boot is always the 160 pair (it creates the snapshot both pair profiles
 // share). Every other operation, and every tool call (dp160Trial below), runs with 160.
 uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialReport*out){
- if(!out||op>9||!dpPairValid(hz)||(hz!=160u&&op!=6u))return 1;
+ const bool hzOk=dp4kActive()?(op==6u?dpPairValid(hz):(hz==160u||(op==7u&&dpPairValid(hz)))):(dpPairValid(hz)&&(hz==160u||op==6u));
+ if(!out||op>9||!hzOk)return 1;
 // DP51-BEGIN
  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
 // DP51-END
  *out={};out->version=1;out->size=sizeof(*out);out->op=op;
+ if(op)dpprod::latch(dp2EngineTarget());   // option 4 (4c): from the first operation for the second display, its producer for the boot
  // HDR packet off first (0.0.996: the format hold comes after the quick refusals below).
  if((op>=1u&&op<=7u)||op==9u){char why[40];snprintf(why,sizeof(why),"DP160 operation %u",op);dpHdrSuspend(why);}
  // 879: the display on pipe 0 is not the qualified one: nothing of these engines applies to it (status only).
@@ -641,7 +720,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
 #endif
 // VCN48-END
 // VCN43-END
- if(op&&dpMainForeign()){out->rc=1;N48LOG("DP160 operation %u refused: the main display is not the qualified one",op);return 0;}
+ if(op&&dpMainForeign()&&!dp2EngineTarget()&&!dp4kActive()){out->rc=1;N48LOG("DP160 operation %u refused: the main display is not the qualified one",op);return 0;}
  // D4: between D2 and a proven D3 no DMUB user may start (nothing written, nothing latched).
  if(op&&dmubMode()==n48dmubmode::Replaced){out->rc=1;N48LOG("DP160 operation %u refused: DMUB replaced, DAL not ready",op);return 0;}
  // 856 (C3 M-B1): the high-rate profiles take pipe 1's detile buffer (DET1 -> 0): never under a running plane of the second DisplayPort link.
@@ -653,8 +732,9 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // (HDR stage 3) past the quick refusals: the DP plane(s) at format 8 for the engine's pre-checks and profiles until this returns
  // (Presents stay accepted, scanned as 8); then the last Present's format again.
  struct FmtHold{bool on=false;~FmtHold(){if(on)scanFmtHoldEnd("rate operation ended");}}fmtHold;
- if((op>=1u&&op<=7u)||op==9u)scanFmtPreHold("rate operation");   // An 8-bit frame under the hold when one comes
- if((op>=1u&&op<=7u)||op==9u){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
+ // Stage 5: not for the second display's engine: that hold is the MAIN plane's (the 1080p there), and the 4K's plane must already be 8 bit (n48eprod::surface).
+ if(((op>=1u&&op<=7u)||op==9u)&&!dpprod::second())scanFmtPreHold("rate operation");   // An 8-bit frame under the hold when one comes
+ if(((op>=1u&&op<=7u)||op==9u)&&!dpprod::second()){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
  // The GOP CM_BYPASS on the 4K pipes for the whole operation (cursorCmRoundBegin, navi48_dp2_cursor.inc)
  struct CmHold{bool on=false;~CmHold(){if(on)cursorCmRoundEnd();}}cmHold;
  if((op>=1u&&op<=7u)||op==9u){cmHold.on=true;cursorCmRoundBegin();}
@@ -763,7 +843,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   const auto x=t.returned;
   dp160_fill(gDp160Cached);gDp160Cached.op=7;gDp160Cached.quiesceStep=pre;gDp160Cached.quiesceRc=facts;
   if(ok){
-   gDpLiveHz=0u;   // 835: back at the saved 60 Hz mode
+   gDpLiveHz=0u;dp4kOnLive(0u);   // 835: back at the saved 60 Hz mode
    gDp160Cached.rc=0;gDp160Cached.result=static_cast<uint32_t>(n48dp160::Result::Complete);
    gDp160Cached.phase=static_cast<uint32_t>(n48dp160::Phase::Complete);gDp160Cached.returnedDesktop=1;
    gDp160Cached.mainFrames=gDp160ClockConnection.measuredMain;gDp160Cached.hdmiFrames=gDp160ClockConnection.measuredHdmi;
@@ -793,7 +873,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   if(!dpOperationAcquire()){out->rc=2;return 0;}
   struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
   auto&t=gDp160Trial;
-  gDpPairHz=hz;   // 835: the pair profile of THIS round (under gDpLtBusy; nothing else writes it)
+  gDpPairHz=hz;dp4kSetTargetHz(hz);   // 835: the pair profile of THIS round (under gDpLtBusy; nothing else writes it)
   uint32_t failing=0,foreign=0;
   const uint32_t facts=dp160RoundFacts(out);out->op=6;
   const uint32_t dry=dp160RoundDrySteps(facts,out,&failing,&foreign);
@@ -811,6 +891,22 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
     gDp160ReturnHardware.transport.completedReturnMissing());
    return 0;
   }
+  // Pre-check thermal/power BEFORE rearm_after_return(): right after S3 wake, app/WindowServer redraws can
+  // briefly push socket power > 150 W (reason 8). Returning rc 4 here mutates nothing and lets the reconciler
+  // retry cleanly once power settles, instead of entering run_round() and permanently ending rounds with rc 3.
+  if(gDcn.dev){
+   amdgpu::smu_s3_dp_thermal_reset();
+   n48thermal::State preTh{};
+   const uint64_t preEnd=t.now_us()+1000000ull;
+   (void)amdgpu::dal_dp_thermal_observe(*gDcn.dev,t.lease,&preTh,preEnd);
+   amdgpu::smu_s3_dp_thermal_reset();
+   if(preTh.stopped){
+    out->rc=4;out->modeStep=60u+static_cast<uint32_t>(preTh.reason);
+    N48LOG("DP160 round not ready (nothing changed): thermal pre-check reason %u (%u W, edge %u hot %u mem %u C)",
+     (unsigned)preTh.reason,(unsigned)preTh.last.socketW,(unsigned)preTh.last.edgeC,(unsigned)preTh.last.hotspotC,(unsigned)preTh.last.memoryC);
+    return 0;
+   }
+  }
   __atomic_store_n(&gDp160Operation,1u,__ATOMIC_RELEASE);
   uint32_t rearm=0;bool ok=false;
   t.roundAdmitted=true;
@@ -822,7 +918,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
    gDp160ForwardOwner=nullptr;
    if(ok)t.log_sink_status("live round");
    if(ok)dpWantArm();   // 834 (A1b)
-   if(ok)gDpLiveHz=gDpPairHz;   // 835
+   if(ok){gDpLiveHz=gDpPairHz;dp4kOnLive(gDpLiveHz);}   // 835
   }
   dp160_fill(gDp160Cached);gDp160Cached.op=6;gDp160Cached.rc=ok?0u:3u;
   if(rearm){gDp160Cached.result=static_cast<uint32_t>(n48dp160::Result::Failed);gDp160Cached.modeStep=rearm;}
@@ -834,7 +930,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   return 0;
  }
  if(__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE)){out->rc=1;return 0;}   // memory/DAL state belongs to the hold
- if(hz!=160u){out->rc=1;N48LOG("DP160 operation %u refused: the first transition of a boot is the 160 Hz pair (a %u Hz round needs a completed return first)",op,hz);return 0;}   // 835
+ if(!dp4kActive()&&hz!=160u){out->rc=1;N48LOG("DP160 operation %u refused: the first transition of a boot is the 160 Hz pair (a %u Hz round needs a completed return first)",op,hz);return 0;}   // 835
  const bool diagnostic=op==2,clockOnly=op==5,stayLive=op==6;
  if(!dp160_armed()||
     (diagnostic?(magic!=NAVI48_DP160_THERMAL_MAGIC||!dp160_diag_armed()):
@@ -848,7 +944,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  __atomic_store_n(&gDp160Operation,1u,__ATOMIC_RELEASE);
  __atomic_store_n(&gDpLtOperationSeen,1u,__ATOMIC_SEQ_CST);
  __atomic_store_n(&gDpLtRan,1u,__ATOMIC_RELEASE);
- gDpPairHz=160u;   // 835: the first transition is always the 160 pair
+ gDpPairHz=dp4kActive()?hz:160u;dp4kSetTargetHz(gDpPairHz);   // 835: the first transition is always the 160 pair (or macOS's chosen rate under dp4k)
  gDp160ForwardOwner=static_cast<DpLinkTest*>(&gDp160Trial);
  gDp160Trial.clockOnly=clockOnly;
  const bool ok=clockOnly?gDp160Coordinator.run<true>():stayLive?gDp160Coordinator.run<false,true>():gDp160Coordinator.run(diagnostic);
@@ -856,7 +952,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // roadmap-4k160 790: live 789 ended Live with a black panel. Record the sink's status once (DPCD reads only).
  if(stayLive&&ok)gDp160Trial.log_sink_status("live");
  if(stayLive&&ok)dpWantArm();   // 834 (A1b): from now on the mode macOS selects moves the link
- if(stayLive&&ok)gDpLiveHz=160u;   // 835
+ if(stayLive&&ok){gDpLiveHz=gDpPairHz;dp4kOnLive(gDpLiveHz);}   // 835
  dp160_fill(gDp160Cached);gDp160Cached.op=op;gDp160Cached.rc=ok?0:3;
  *out=gDp160Cached;
  __atomic_store_n(&gDp160Operation,2u,__ATOMIC_RELEASE);

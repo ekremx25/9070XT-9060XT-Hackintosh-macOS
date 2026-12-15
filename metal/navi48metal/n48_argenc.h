@@ -18,7 +18,7 @@
 typedef struct { const char *p; size_t n; } n48ae_str;
 typedef struct { n48ae_str body; } n48ae_node;
 typedef struct { n48ae_node nodes[N48AE_NODES]; n48ae_str stages[3]; const char *reason; } n48ae_workspace;
-enum n48ae_kind { N48AE_TEXTURE=1, N48AE_SAMPLER, N48AE_BUFFER, N48AE_CONSTANT };
+enum n48ae_kind { N48AE_TEXTURE=1, N48AE_SAMPLER, N48AE_BUFFER, N48AE_CONSTANT, N48AE_OTHER };
 enum n48ae_access { N48AE_ACCESS_NONE, N48AE_READ, N48AE_WRITE, N48AE_READ_WRITE, N48AE_SAMPLE };
 enum n48ae_texture { N48AE_TEX_NONE, N48AE_TEX_1D, N48AE_TEX_1D_ARRAY, N48AE_TEX_2D, N48AE_TEX_2D_ARRAY, N48AE_TEX_2D_MS, N48AE_TEX_CUBE, N48AE_TEX_CUBE_ARRAY, N48AE_TEX_3D, N48AE_TEX_BUFFER };
 typedef struct {
@@ -155,39 +155,47 @@ static inline enum n48ae_texture n48ae_texture_type(n48ae_str t) {
     for(size_t i=0;i<sizeof types/sizeof types[0];i++) if(t.n>=strlen(names[i]) && !memcmp(t.p,names[i],strlen(names[i]))) return types[i];
     return N48AE_TEX_NONE;
 }
-static inline int n48ae_layout_node(n48ae_workspace *w,uint32_t node,n48ae_layout *out) {
-    out->count=0; n48ae_fields root;
-    if(!n48ae_fields_read(w,node,&root)) return 0;
-    if(!root.indirect || !root.has_size || !root.size || !root.has_align || !root.align || (root.align&(root.align-1)) || root.size%root.align || root.info==N48AE_NONE || (root.has_buffer_size && root.buffer_size!=root.size))
-        return n48ae_fail(w,"no explicit argument-buffer size/alignment/struct layout");
+#define N48AE_MAX_DEPTH 8u
+static inline int n48ae_append_struct(n48ae_workspace *w,uint32_t info_node,uint32_t base_offset,uint32_t struct_size,uint32_t base_id,unsigned depth,n48ae_layout *out,uint32_t *used_io) {
+    if(depth>=N48AE_MAX_DEPTH) return n48ae_fail(w,"nested argument struct depth limit");
     n48ae_token t[N48AE_TOKENS]; size_t n=0;
-    if(!n48ae_node_tokens(w,root.info,t,&n)) return 0;
-    out->length=root.size; out->alignment=root.align;
-    uint32_t used=0;
+    if(!n48ae_node_tokens(w,info_node,t,&n)) return 0;
+    uint32_t used=*used_io;
     for(size_t i=0;i<n;) {
         uint32_t wrapper=N48AE_NONE;
         if(t[i].kind==3 && n48ae_eq(t[i].str,"air.struct_type_info")) {
             if(i+1>=n || t[i+1].kind!=2) return n48ae_fail(w,"invalid inline struct info");
             wrapper=t[i+1].value; i+=2;
         }
-        if(n-i<7 || used==N48AE_MEMBERS) return n48ae_fail(w,"incomplete member or member limit");
+        if(n-i<7) return n48ae_fail(w,"incomplete member or member limit");
         if(t[i].kind!=1 || t[i+1].kind!=1 || t[i+2].kind!=1 || t[i+3].kind!=3 || t[i+4].kind!=3 || t[i+5].kind!=3 || !n48ae_eq(t[i+5].str,"air.indirect_argument")) return n48ae_fail(w,"unsupported struct member schema");
         n48ae_member m; memset(&m,0,sizeof m); m.pointee_node=N48AE_NONE;
-        m.offset=t[i].value; m.size=t[i+1].value; m.declared_array_length=t[i+2].value; m.type=t[i+3].str; m.name=t[i+4].str;
+        uint32_t rel_off=t[i].value; m.size=t[i+1].value; m.declared_array_length=t[i+2].value; m.type=t[i+3].str; m.name=t[i+4].str;
+        if(!m.size || rel_off>struct_size || m.size>struct_size-rel_off || rel_off>UINT32_MAX-base_offset) return n48ae_fail(w,"member outside enclosing struct bounds");
+        m.offset=base_offset+rel_off;
         n48ae_fields f;
-        if(wrapper!=N48AE_NONE) {
+        if(wrapper!=N48AE_NONE && n48ae_eq(m.type,"metal::array")) {
             /* Observed metal::array<device T*, N>: enclosing ID + __elems
              * offset/element-size/C-array length. No inferred pointer kinds. */
+            if(used==N48AE_MEMBERS) return n48ae_fail(w,"incomplete member or member limit");
             n48ae_token a[N48AE_TOKENS]; size_t an=0;
-            if(t[i+6].kind!=1 || !n48ae_eq(m.type,"metal::array") || m.declared_array_length || !n48ae_node_tokens(w,wrapper,a,&an)) return n48ae_fail(w,"unsupported inline wrapper");
+            if(t[i+6].kind!=1 || m.declared_array_length || t[i+6].value>UINT32_MAX-base_id || !n48ae_node_tokens(w,wrapper,a,&an)) return n48ae_fail(w,"unsupported inline wrapper");
             if(an!=7 || a[0].kind!=1 || a[0].value!=0 || a[1].kind!=1 || a[1].value!=8 || a[2].kind!=1 || !a[2].value || a[3].kind!=3 || a[4].kind!=3 || !n48ae_eq(a[4].str,"__elems") || a[5].kind!=3 || !n48ae_eq(a[5].str,"air.indirect_argument") || a[6].kind!=2) return n48ae_fail(w,"unsupported wrapper element layout");
             if(!n48ae_fields_read(w,a[6].value,&f)) return 0;
             if(f.kind!=N48AE_BUFFER || f.indirect || f.id!=0 || f.count!=1 || !n48ae_same(f.type,a[3].str) || !n48ae_same(f.name,a[4].str) || (uint64_t)a[2].value*8!=m.size) return n48ae_fail(w,"inconsistent pointer array");
-            m.id=t[i+6].value; m.count=a[2].value; m.element_size=8; m.declared_array_length=m.count;
+            m.id=base_id+t[i+6].value; m.count=a[2].value; m.element_size=8; m.declared_array_length=m.count;
+        } else if(wrapper!=N48AE_NONE) {
+            /* Inline nested MSL struct (e.g. ImageIO HDRImageConverter_Metal):
+             * t[i+6] is the base [[id(N)]] of the nested struct, and `wrapper`
+             * holds its relative member list. Flatten leaf members recursively. */
+            if(t[i+6].kind!=1 || m.declared_array_length || t[i+6].value>UINT32_MAX-base_id) return n48ae_fail(w,"unsupported inline wrapper");
+            if(!n48ae_append_struct(w,wrapper,m.offset,m.size,base_id+t[i+6].value,depth+1,out,&used)) return 0;
+            i+=7; continue;
         } else {
+            if(used==N48AE_MEMBERS) return n48ae_fail(w,"incomplete member or member limit");
             if(t[i+6].kind!=2 || !n48ae_fields_read(w,t[i+6].value,&f)) return n48ae_fail(w,"missing member argument node");
-            if(!n48ae_same(f.type,m.type) || !n48ae_same(f.name,m.name)) return n48ae_fail(w,"inconsistent member identity");
-            m.id=f.id; m.count=f.count;
+            if(!n48ae_same(f.type,m.type) || !n48ae_same(f.name,m.name) || f.id>UINT32_MAX-base_id) return n48ae_fail(w,"inconsistent member identity");
+            m.id=base_id+f.id; m.count=f.count;
             if(m.type.n>=6 && !memcmp(m.type.p,"array<",6)) {
                 const char *last=NULL, *end=m.type.p+m.type.n;
                 for(const char *p=m.type.p;p<end;p++) if(*p==',') last=p;
@@ -215,11 +223,23 @@ static inline int n48ae_layout_node(n48ae_workspace *w,uint32_t node,n48ae_layou
         }
         out->members[used++]=m; i+=7;
     }
+    *used_io=used;
+    return 1;
+}
+static inline int n48ae_layout_node(n48ae_workspace *w,uint32_t node,n48ae_layout *out) {
+    out->count=0; n48ae_fields root;
+    if(!n48ae_fields_read(w,node,&root)) return 0;
+    if(!root.indirect || !root.has_size || !root.size || !root.has_align || !root.align || (root.align&(root.align-1)) || root.size%root.align || root.info==N48AE_NONE || (root.has_buffer_size && root.buffer_size!=root.size))
+        return n48ae_fail(w,"no explicit argument-buffer size/alignment/struct layout");
+    out->length=root.size; out->alignment=root.align;
+    uint32_t used=0;
+    if(!n48ae_append_struct(w,root.info,0,root.size,0,0,out,&used)) return 0;
     if(!used) return n48ae_fail(w,"empty argument-buffer layout");
     out->count=used; w->reason="ok"; return 1;
 }
 /* Select through the named stage -> function -> argument list, never by scanning
- * arbitrary nodes. Exact function name is mandatory; quoted LLVM names refuse. */
+ * arbitrary nodes. Exact function name is mandatory; quoted names (e.g. C++
+ * namespaces @"xdr::convert_image_to_image_reduce") must contain no escapes. */
 static inline int n48ae_parse(n48ae_workspace *w,const char *name,uint32_t buffer,n48ae_layout *out) {
     out->count=0; uint32_t found=N48AE_NONE; int matched=0;
     if(!name || !*name) return n48ae_fail(w,"missing function name");
@@ -234,6 +254,10 @@ static inline int n48ae_parse(n48ae_workspace *w,const char *name,uint32_t buffe
             n48ae_str symbol=fn[0].str;
             if(symbol.n<5 || memcmp(symbol.p,"ptr @",5)) return n48ae_fail(w,"unsupported function symbol syntax");
             symbol.p+=5; symbol.n-=5;
+            if(symbol.n>=2 && symbol.p[0]=='"' && symbol.p[symbol.n-1]=='"') {
+                symbol.p++; symbol.n-=2;
+                for(size_t q=0;q<symbol.n;q++) if(symbol.p[q]=='\\' || symbol.p[q]=='"' || (unsigned char)symbol.p[q]<32) return n48ae_fail(w,"escaped/control function symbol unsupported");
+            }
             if(!n48ae_eq(symbol,name)) continue;
             if(matched++) return n48ae_fail(w,"duplicate function metadata");
             n48ae_token args[N48AE_TOKENS]; size_t an=0;
@@ -269,6 +293,62 @@ static inline int n48ae_span(const n48ae_layout *l,uint64_t index,enum n48ae_kin
 static inline int n48ae_array_base(const n48ae_layout *l,size_t start,size_t element,size_t *base) {
     if(!l->length || element>(SIZE_MAX-start)/l->length) return 0;
     *base=start+element*l->length; return 1;
+}
+/* Metal 295: the layout of -[MTLDevice newArgumentEncoderWithArguments:] (MTLArgumentDescriptor list; MoltenVK, so Minecraft).
+ * There is no shader to read it from, so it is the plain C struct a Tier 2 argument buffer is: the arguments in index order,
+ * a buffer / texture / sampler is one 8-byte slot (GPU address or resource ID), an inline constant has its MSL size and
+ * alignment (a 3-vector takes the space of a 4-vector), each at the next multiple of its alignment. An array of N takes N
+ * consecutive indices and N slots. The shader-side struct of the same arguments in the same order gets the same offsets. */
+typedef struct { uint32_t index, count, data_type, block_align; enum n48ae_access access; enum n48ae_texture texture; } n48ae_desc;
+/* MTLDataType -> (kind, size, alignment) for what an argument buffer can hold; 0 = refused. */
+static inline int n48ae_dtype(uint32_t t,enum n48ae_kind *kind,uint32_t *size,uint32_t *align) {
+    *kind=N48AE_CONSTANT;
+    if(t==58) { *kind=N48AE_TEXTURE; *size=*align=8; return 1; }   /* MTLDataTypeTexture */
+    if(t==59) { *kind=N48AE_SAMPLER; *size=*align=8; return 1; }   /* MTLDataTypeSampler */
+    if(t==60) { *kind=N48AE_BUFFER; *size=*align=8; return 1; }    /* MTLDataTypePointer */
+    uint32_t base=0, n=0, cols=1;
+    if(t>=3 && t<=6) { base=4; n=t-2; }                            /* Float .. Float4 */
+    else if(t>=7 && t<=15) { base=4; cols=2+(t-7)/3; n=2+(t-7)%3; }/* Float2x2 .. Float4x4: cols x float<rows> */
+    else if(t>=16 && t<=19) { base=2; n=t-15; }                    /* Half .. Half4 */
+    else if(t>=20 && t<=28) { base=2; cols=2+(t-20)/3; n=2+(t-20)%3; }
+    else if(t>=29 && t<=36) { base=4; n=(t-29)%4+1; }              /* Int .. Int4, UInt .. UInt4 */
+    else if(t>=37 && t<=44) { base=2; n=(t-37)%4+1; }              /* Short .. UShort4 */
+    else if(t>=45 && t<=56) { base=1; n=(t-45)%4+1; }              /* Char .. UChar4, Bool .. Bool4 */
+    else if(t>=81 && t<=88) { base=8; n=(t-81)%4+1; }              /* Long .. ULong4 */
+    else if(t>=121 && t<=124) { base=2; n=t-120; }                 /* BFloat .. BFloat4 */
+    else return 0;
+    const uint32_t v=base*(n==3?4:n);
+    *size=v*cols; *align=v; return 1;
+}
+static inline int n48ae_layout_descs(const n48ae_desc *d,size_t n,n48ae_layout *out,const char **why) {
+    out->count=0; *why="ok";
+    if(!d || !n || n>N48AE_MEMBERS) { *why="no arguments or too many"; return 0; }
+    uint32_t order[N48AE_MEMBERS];
+    for(uint32_t i=0;i<n;i++) {   /* insertion sort by index (stable); MoltenVK passes them sorted already */
+        uint32_t j=i; while(j && d[order[j-1]].index>d[i].index) { order[j]=order[j-1]; j--; } order[j]=i;
+    }
+    uint64_t at=0; uint32_t maxa=1;
+    for(uint32_t k=0;k<n;k++) {
+        const n48ae_desc *a=&d[order[k]]; n48ae_member m; memset(&m,0,sizeof m); m.pointee_node=N48AE_NONE;
+        uint32_t size=0, align=0;
+        if(!n48ae_dtype(a->data_type,&m.kind,&size,&align)) { *why="argument data type an argument buffer cannot hold here"; return 0; }
+        if(a->block_align) {
+            if(m.kind!=N48AE_CONSTANT || (a->block_align&(a->block_align-1)) || a->block_align>4096) { *why="invalid constant block alignment"; return 0; }
+            if(a->block_align>align) align=a->block_align;
+        }
+        m.count=a->count?a->count:1; m.id=a->index; m.access=a->access; m.texture=a->texture;
+        if(m.count>N48AE_MAX_ELEMENTS || m.count>UINT32_MAX-m.id) { *why="array length or index overflow"; return 0; }
+        if(k && m.id<out->members[k-1].id+out->members[k-1].count) { *why="overlapping argument indices"; return 0; }
+        m.element_size=size;
+        at=(at+align-1)&~(uint64_t)(align-1);
+        const uint64_t bytes=(uint64_t)size*m.count;
+        if(at+bytes>UINT32_MAX/2) { *why="argument buffer too large"; return 0; }
+        m.offset=(uint32_t)at; m.size=(uint32_t)bytes; at+=bytes; if(align>maxa) maxa=align;
+        out->members[k]=m;
+    }
+    at=(at+maxa-1)&~(uint64_t)(maxa-1);
+    if(!at) { *why="empty argument buffer"; return 0; }
+    out->length=(uint32_t)at; out->alignment=maxa; out->count=(uint32_t)n; return 1;
 }
 static inline int n48ae_write(const n48ae_layout *l,uint64_t index,enum n48ae_kind kind,void *bytes,size_t length,size_t base,uint64_t value) {
     size_t offset,size;

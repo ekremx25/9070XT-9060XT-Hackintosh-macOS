@@ -19,6 +19,7 @@
 #include "vcn_regs_5_0_0.h"
 #include "amdgpu_init.h"
 #include "amdgpu_smu.h"
+#include "smu_live_telemetry_api.h"
 #include "amdgpu_psp.h"
 #include "amdgpu_log.h"
 #include <IOKit/IOService.h>
@@ -76,6 +77,23 @@ static void leave(){__atomic_store_n(&busy,0u,__ATOMIC_RELEASE);}
 // VCN45-BEGIN
 #endif
 // VCN45-END
+// The ordinary video owner can remain powered for two minutes after a frame.
+// Borrow its turn only between operations. Keep the power reservation and idle
+// deadline intact, and never enter a retained display-clock transaction.
+void sampleN44Sensors(const amdgpu::DeviceContext &dev, const n48captureboot::ReadTicket &ticket,
+                      Navi48LiveTelemetry &out) {
+    out.status = N48LiveBusy;
+    out.reason = N48LiveOwner;
+    if (!enter()) return;
+    struct Exit { ~Exit() { leave(); } } exit;
+    if (__atomic_load_n(&closing, __ATOMIC_ACQUIRE) || __atomic_load_n(&gYield, __ATOMIC_ACQUIRE) ||
+        state.quarantined || n48vcn50::window() || n48vcn50::requested() || keptOwnerReservation() || reserved()) return;
+    if (state.powered != powerReserved() || state.reserved != state.powered) return;
+    if (state.powered && (!context || context->dev != &dev || !amdgpu::vcnrtOwnerHeld() ||
+                          n48vcn48::pending() || n48vcn48::faulted())) return;
+    amdgpu::dal_n44_sensors(dev, ticket, out);
+}
+
 static void idleTick(thread_call_param_t,thread_call_param_t);
 static bool timerReady() {
  if(!idleCall)idleCall=thread_call_allocate(idleTick,nullptr);
@@ -280,6 +298,7 @@ static void idleTick(thread_call_param_t,thread_call_param_t) {
   }else if(service&&context&&state.powered&&!state.quarantined){
    if(n48vcn48::yieldStop(*context)){
     run(*service,*context,disc,discBytes,Op::Down,nullptr);
+    if(!state.powered)serviceDrain();
     AMDGPU_LOG("vcnrt","yield: VCN powered %s after the display-change request",state.powered?"STILL UP (down refused)":"down");
    }else AMDGPU_LOG("vcnrt","yield: the ring could not be stopped now (PSP busy or uncertain); %s",n48vcn48::faulted()?"quarantine path":"retrying");
    if(state.powered&&!state.quarantined){armTimerRetry();leave();return;}
@@ -295,6 +314,7 @@ static void idleTick(thread_call_param_t,thread_call_param_t) {
 #endif
 // VCN48-END
   run(*service,*context,disc,discBytes,Op::IdleDown,nullptr);
+  if(!state.powered)serviceDrain();
   // No firmware retries: a busy shared lock may be tried for at most one
   // second; a sent/failed request already quarantined the state machine.
   if(idleOverdue(state,nowUs())){   // kIdleUs + kIdleLateUs (was the literal 11 s beside a 10 s idle time)

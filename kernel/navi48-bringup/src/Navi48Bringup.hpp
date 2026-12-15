@@ -34,6 +34,7 @@
 #include "psp.hpp"
 #include "amd/amdgpu_regs.h"
 #include "amd/n48log.h"
+#include "amd/n48_xhci_quiesce_pure.h"
 #include "amd/rebar_pure.h"   // Resizable BAR planning (pure)
 #include "amd/amdgpu_init.h"
 #include "Navi48DpSnapshotCopy.h"
@@ -132,17 +133,20 @@ private:
 	// Boot-arg navi48-poweroff: 0 = nothing, 1 = PME + SMU (default), 2 = PME only.
 	volatile uint32_t powerOffDone = 0;
 	void powerOffQuiesce();
-	void shutdownBlank(const char *why);   // Displays to solid black before the SMU unload / the final reset
+	void shutdownBlank(const char *why, bool powerOff);   // Displays to solid black / link-off before SMU unload or final reset
 	uint32_t shutdownBlankDone = 0u;
-	// The AM5 CPU's own xHCI controllers (1022:15b6 / 15b7 / 15b8) wake the board right after S5 when macOS drove them (test of
-	// 23 Nov 2026: hidden from macOS -> Shut Down stays off). At the very end of a power off (platform halt action, i.e. AFTER every
-	// driver's systemWillShutdown, AppleUSBXHCIPCI included) their port wake bits are cleared, they are halted, and PME is switched off
-	// on them and on their root ports - what Linux's xhci_shutdown leaves behind. Boot-arg navi48-usbquiesce=0 turns it off.
+	// Any PCI class 0x0C0330 xHCI controller (AMD AM5 CPU/chipset, Intel chipset/Thunderbolt xHCI, discrete PCIe xHCI) can wake
+	// the board right after S5 when AppleUSBXHCIPCI leaves PORTSC wake bits or PCI PMCSR.PME_En armed across Shut Down.
+	// N48ShutdownTail joins directly under IOPMrootDomain (shallowest depth = notified last) so usbQuiesce runs after
+	// AppleUSBXHCIPCI finishes, clears PORTSC wake/change bits, halts USBCMD.RS, and disarms PME on the controller and parent port.
+	// Boot-arg navi48-usbquiesce=0 turns it off.
+	static constexpr unsigned kMaxUsbHc = n48xhci::kMaxUsbHc;
 	IOService *usbTail = nullptr;      // N48ShutdownTail: joins the power tree right under the root domain (shallowest = notified last)
-	IOPCIDevice *usbHc[4] = {};
-	IOMemoryMap *usbMap[4] = {};
+	IOPCIDevice *usbHc[kMaxUsbHc] = {};
+	IOMemoryMap *usbMap[kMaxUsbHc] = {};
 	unsigned usbCount = 0;
 	void armUsbQuiesce();
+	void disarmUsbQuiesce();
 	void publishBootSwitches();            // 0.0.991
 	static bool bootArgsLineHas(const char *name);
 public:
@@ -174,6 +178,7 @@ private:
 	void unmapVramAperture();
 	uint32_t bar0Read32(uint64_t vramOffset) const;
 	bool captureBootFramebuffer();      // where the UEFI/GOP console lives in VRAM
+	bool refreshResizedConsole();       // refresh cached console geometry after RDNA4FB 4K resize
 	bool chooseVramBase();              // pick vramBase clear of it
 	void writeCombineSetup();   // PAT entry 6 = WC on every CPU (amd/n48_wc.inc), with a store timing before and after
 	bool writeCombineOn = false;
@@ -273,11 +278,24 @@ private:
 	bool s3RunPspChain();
 	thread_call_t      s3WatchCall { nullptr };
 	bool               s3Vetoed { false };
+	uint64_t           s3IdleHold { 0 };   // kIOPMDriverAssertionPreventSystemIdleSleepBit when sleep is vetoed
 	void s3VetoSleep(const char *why);
 	void s3Teardown();
 	static void s3WatchFire(thread_call_param_t p0, thread_call_param_t p1);
 	static IOReturn s3SleepNotice(void *target, void *refCon, UInt32 message, IOService *provider, void *argument, vm_size_t argSize);
 	static void s3ResumeFire(thread_call_param_t p0, thread_call_param_t p1);
+	// DarkWake capability tracking (kept last so nothing before them moves).
+	volatile UInt32    s3CapsNow { 0 };
+	volatile UInt32    s3CapsSeen { 0 };
+	volatile UInt32    s3PoweredOn { 0 };
+	volatile UInt32    s3ResumeQueued { 0 };
+	volatile uint32_t  usbQuiesceDone { 0 };
+	thread_call_t sensorCall { nullptr };
+	bool sensorClosing { false };
+	uint64_t sensorGeneration { 0 }, sensorLastUs { 0 }, vramLastUs { 0 };
+	void startSensors();
+	void refreshSensors(IOService *accelerator);
+	static void sensorTick(thread_call_param_t, thread_call_param_t);
 };
 
 

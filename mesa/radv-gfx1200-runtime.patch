@@ -14,7 +14,7 @@
  #define ACD_METADATA_MAX 256
  /* How long a submit blocks on a dependency that was never submitted (WAIT_FOR_SUBMIT). */
  #define ACD_CS_DEP_TIMEOUT_NS (60ull * 1000000000ull)
-@@ -94,6 +100,50 @@
+@@ -94,6 +100,52 @@
           return &amdgpu_devices[i];
     }
     return NULL;
@@ -45,6 +45,8 @@
 +   d.fw_gfx_mec.ver = 3490; /* gc_12_0_0_mec.bin 0xda2 */
 +   d.mmr_regs[2] = g_live_gb_addr_config;
 +   d.dev.device_id = 0x7590;
++   /* Mesa identifies the ASIC from external_rev. Use amdgpu soc24's GC 12.0.0 base. */
++   d.dev.external_rev = 0x40 + d.dev.chip_rev;
 +   d.dev.num_shader_engines = 2;
 +   d.dev.num_shader_arrays_per_engine = 2;
 +   d.dev.num_cu_per_sh = 8;
@@ -65,7 +67,7 @@
  }
  
  /* kext wait callback for the sync provider: -ETIME from the kernel means "hung". */
-@@ -153,7 +203,16 @@
+@@ -153,7 +205,16 @@
           return r;
        }
     }
@@ -83,7 +85,7 @@
        fprintf(stderr, "radv-darwin: live GB_ADDR_CONFIG 0x%08x != canned gfx1201 0x%08x (set "
                        "RADV_DARWIN_ALLOW_ADDRCFG=1 to override)\n",
                gb, ACD_GB_ADDR_CONFIG_GFX1201);
-@@ -286,6 +345,13 @@
+@@ -286,6 +347,13 @@
     if (r) {
        free(dev);
        return r;
@@ -97,7 +99,7 @@
     }
  
     dev->sync = dev->core->sync->clone(dev->core->sync);
-@@ -331,7 +397,7 @@
+@@ -331,7 +399,7 @@
  const char *
  acd_get_marketing_name(acd_device_handle dev)
  {

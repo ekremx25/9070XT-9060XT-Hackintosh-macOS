@@ -109,22 +109,29 @@ static void n48_pc_open(const VkPhysicalDeviceProperties *pp) {
     if (!n48g_pcache_path(N48PC.path, sizeof N48PC.path, pcls, envdir, vtw, ucd, getprogname())) { N48LOG("T2 pipeline cache: no cache directory for this process (user cache dir unavailable), running without"); return; }
     N48PC.save = (n48g_pcache_save(pcls, (n48_allow() && getenv("N48M_PCACHE_SAVE")) ? 1 : 0) && !pcReadOnly) ? YES : NO;   // (B3) no repeated failing saves   // WindowServer and an application write (its own file); a root tool only with N48M_PCACHE_SAVE: its file would block WindowServer's rename in the sticky dir
     char marker[sizeof N48PC.path + 16]; snprintf(marker, sizeof marker, "%s.loading", N48PC.path);
-    if (access(marker, F_OK) == 0) { unlink(N48PC.path); unlink(marker); N48LOG("T2 pipeline cache: a previous load never finished (%s present): cache file discarded", marker); }
+    // The WindowServer file lives in /private/var/tmp, where any local user can create files. Only a file this process's own
+    // user (or root) made counts, for the marker and for the cache itself: a marker planted by somebody else made WindowServer
+    // delete its cache, and a planted cache file with a copied header was handed to RADV as compiled pipelines.
+    struct stat mst;
+    if (lstat(marker, &mst) == 0) {
+        if (S_ISREG(mst.st_mode) && (mst.st_uid == geteuid() || mst.st_uid == 0)) { unlink(N48PC.path); unlink(marker); N48LOG("T2 pipeline cache: a previous load never finished (%s present): cache file discarded", marker); }
+        else N48LOG("T2 pipeline cache: %s is not this user's own file (owner %u): ignored", marker, (unsigned)mst.st_uid);
+    }
     void *buf = NULL; size_t flen = 0; const void *payload = NULL; size_t plen = 0; int c = -1;
-    int fd = open(N48PC.path, O_RDONLY);
+    int fd = open(N48PC.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
-        if (fstat(fd, &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= N48PC_MAX_PAYLOAD + sizeof(n48pc_hdr) && (buf = malloc((size_t)st.st_size))) {
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_uid == geteuid() || st.st_uid == 0) && (st.st_mode & 022) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= N48PC_MAX_PAYLOAD + sizeof(n48pc_hdr) && (buf = malloc((size_t)st.st_size))) {
             size_t got = 0; while (got < (size_t)st.st_size) { ssize_t n = read(fd, (char *)buf + got, (size_t)st.st_size - got); if (n <= 0) break; got += (size_t)n; }
             flen = got;
         }
         close(fd);
         if (buf) { c = n48pc_check(buf, flen, N48PC.key, N48PC.uuid, N48PC.vendor, N48PC.device, &payload, &plen);
                    if (c) { N48LOG("T2 pipeline cache: %s ignored: %s", N48PC.path, n48pc_why(c)); payload = NULL; plen = 0; } }
-        else N48LOG("T2 pipeline cache: %s unreadable/empty/oversized, ignored", N48PC.path);
+        else N48LOG("T2 pipeline cache: %s unreadable/empty/oversized, or not this user's own regular file, ignored", N48PC.path);
     } else N48LOG("T2 pipeline cache: no file %s yet (cold start; saving %s)", N48PC.path, N48PC.save ? "ON" : "OFF in this process");
     VkPipelineCacheCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = plen, .pInitialData = payload };
-    int mk = -1; if (payload) mk = open(marker, O_WRONLY | O_CREAT, 0644);
+    int mk = -1; if (payload) mk = open(marker, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     uint64_t t0 = n48_now();
     VkResult r = vkCreatePipelineCache(N48R.dev, &ci, NULL, &N48R.pc);
     uint64_t dt = n48_now() - t0;
@@ -153,7 +160,8 @@ static void n48_pc_save(const char *why) {
             if (h == N48PC.lastHash) { free(buf); pthread_mutex_unlock(&N48PC.mu); return; }   // nothing new in the cache
             n48pc_hdr hd; n48pc_fill(&hd, N48PC.key, N48PC.uuid, N48PC.vendor, N48PC.device, buf + sizeof hd, sz); memcpy(buf, &hd, sizeof hd);
             char tmp[sizeof N48PC.path + 24]; snprintf(tmp, sizeof tmp, "%s.tmp.%d", N48PC.path, (int)getpid());
-            int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644); BOOL ok = NO; int en = 0;
+            (void)unlink(tmp);   // our own leftover of an earlier process with this pid; somebody else's file stays and the open below fails
+            int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); BOOL ok = NO; int en = 0;
             if (fd >= 0) {
                 size_t put = 0, tot = sizeof hd + sz; while (put < tot) { ssize_t n = write(fd, buf + put, tot - put); if (n <= 0) break; put += (size_t)n; }
                 ok = put == tot && fsync(fd) == 0; en = errno; close(fd);
@@ -357,7 +365,8 @@ static BOOL n48_radv_open_once(NSError **err) {
             const struct n48m3_features offer = { have12.bufferDeviceAddress, have12.runtimeDescriptorArray, have12.shaderSampledImageArrayNonUniformIndexing,
                 have12.shaderStorageImageArrayNonUniformIndexing, have12.descriptorBindingPartiallyBound, have12.descriptorBindingVariableDescriptorCount,
                 have12.descriptorBindingSampledImageUpdateAfterBind, have12.descriptorBindingStorageImageUpdateAfterBind,
-                have12.descriptorBindingUpdateUnusedWhilePending, have12.scalarBlockLayout };
+                have12.descriptorBindingUpdateUnusedWhilePending, have12.scalarBlockLayout,
+                have12.shaderUniformTexelBufferArrayNonUniformIndexing, have12.descriptorBindingUniformTexelBufferUpdateAfterBind };
             N48R.m3 = n48m3_plan_make(N48M3_ENABLED, &offer);
             const struct n48m3_features *e = &N48R.m3.enable;
             want12.bufferDeviceAddress = e->bufferDeviceAddress; want12.runtimeDescriptorArray = e->runtimeDescriptorArray;
@@ -369,6 +378,8 @@ static BOOL n48_radv_open_once(NSError **err) {
             want12.descriptorBindingStorageImageUpdateAfterBind = e->descriptorBindingStorageImageUpdateAfterBind;
             want12.descriptorBindingUpdateUnusedWhilePending = e->descriptorBindingUpdateUnusedWhilePending;
             want12.scalarBlockLayout = e->scalarBlockLayout;
+            want12.shaderUniformTexelBufferArrayNonUniformIndexing = e->shaderUniformTexelBufferArrayNonUniformIndexing;   // Metal 295
+            want12.descriptorBindingUniformTexelBufferUpdateAfterBind = e->descriptorBindingUniformTexelBufferUpdateAfterBind;
             want12.descriptorIndexing = N48R.m3.bindless ? VK_TRUE : VK_FALSE;
             if (!n48_is_ws() && n48amp263_on()) { want12.shaderOutputLayer = have12.shaderOutputLayer; n48amp263_layer = have12.shaderOutputLayer; }
             N48LOG("radv: Metal 3 switch on: device address offered %u, runtime arrays %u, non-uniform sampled %u, partially bound %u, update after bind %u, scalar layout %u -> addresses %d, resource-ID arrays %d",
@@ -662,14 +673,39 @@ struct N48P_s N48P = { .mu = PTHREAD_MUTEX_INITIALIZER };
 // above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
 // 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
 // 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
-static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) ? 1 : 0; return v == 1; }
+// >= 16 GiB VRAM host detection: uses max(VRAM,totalMB, RADV DEVICE_LOCAL heap sum) rounded up to GiB so 16 GB cards
+// whose VBIOS/PSP reserves ~80 MiB (16304 MiB total, ~15480 MiB pool) qualify while 8 / 12 GB cards stay on default caps.
+static BOOL n48_vram_16g(void) {
+    uint64_t b = atomic_load(&n48_card_bytes), devLocal = 0;
+    for (uint32_t h = 0; h < N48R.mp.memoryHeapCount; h++)
+        if (N48R.mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            devLocal += N48R.mp.memoryHeaps[h].size;
+    if (devLocal > b) b = devLocal;
+    return ((b + (1ULL << 30) - 1ULL) >> 30) >= 16ULL;
+}
+static BOOL n48_bigpool(void) {
+    static _Atomic int v = -1;
+    int x = atomic_load_explicit(&v, memory_order_relaxed);
+    if (x < 0) {
+        const BOOL ok = (n48_adobe_media_app() || n48_is_ws() || n48_vram_16g()) && access("/private/tmp/n48m-nobigpool", F_OK) != 0;
+        if (N48R.mp.memoryHeapCount == 0 && !n48_adobe_media_app() && !n48_is_ws()) return ok;
+        x = ok ? 1 : 0;
+        atomic_store_explicit(&v, x, memory_order_relaxed);
+    }
+    return x == 1;
+}
 static void n48_pool_latch(void) {
     static int done; if (done) return; done = 1;
     N48P.on = access(N48_POOL_FILE, F_OK) == 0 || access(N48_POOL_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-pool-off disables
     n48p_init(&N48P.p, N48P.on);
-    if (N48P.on && n48_bigpool()) { N48P.p.recMax = 256ULL << 20; N48P.p.recCap = 3ULL << 30; N48P.p.deferMax = 3ULL << 30;
-        N48LOG("Metal 204: big recycling ON for this Adobe application: whole allocations up to %llu MiB, %llu MiB cached / deferred (/private/tmp/n48m-nobigpool turns it off)",
-               (unsigned long long)(N48P.p.recMax >> 20), (unsigned long long)(N48P.p.recCap >> 20)); }
+    if (N48P.on && n48_bigpool()) {
+        const BOOL adobe = n48_adobe_media_app();
+        N48P.p.recMax = 256ULL << 20;
+        N48P.p.recCap = adobe ? (3ULL << 30) : (768ULL << 20);
+        N48P.p.deferMax = adobe ? (3ULL << 30) : (768ULL << 20);
+        N48LOG("Metal 204: big recycling ON (%s): whole allocations up to %llu MiB, %llu MiB cached / deferred (/private/tmp/n48m-nobigpool turns it off)",
+               n48_is_ws() ? "WindowServer" : (adobe ? "Adobe media" : ">=16 GiB VRAM host"), (unsigned long long)(N48P.p.recMax >> 20), (unsigned long long)(N48P.p.recCap >> 20));
+    }
     if (!N48P.on) { N48LOG("T1 pool: OFF (no %s at device creation; latched for the life of this process)", N48_POOL_FILE); return; }
     N48P.bmr2 = (PFN_vkGetBufferMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetBufferMemoryRequirements2");
     N48P.imr2 = (PFN_vkGetImageMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetImageMemoryRequirements2");
@@ -689,6 +725,10 @@ static void n48_pool_drain(void) {
     }
 }
 static void n48_pool_tick(void) {
+    n48_tq_drain();
+    n48rw_poll_tick();
+    n48_fb_drain();
+    n48_tq_drain();
     if (!N48P.on) return;
     pthread_mutex_lock(&N48P.mu); n48p_trim(&N48P.p, n48_now()); pthread_mutex_unlock(&N48P.mu);
     n48_pool_drain();
@@ -781,16 +821,141 @@ void n48_mem_free(N48Mem *m) {
     n48_pool_drain();
     memset(m, 0, sizeof *m);
 }
-uint64_t n48_fence_open(void) { pthread_mutex_lock(&N48P.mu); uint64_t s = n48p_submit(&N48P.p); pthread_mutex_unlock(&N48P.mu); return s; }
+static _Atomic uint64_t n48p_sub_hi;
+uint64_t n48_fence_open(void) {
+    pthread_mutex_lock(&N48P.mu);
+    uint64_t s = n48p_submit(&N48P.p);
+    atomic_store_explicit(&n48p_sub_hi, s, memory_order_release);
+    pthread_mutex_unlock(&N48P.mu);
+    return s;
+}
 void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_done(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+// Per-device 64-slot recycled VkFence pool: signaled fences are reset via vkResetFences outside N48FP.mu before reuse.
+// Off: /private/tmp/n48m-nofencepool (latched once).
+#define N48FP_CAP 64u
+static struct {
+    pthread_mutex_t mu;
+    VkFence f[N48FP_CAP];
+    uint32_t n;
+    _Atomic int state;   // 0 = unlatched, 1 = ON, 2 = OFF
+} N48FP = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static BOOL n48_fp_on(void) {
+    int s = atomic_load_explicit(&N48FP.state, memory_order_relaxed);
+    if (!s) {
+        s = (vkResetFences != NULL && access("/private/tmp/n48m-nofencepool", F_OK) != 0) ? 1 : 2;
+        atomic_store_explicit(&N48FP.state, s, memory_order_relaxed);
+    }
+    return s == 1;
+}
+VkResult n48_fence_take(VkFence *out) {
+    *out = VK_NULL_HANDLE;
+    if (n48_fp_on()) {
+        pthread_mutex_lock(&N48FP.mu);
+        if (N48FP.n) *out = N48FP.f[--N48FP.n];
+        pthread_mutex_unlock(&N48FP.mu);
+        if (*out != VK_NULL_HANDLE) return VK_SUCCESS;
+    }
+    VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    return vkCreateFence(N48R.dev, &fc, NULL, out);
+}
+void n48_fence_give(VkFence f) {
+    if (!f || !N48R.ok) return;
+    if (!n48_fp_on() || vkResetFences(N48R.dev, 1, &f) != VK_SUCCESS) {
+        vkDestroyFence(N48R.dev, f, NULL);
+        return;
+    }
+    pthread_mutex_lock(&N48FP.mu);
+    if (N48FP.n < N48FP_CAP) { N48FP.f[N48FP.n++] = f; f = VK_NULL_HANDLE; }
+    pthread_mutex_unlock(&N48FP.mu);
+    if (f != VK_NULL_HANDLE) vkDestroyFence(N48R.dev, f, NULL);
+}
+void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed) {
+    pthread_mutex_lock(&N48P.mu);
+    if (submitted) *submitted = N48P.p.submitted;
+    if (completed) *completed = N48P.p.completed;
+    pthread_mutex_unlock(&N48P.mu);
+}
+// Lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache (n48_fbcache.h). Leaf mutex N48FB.mu;
+// never nests N48P.mu or Vulkan calls. Kill file /private/tmp/n48m-nofbcache (latched once).
+static struct { pthread_mutex_t mu; n48fb_cache c; int latched; } N48FB = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static void n48_fb_latch_locked(void) {
+    if (N48FB.latched) return;
+    N48FB.latched = 1;
+    const int on = N48P.on && N48DO.on && access("/private/tmp/n48m-nofbcache", F_OK) != 0;
+    n48fb_init(&N48FB.c, on);
+}
+void n48_fb_drain(void) {
+    if (!N48R.ok) return;
+    uint64_t comp = 0; n48_pool_fence_snap(NULL, &comp);
+    uint64_t out[32];
+    for (;;) {
+        pthread_mutex_lock(&N48FB.mu);
+        uint32_t n = N48FB.latched ? n48fb_pop_retired(&N48FB.c, comp, out, 32) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (!n) break;
+        for (uint32_t i = 0; i < n; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)out[i], NULL);
+    }
+}
+void n48_fb_evict_tex(uint64_t uid) {
+    if (!uid || !N48R.ok) return;
+    uint64_t out[32];
+    for (;;) {
+        pthread_mutex_lock(&N48FB.mu);
+        uint32_t n = N48FB.latched ? n48fb_evict_tex(&N48FB.c, uid, out, 32) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (!n) break;
+        for (uint32_t i = 0; i < n; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)out[i], NULL);
+    }
+}
+VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h, uint32_t layers, uint32_t natt, const VkImageView *views, const uint64_t *uids, BOOL *cached, VkResult *errOut) {
+    if (cached) *cached = NO;
+    if (errOut) *errOut = VK_SUCCESS;
+    n48fb_key k;
+    BOOL tryCache = rpCached && natt > 0 && natt <= N48FB_MAX_ATT;
+    if (tryCache) {
+        memset(&k, 0, sizeof k);
+        k.rp = (uint64_t)(uintptr_t)rp; k.w = w; k.h = h; k.layers = layers; k.natt = natt;
+        for (uint32_t i = 0; i < natt; i++) {
+            k.views[i] = (uint64_t)(uintptr_t)views[i];
+            k.uids[i] = uids[i];
+            if (!uids[i]) tryCache = NO;
+        }
+    }
+    if (tryCache) {
+        pthread_mutex_lock(&N48FB.mu);
+        n48_fb_latch_locked();
+        const int on = N48FB.c.on;
+        const uint64_t hit = on ? n48fb_find(&N48FB.c, &k) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (hit) { if (cached) *cached = YES; return (VkFramebuffer)(uintptr_t)hit; }
+        if (!on) tryCache = NO;
+    }
+    VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = natt, .pAttachments = views, .width = w, .height = h, .layers = layers };
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &fb);
+    if (r != VK_SUCCESS) { if (errOut) *errOut = r; return VK_NULL_HANDLE; }
+    if (!tryCache) return fb;
+    uint64_t comp = 0; n48_pool_fence_snap(NULL, &comp);
+    uint64_t existing = 0, drain[16]; uint32_t nd = 0;
+    pthread_mutex_lock(&N48FB.mu);
+    const uint64_t sub = atomic_load_explicit(&n48p_sub_hi, memory_order_acquire);
+    const int adopted = n48fb_put(&N48FB.c, &k, (uint64_t)(uintptr_t)fb, sub, &existing);
+    if (N48FB.c.nrt) nd = n48fb_pop_retired(&N48FB.c, comp, drain, 16);
+    pthread_mutex_unlock(&N48FB.mu);
+    for (uint32_t i = 0; i < nd; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)drain[i], NULL);
+    if (!adopted) {
+        if (existing) { vkDestroyFramebuffer(N48R.dev, fb, NULL); if (cached) *cached = YES; return (VkFramebuffer)(uintptr_t)existing; }
+        return fb;
+    }
+    if (cached) *cached = YES;
+    return fb;
+}
+void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;
-    // Applications keep up to 4096 pools (was 32, still 32 in WindowServer). A game with thousands of draws a frame uses hundreds of
-    // pools (256 sets each) across the command buffers in flight; beyond 32 each one was destroyed at -dealloc and created again at the next draw
-    // that needed one, a kernel buffer create + map and a destroy + unmap every time: measured (sample, Rise of the Tomb Raider's benchmark) at
-    // 50 - 67 % of both render threads in vkCreateDescriptorPool and 87 - 90 % of the completion queue in vkDestroyDescriptorPool.
-    static size_t cap; if (!cap) cap = n48_is_ws() ? 32 : 4096;
+    // Applications keep up to 4096 pools; WindowServer keeps up to 256 (was 32, which churned pools across multi-monitor/multi-pass frames).
+    static size_t cap; if (!cap) cap = n48_is_ws() ? 256 : 4096;
     pthread_mutex_lock(&N48P.mu); int ok = n48p_h_push(&N48P.p, (uint64_t)(uintptr_t)dp, cap); pthread_mutex_unlock(&N48P.mu); return ok ? YES : NO;
 }
 void n48_dp_created(void) { if (!N48P.on) return; pthread_mutex_lock(&N48P.mu); N48P.p.dpCreate++; pthread_mutex_unlock(&N48P.mu); }

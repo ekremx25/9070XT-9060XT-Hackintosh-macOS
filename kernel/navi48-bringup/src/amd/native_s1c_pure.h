@@ -49,6 +49,22 @@ constexpr uint64_t kGttMaxBo     = 2048ull << 20;
 // WindowServer's frame stood still. Every GTT BO is built from scattered pages (the 808 path, the same as a host import).
 constexpr uint64_t kGttContigMax = 0ull;
 constexpr uint64_t gtt_cap(bool isWs) { return isWs ? kGttCap : kGttCapApp; }
+// 0.1.167: the application's cap follows the machine's RAM. 6 GiB was chosen on a 32 GiB machine; this memory is WIRED (it
+// cannot be paged out), so on a 16 GiB Mac one application could wire more than a third of the RAM. Now 3/16 of the RAM,
+// at least 1 GiB and at most the 6 GiB above: 32 GiB and more -> 6 GiB (nothing changes there), 24 -> 4.5, 16 -> 3, 8 -> 1.5.
+// ram == 0: the size is not known (or the scaling is switched off with boot-arg navi48-sysscale=0) -> the fixed 6 GiB.
+// One buffer is at most the cap (it could never be granted otherwise): gtt_max_bo_ram is what QueryInfo reports.
+constexpr uint64_t kGttCapAppMin = 1024ull << 20;
+constexpr uint64_t gtt_cap_app_ram(uint64_t ram) {
+    return ram == 0ull ? kGttCapApp : (ram / 16ull * 3ull < kGttCapAppMin ? kGttCapAppMin : ram / 16ull * 3ull > kGttCapApp ? kGttCapApp : ram / 16ull * 3ull);
+}
+constexpr uint64_t gtt_cap_ram(bool isWs, uint64_t ram) { return isWs ? kGttCap : gtt_cap_app_ram(ram); }
+constexpr uint64_t gtt_max_bo_ram(bool isWs, uint64_t ram) { return (!isWs && gtt_cap_app_ram(ram) < kGttMaxBo) ? gtt_cap_app_ram(ram) : kGttMaxBo; }
+static_assert(gtt_cap_app_ram(32ull << 30) == kGttCapApp && gtt_cap_app_ram(64ull << 30) == kGttCapApp && gtt_cap_app_ram(0ull) == kGttCapApp && gtt_cap_app_ram(16ull << 30) == (3ull << 30) &&
+              gtt_cap_app_ram(24ull << 30) == 4608ull << 20 && gtt_cap_app_ram(8ull << 30) == 1536ull << 20 && gtt_cap_app_ram(4ull << 30) == kGttCapAppMin,
+              "0.1.167: one application's system memory follows the RAM (3/16, 1..6 GiB); 32 GiB and more, and an unknown size, keep 6 GiB");
+static_assert(gtt_cap_ram(true, 8ull << 30) == kGttCap && gtt_cap_ram(false, 16ull << 30) == (3ull << 30) && gtt_max_bo_ram(false, 32ull << 30) == kGttMaxBo && gtt_max_bo_ram(false, 8ull << 30) == 1536ull << 20 &&
+              gtt_max_bo_ram(true, 8ull << 30) == kGttMaxBo, "WindowServer's cap does not move; one buffer is never larger than the session's cap");
 static_assert(kGttContigMax <= kGttMaxBo && kGttMaxBo <= kGttCapApp && kGttCap <= kGttCapApp, "GTT limits are ordered");
 constexpr uint64_t kPtCap      = 64ull << 20;       // page-table bytes per client (0.1.127: was 32 MiB; 4 GiB more GTT in 4 KiB pages needs 8 MiB more leaves)
 constexpr uint32_t kMaxMaps    = 16384u;   // Was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)
@@ -305,17 +321,22 @@ inline uint32_t pt_fill(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t p
     return kOk;
 }
 // Clear `pages` leaves at `va` (a missing table is skipped: nothing was ever mapped there).
+// A missing table is skipped WHOLE: the walk moves on to the end of the span that table would cover (512 GiB / 1 GiB / 2 MiB), not
+// by one 2 MiB step. A CLEAR may name any range inside one half of the address space (gemva_check), and the caller holds the
+// client lock: stepping an empty 128 TiB range 2 MiB at a time was 2^26 turns with a register read each.
 template <class M>
 inline void pt_unmap(uint64_t rootPa, uint64_t va, uint64_t pages, M &m) {
     for (uint64_t p = 0; p < pages;) {
         const uint64_t v = va + p * kPage;
         uint64_t tbl = rootPa; bool ok = true;
+        uint64_t span = 512ull;                                   // pages the missing (or the leaf) table covers
         const uint32_t idx[3] = { idx_pdb2(v), idx_pdb1(v), idx_pdb0(v) };
         for (uint32_t lvl = 0; lvl < 3 && ok; lvl++) {
             const uint64_t e = m.rd(tbl, idx[lvl]);
-            if (!entry_valid(e)) ok = false; else tbl = entry_pa(e);
+            if (!entry_valid(e)) { ok = false; span = 1ull << (27u - 9u * lvl); } else tbl = entry_pa(e);
         }
-        const uint64_t run = 512ull - idx_ptb(v) < pages - p ? 512ull - idx_ptb(v) : pages - p;
+        const uint64_t left = span - ((va_strip(v) >> 12) & (span - 1ull));   // pages to the end of that span, from v
+        const uint64_t run = left < pages - p ? left : pages - p;
         if (ok) { for (uint64_t k = 0; k < run; k++) pt_wr_leaf(m, tbl, idx_ptb(v) + (uint32_t)k, 0ull, 0); pt_sync(m, 0); }   // 0.0.952
         p += run;
     }
@@ -480,6 +501,12 @@ inline int fence_slot_pick(const FenceSlot *s, uint32_t n, uint32_t handle, uint
 // The VMID-0 address of a fence: a VRAM BO is addressed by its MC address; a GTT BO through the window slot.
 constexpr uint64_t fence_addr_vram(uint64_t mc, uint32_t off) { return mc + off; }
 constexpr uint64_t fence_addr_gtt(uint64_t windowMc, uint32_t slot, uint32_t off) { return windowMc + (uint64_t)slot * kPage + (off & (kPage - 1u)); }
+
+// Only zero private DP scanout / graphical console BOs during actual system halt/power-off/restart,
+// never on a user-space WindowServer crash or user logout where launchd restarts WindowServer.
+constexpr bool ws_close_should_zero_scanout(bool isWs, bool alreadyBlanked, bool systemShuttingDown) {
+    return isWs && !alreadyBlanked && systemShuttingDown;
+}
 
 } // namespace s1c
 } // namespace n48native

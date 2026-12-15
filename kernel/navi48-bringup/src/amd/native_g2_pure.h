@@ -198,6 +198,21 @@ static_assert(session_budget_ok(false, false, ~0ull >> 1, 1ull, 0ull, 25u) && vr
 // machine has 32 GiB. The per-client caps (kGttCap 512 MiB, kImportCap 4 GiB) are unchanged.
 constexpr uint64_t kSysGlobalCap = 10ull << 30;
 constexpr bool sys_budget_ok(bool multi, bool isWs, uint64_t allHeld, uint64_t add) { return !multi || isWs || !s1c::would_exceed(allHeld, add, kSysGlobalCap); }
+// 0.1.167: the cap of all sessions follows the RAM like one application's (native_s1c_pure.h gtt_cap_app_ram): 5/16 of it, at
+// least 2 GiB and at most the 10 GiB above. 32 GiB and more -> 10 GiB (unchanged), 24 -> 7.5, 16 -> 5, 8 -> 2.5. ram == 0
+// (unknown, or boot-arg navi48-sysscale=0) -> the fixed 10 GiB.
+constexpr uint64_t kSysGlobalCapMin = 2ull << 30;
+constexpr uint64_t sys_global_cap_ram(uint64_t ram) {
+    return ram == 0ull ? kSysGlobalCap : (ram / 16ull * 5ull < kSysGlobalCapMin ? kSysGlobalCapMin : ram / 16ull * 5ull > kSysGlobalCap ? kSysGlobalCap : ram / 16ull * 5ull);
+}
+constexpr bool sys_budget_ok_cap(bool multi, bool isWs, uint64_t allHeld, uint64_t add, uint64_t cap) { return !multi || isWs || !s1c::would_exceed(allHeld, add, cap); }
+static_assert(sys_global_cap_ram(32ull << 30) == kSysGlobalCap && sys_global_cap_ram(128ull << 30) == kSysGlobalCap && sys_global_cap_ram(0ull) == kSysGlobalCap && sys_global_cap_ram(16ull << 30) == (5ull << 30) &&
+              sys_global_cap_ram(24ull << 30) == 7680ull << 20 && sys_global_cap_ram(8ull << 30) == 2560ull << 20 && sys_global_cap_ram(4ull << 30) == kSysGlobalCapMin,
+              "0.1.167: the system memory of all sessions follows the RAM (5/16, 2..10 GiB); 32 GiB and more, and an unknown size, keep 10 GiB");
+static_assert(sys_budget_ok_cap(true, false, 4ull << 30, 1ull << 30, 5ull << 30) && !sys_budget_ok_cap(true, false, 4ull << 30, (1ull << 30) + 1ull, 5ull << 30) && sys_budget_ok_cap(true, true, 9ull << 30, 4ull << 30, 5ull << 30) &&
+              sys_budget_ok_cap(false, false, 9ull << 30, 4ull << 30, 5ull << 30), "the scaled cap refuses what goes past it; never WindowServer, never with one session");
+static_assert(s1c::gtt_cap_app_ram(16ull << 30) < sys_global_cap_ram(16ull << 30) && s1c::gtt_cap_app_ram(8ull << 30) < sys_global_cap_ram(8ull << 30) && s1c::gtt_cap_app_ram(4ull << 30) < sys_global_cap_ram(4ull << 30),
+              "one application's cap stays below the cap of all of them at every size");
 
 // ---- 0.0.629 (G2 review fix R6): a CPU mapping must not outlive BoFree -----------------------------------------------------------------------------------------
 // A visible-VRAM BO's CPU mapping is made from its ONE descriptor (Bo::vmd); every live user mapping (IOMemoryMap) holds a reference on it, the BO record holds
@@ -254,7 +269,8 @@ constexpr bool fault_changed(uint64_t before, uint64_t now) { return before != n
 struct SessView { uint8_t state; bool ws, hello, poisoned; uint32_t vmid, id; uint64_t vram, gtt, imported, ptBytes, lastSeq; uint32_t nBos; uint64_t faultAtOpen; bool app = false; uint64_t vmFaults = 0; uint32_t uq = 0; };   /* 0.0.817 (C3d): vmFaults */
 struct GlobalView { uint32_t open; bool hung; uint64_t emitted, retired, othersVram, othersCap, recoveries, lastGuiltySeq, collateralTotal; uint32_t lastGuiltySlot, dead; uint64_t faultNow, faultPrev; uint32_t mappedLeakBos = 0; uint64_t appVisBytes = 0; uint32_t appVisCapMiB = 0; };
 // (G4 review) sessstat 4 o[2] bits 36..55 = visible-VRAM KiB held by non-WindowServer sessions (user applications' pool, apps ON), bits 56..63 = its cap in MiB (navi48-appvis, default 64). Both 0 with apps OFF.
-constexpr uint64_t appvis_bits(uint64_t visBytes, uint32_t capMiB) { return (((visBytes >> 10) & 0xFFFFFull) << 36) | ((uint64_t)(capMiB & 0xFFu) << 56); }
+// 0.1.174: caps of 255 MiB and above (navi48-appvis up to 512, the 1 GiB ReBAR default 256) read 255 ("255 or more") instead of wrapping to 0 (= apps OFF).
+constexpr uint64_t appvis_bits(uint64_t visBytes, uint32_t capMiB) { return (((visBytes >> 10) & 0xFFFFFull) << 36) | ((uint64_t)(capMiB < 0xFFu ? capMiB : 0xFFu) << 56); }
 constexpr uint64_t sess_flags(const SessView &v) { return (uint64_t)v.state | (v.ws ? 0x100ull : 0ull) | (v.hello ? 0x200ull : 0ull) | (v.poisoned ? 0x400ull : 0ull) | (v.app ? 0x800ull : 0ull) | n48uqs::stat_flags(v.uq); }   /* 0.0.640 (G4): 0x800 = an allow-listed user application (APP) */
 inline void sess_out(uint32_t slot, const SessView &v, uint64_t *o) {
     o[0] = kStatOk; o[1] = slot; o[2] = sess_flags(v); o[3] = v.vmid; o[4] = v.id; o[5] = v.vram; o[6] = v.gtt; o[7] = v.imported; o[8] = v.ptBytes;

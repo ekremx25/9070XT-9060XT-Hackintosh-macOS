@@ -1,13 +1,12 @@
 # Third-party components in this release
 
-This project's own code is released under the MIT License ([LICENSE](LICENSE)). Components that came from other projects keep
-their own licences: among them the metal2vulkan translator (LGPL-3.0-or-later), RDNA4FB (BSD-3-Clause), the Navi48 / Cobalt64
-bases (BSD-3-Clause / MIT), Mesa RADV (MIT) and the AMD firmware files (AMD's redistributable licence). The full licence texts are
-in [LICENSES/](LICENSES/); the **Text** column below names the file.
+The project's own code uses the [MIT License](LICENSE). Third-party components retain their own licences, including
+LGPL-3.0-or-later, BSD-3-Clause, MIT and AMD firmware terms. Their notices and full licence texts are in
+[LICENSES/](LICENSES/). The table records the component, its location in the package or source, and its licence text.
 
 | Component | Where in the release | Licence | Text |
 |---|---|---|---|
-| AMD GPU firmware (gc_12_0_x, psp_14_0_x, smu_14_0_x, sdma_7_0_x, dcn_4_0_1, vcn_5_0_0) from linux-firmware 7f7e8052 | `kernel/navi48-bringup/firmware/` (embedded in Navi48Bringup.kext) | AMD redistributable firmware licence | AMD-firmware-LICENSE.amdgpu.txt, AMD-VCN-firmware-LICENSE.txt |
+| AMD GPU firmware (gc_12_0_x, psp_14_0_x, smu_14_0_x, sdma_7_0_x, dcn_4_0_1, vcn_5_0_0) from linux-firmware 7f7e8052 | `kernel/navi48-bringup/src/fw/` (embedded in Navi48Bringup.kext) | AMD redistributable firmware licence | AMD-firmware-LICENSE.amdgpu.txt, AMD-VCN-firmware-LICENSE.txt |
 | Lilu 1.7.2 (acidanthera), unmodified release | EFI/OC/Kexts/Lilu.kext | BSD-3-Clause | Lilu-LICENSE.txt |
 | AMFIAnchor 0.1.2 (b00t0x), unmodified release; its signing-ca.cnf + make_injector.py | EFI/OC/Kexts/AMFIAnchor.kext; installer | BSD-3-Clause | AMFIAnchor-LICENSE.txt |
 | OpenShell.efi from OpenCore 1.0.7 (acidanthera), unmodified | EFI/OC/Tools/RDNA4/RDNA4Remove.efi | BSD-3-Clause (OpenCorePkg) | OpenCore-LICENSE.txt |

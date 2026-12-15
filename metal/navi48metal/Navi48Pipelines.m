@@ -4,15 +4,20 @@
 //
 #include "Navi48Internal.h"
 
+n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;
+_Atomic uint64_t n48x_test_publish_readdirs = 0;
+
 static struct {
     pthread_mutex_t mu;
     int gateDone, killed, envDirty;       // read once per process (never in WindowServer)
     int dirState;                         // 0 not set up, 1 ready, -1 unavailable (sticky)
+    int verLockFd;                        // Level-1 LOCK_SH on <parent>/.ver-locks/<key>.lock held while this process uses this version
     char dir[N48X_PATH_MAX];
     NSString *dirNS;
     int engineInit; n48x_engine eng; n48g_sync sw;
+    int rqInit; n48x_rq rq;
     int sandboxedDone, sandboxed;
-} N48XL = { .mu = PTHREAD_MUTEX_INITIALIZER };
+} N48XL = { .mu = PTHREAD_MUTEX_INITIALIZER, .verLockFd = -1 };
 static NSMutableSet<NSString *> *n48x_logged, *n48x_touched, *n48x_timedout;   // guarded by N48XL.mu
 static BOOL n48x_test_inproc(void) { const char *e = getenv("N48M_TEST_INPROC"); return n48_allow() && e && !strcmp(e, "1"); }
 static void n48x_gate_read(void) {
@@ -36,7 +41,8 @@ BOOL n48x_active(void) {
 }
 static NSString *n48x_resources(void) { return [[NSBundle bundleForClass:[Navi48Device class]] resourcePath]; }
 NSString *n48x_xlib_path(void) { return [n48x_resources() stringByAppendingPathComponent:@N48X_LIB_NAME]; }
-// Sets up <user cache dir>/com.navi48.xlate/<K> once, after admission (never inside n48_spv_dirs' dispatch_once). Caller holds N48XL.mu.
+// Sets up <user cache dir>/com.navi48.xlate-v2/<K> once, after admission (never inside n48_spv_dirs' dispatch_once). Caller holds N48XL.mu.
+// Physically isolated from legacy com.navi48.xlate swept by older builds (Section 4.2); if version LOCK_SH cannot be acquired, degrades safely to mem:<K>.
 static void n48x_setup_locked(void) {
     uint8_t xl[16], rd[16]; memset(rd, 0, sizeof rd);
     if (!n48x_file_uuid(n48x_xlib_path().fileSystemRepresentation, xl)) { N48XL.dirState = -1; N48LOG("inproc: %s is missing or has no LC_UUID: in-process translation is unavailable", N48X_LIB_NAME); return; }
@@ -50,34 +56,32 @@ static void n48x_setup_locked(void) {
     const char *tu = n48_allow() ? getenv("N48M_TEST_USERCACHE") : NULL;
     if (tu && tu[0]) snprintf(ucd, sizeof ucd, "%s", tu);
     else { const size_t cn = confstr(_CS_DARWIN_USER_CACHE_DIR, ucd, sizeof ucd); if (cn == 0 || cn > sizeof ucd) ucd[0] = 0; }
-    char parent[N48X_PATH_MAX];
+    char parent[N48X_PATH_MAX], firstCopy[N48X_PATH_MAX];
     // An older Chromium GPU process (Electron 12) gets NO user cache directory from confstr (its sandbox blocks the lookup). Every GL
     // pipeline then failed ("GL pipeline translation failed") and WebGL drew magenta. Such a process now takes the same fallbacks as a
     // non-writable one below (TemporaryItems, then memory only). Kill: /private/tmp/n48m-nonoucd269.
-    const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, ucd, key);
+    const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(firstCopy, sizeof firstCopy, ucd, key);
     if (noUcd) {
         struct stat kst;
         if (stat("/private/tmp/n48m-nonoucd269", &kst) == 0) { N48XL.dirState = -1; N48LOG("inproc: no user cache directory: in-process translation is unavailable"); return; }
-        snprintf(N48XL.dir, sizeof N48XL.dir, "%s", "(no user cache directory)");
+        snprintf(firstCopy, sizeof firstCopy, "%s", "(no user cache directory)");
     }
-    if (noUcd || n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
-        // roadmap-4k160 Metal 33: a sandboxed GPU process (Chromium's) can read the user cache directory but not write it, so every translation
-        // stopped at "cannot create the crash marker". Its sandbox allows <user temp dir>/TemporaryItems: use that instead (same layout, same key).
-        char tmpd[N48X_PATH_MAX], base[N48X_PATH_MAX]; const size_t tn = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpd, sizeof tmpd);
-        const char *first = N48XL.dir; char firstCopy[N48X_PATH_MAX]; snprintf(firstCopy, sizeof firstCopy, "%s", first);
-        if (tn == 0 || tn > sizeof tmpd || !n48x_sandbox_cache_base(base, sizeof base, tmpd) || n48x_mkdir_checked(base) != 0 ||
-            !n48x_parent_path(parent, sizeof parent, base) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, base, key) ||
-            n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
-            // A sandbox with no file-write rule at all (Firefox's GPU process). Translation used to be unavailable there, every
-            // pipeline of its OpenGL context failed and Apple's GL layer drew with its software renderer. The results now stay in memory
-            // (n48_xmem.h): the "directory" is the name mem:<key>, nothing is written, and each start of the process translates again.
-            snprintf(N48XL.dir, sizeof N48XL.dir, N48XM_PREFIX "%s", key);
-            N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
-            N48XL.dirState = 1;
-            N48LOG("inproc: enabled for %s, MEMORY ONLY (neither %s nor a TemporaryItems directory can be written: sandbox without file writes); key %s", getprogname(), firstCopy, key);
-            return;
-        }
-        N48LOG("inproc: the cache directory %s is not writable in this process (sandbox?): using %s", firstCopy, N48XL.dir);
+    char tmpd[N48X_PATH_MAX]; tmpd[0] = 0;
+    const size_t tn = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpd, sizeof tmpd);
+    if (tn == 0 || tn > sizeof tmpd) tmpd[0] = 0;
+    int lockErr = 0;
+    const int mode = n48x_setup_ver_dir(noUcd ? NULL : ucd, tmpd, key, N48X_VER_SETUP_TIMEOUT_MS, N48XL.dir, &N48XL.verLockFd, &lockErr);
+    if (mode == 3 || N48XL.verLockFd < 0) {
+        // Never proceed with unprotected on-disk cache writes when version LOCK_SH could not be acquired: explicitly degrade to memory-only store.
+        if (N48XL.verLockFd >= 0) { n48x_ver_unlock(N48XL.verLockFd); N48XL.verLockFd = -1; }
+        snprintf(N48XL.dir, sizeof N48XL.dir, N48XM_PREFIX "%s", key);
+        N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
+        N48XL.dirState = 1;
+        N48LOG("inproc: enabled for %s, MEMORY ONLY (cache %s and TemporaryItems unavailable or version lock failed, errno=%d); key %s", getprogname(), firstCopy, lockErr, key);
+        return;
+    }
+    if (mode == 2) {
+        N48LOG("inproc: the cache directory %s is not writable or lockable in this process (sandbox?): using %s", firstCopy, N48XL.dir);
     }
     N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
     N48XL.dirState = 1;
@@ -101,22 +105,41 @@ static BOOL n48x_sandboxed(void) {
 }
 // One cache file's content, from a directory or from the memory-only store ("mem:<key>": the bytes are never freed, so no copy).
 static BOOL n48x_dir_is_mem(NSString *dir) { return [dir hasPrefix:@N48XM_PREFIX]; }
+// The side directory /private/var/tmp/n48m-spv is filled by the translate daemon (user `nobody`), but /private/var/tmp is open
+// to every local user: whoever makes the directory first owns it, and the daemon then refuses it while this bundle went on
+// reading it, in WindowServer too. Files are taken from it only while it is a real directory owned by root or by the daemon's
+// user and not writable by group or others. Looked at again every 2 s, so a directory the daemon makes later is picked up.
+// The root-only test directory (N48M_TEST_SIDE_DIR) is not checked.
+static NSString *n48_side_dir(void);
+static BOOL n48_side_dir_trusted(NSString *dir) {
+    static _Atomic uint64_t next; static _Atomic int ok = 0, told = 0;
+    const char *t = getenv("N48M_TEST_SIDE_DIR"); if (n48_allow() && t && *t) return YES;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 2000000000ull)) {
+        struct stat st; const int rc = lstat(dir.fileSystemRepresentation, &st);
+        const int good = rc == 0 && S_ISDIR(st.st_mode) && (st.st_uid == 0u || st.st_uid == N48G_DAEMON_UID) && (st.st_mode & 022) == 0;
+        if (rc == 0 && !good && !atomic_exchange(&told, 1)) N48LOG("spvcache: the side directory %s is not root's or the translate daemon's own (owner %u, mode %o): nothing is read from it", dir.UTF8String, (unsigned)st.st_uid, (unsigned)(st.st_mode & 07777));
+        atomic_store(&ok, good);
+    }
+    return atomic_load(&ok) != 0;
+}
 static NSData *n48x_dir_read(NSString *dir, NSString *sha, const char *ext) {
     if (n48x_dir_is_mem(dir)) {
         char nm[N48XM_NAME_MAX]; const void *p = NULL; size_t l = 0;
         if (!n48xm_name(nm, sizeof nm, sha.UTF8String, ext) || !n48xm_get(n48xm_shared(), nm, &p, &l) || !l) return nil;
         return [NSData dataWithBytesNoCopy:(void *)p length:l freeWhenDone:NO];
     }
+    if ([dir isEqualToString:n48_side_dir()] && !n48_side_dir_trusted(dir)) return nil;
     return [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:[sha stringByAppendingString:@(ext)]]];
 }
-// A hit in the user cache refreshes the file's modification time once per sha per process (the trim is least-recently-used).
+// A hit in the user cache refreshes the entry's modification time once per sha per process (the trim is least-recently-used).
 static void n48x_touch_hit(NSString *path, NSString *sha) {
     NSString *u = N48XL.dirNS; if (!u || ![path hasPrefix:u] || n48x_dir_is_mem(u)) return;
     pthread_mutex_lock(&N48XL.mu);
     if (!n48x_touched) n48x_touched = [NSMutableSet set];
     const BOOL first = ![n48x_touched containsObject:sha]; if (first) [n48x_touched addObject:sha];
     pthread_mutex_unlock(&N48XL.mu);
-    if (first) { n48x_touch(path.fileSystemRepresentation); if ([path hasSuffix:@".spv"]) { NSString *m = [[path stringByDeletingPathExtension] stringByAppendingString:@".meta.json"]; n48x_touch(m.fileSystemRepresentation); } }
+    if (first) n48x_touch_entry(u.fileSystemRepresentation, sha.UTF8String);
 }
 @implementation N48LinkCtx @end
 static __thread N48LinkCtx * __unsafe_unretained n48_tl_lk[3];   // 0 vertex, 1 fragment, 2 kernel
@@ -136,23 +159,24 @@ N48LinkCtx *n48_lk_for(id fn) { if (!fn) return nil; for (int i = 0; i < 3; i++)
 BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     NSString *dir = n48x_user_dir(); if (!dir) return NO;
     SEL sel = NSSelectorFromString(@"bitcodeData");
-    NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    NSData *bcRaw = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    NSData *bc = [bcRaw copy];
     if (!bc.length) return NO;
+    const uint32_t sampleCount = n48_tl_rsc;
     NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // The rsc-specific key when the function asks for the sample count
     uint32_t rsc = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage is translated with its dependencies and cached under the linked key
     if (lk) { sha = lk->lsha; rsc = 0; }
-    NSString *name = [fn respondsToSelector:@selector(name)] ? [fn name] : @"";
-    char spvp[N48X_PATH_MAX]; struct stat sb;
-    if (n48x_dir_is_mem(dir)) { char nm[N48XM_NAME_MAX]; if (n48xm_name(nm, sizeof nm, sha.UTF8String, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), nm)) return YES; }
-    else
-    if (n48x_file_path(spvp, sizeof spvp, dir.fileSystemRepresentation, sha.UTF8String, N48X_EXT_SPV) && stat(spvp, &sb) == 0 && S_ISREG(sb.st_mode)) return YES;   // installed meanwhile (another thread / process)
+    NSString *name = [fn respondsToSelector:@selector(name)] ? ([fn name] ?: @"") : @"";
+    // Unified same-generation user-cache fast-hit check: verifies quarantine (.crash absent), .pub manifest, hashes, spv & meta together.
+    if (n48x_user_cache_read_pair(dir.fileSystemRepresentation, sha.UTF8String, NULL, NULL, 0) == N48X_READ_OK) return YES;   // installed meanwhile (another thread / process)
     pthread_mutex_lock(&N48XL.mu);
     if (!N48XL.engineInit) {
         const char *rl = n48_allow() ? getenv("N48M_TEST_LLVM_LIB") : NULL;
         n48x_engine_init(&N48XL.eng, NULL, NULL, rl, n48x_xlib_path().fileSystemRepresentation, N48X_WORKER_STACK);
         N48XL.engineInit = 1;
     }
+    if (!N48XL.rqInit) { n48x_rq_init(&N48XL.rq); N48XL.rqInit = 1; }
     const int allowed = n48g_sync_allowed(&N48XL.sw) && ![n48x_timedout containsObject:sha];
     pthread_mutex_unlock(&N48XL.mu);
     const uint64_t now = n48_now();
@@ -160,18 +184,24 @@ BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     if (waitMs > N48G_SYNC_WAIT_MS) waitMs = N48G_SYNC_WAIT_MS;
     char err[256]; const uint64_t t0 = n48_now();
     int rc;
+    NSUInteger nd = 0; n48x_ldep *ld = NULL;
     if (lk) {
-        const NSUInteger nd = lk->deps.count; n48x_ldep *ld = (n48x_ldep *)calloc(nd ? nd : 1, sizeof *ld);
+        nd = lk->deps.count; ld = (n48x_ldep *)calloc(nd ? nd : 1, sizeof *ld);
         for (NSUInteger i = 0; i < nd && ld; i++) { NSDictionary *dd = lk->deps[i]; ld[i].symbol = [dd[@"name"] UTF8String]; ld[i].air = (const uint8_t *)[dd[@"bc"] bytes]; ld[i].airLen = [dd[@"bc"] length]; }
         rc = ld ? n48x_engine_run_linked(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, ld, nd, waitMs, err, sizeof err) : N48X_E_IO;
-        free(ld);
     } else
     rc = n48x_engine_run_linked_rsc(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, NULL, 0, rsc, waitMs, err, sizeof err);
+    if (rc == N48X_E_SKIP_BACKOFF || rc == N48X_E_SKIP_LIVE || rc == N48X_E_TIMEOUT) {
+        // Snapshot all immutable translation inputs (versionDir, finalKeySha, funcName, stage, sampleCount, rsc, immutableAirData, linkedDeps)
+        // deduplicated per <sha>, covering both direct backoff/live skip and caller-timeout followed by worker backoff.
+        (void)n48x_rq_record(&N48XL.rq, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, role, sampleCount, rsc, bc.bytes, bc.length, lk ? ld : NULL, lk ? nd : 0);
+    }
+    free(ld);
     const double ms = (double)(n48_now() - t0) / 1e6;
     // M64 (reviewer): with /private/tmp/n48m-xdump present a FAILED in-process translation leaves its exact inputs next to the cache
     // (<cache>/failed-inputs/<key>.<role>.entry.<name>.bc and, for a linked stage, .dep<i>.<symbol>.bc: raw AIR bitcode), so that the
     // failure can be reproduced on the host. Nothing is written without the switch file.
-    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && n48rf_on("/private/tmp/n48m-xdump")) {   // root-made file only
+    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && rc != N48X_E_SKIP_BACKOFF && rc != N48X_E_SKIP_LIVE && n48rf_on("/private/tmp/n48m-xdump")) {   // root-made file only
         NSString *fd_ = [dir stringByAppendingPathComponent:@"failed-inputs"];
         [[NSFileManager defaultManager] createDirectoryAtPath:fd_ withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *(^safe_)(NSString *) = ^NSString *(NSString *n) { NSMutableString *m = [NSMutableString string];
@@ -193,6 +223,7 @@ BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     if (rc == N48X_OK) N48LOG("inproc OK %s '%s' %s: translated in %.0f ms", role, name.UTF8String, sha.UTF8String, ms);
     else if (rc == N48X_E_TIMEOUT) N48LOG("inproc TIMEOUT %s '%s' %s: not ready within %d ms (strike %d of %d%s); the fallback is used and the hot-swap installs the result%s", role, name.UTF8String, sha.UTF8String, waitMs, strikes, N48G_SYNC_STRIKES,
                                           strikes >= N48G_SYNC_STRIKES ? ", waiting is now OFF for this process" : "", waitMs == 0 ? " (not waiting)" : "");
+    else if (rc == N48X_E_SKIP_BACKOFF) { if (firstLog) N48LOG("inproc BACKOFF %s '%s' %s: %s; fallback registered for background hot-swap recovery", role, name.UTF8String, sha.UTF8String, err); }
     else if (firstLog) N48LOG("inproc FAIL %s '%s' %s: code %d: %s", role, name.UTF8String, sha.UTF8String, rc, err);
     return rc == N48X_OK;
 }
@@ -225,7 +256,7 @@ static NSArray<NSDictionary *> *n48x_link_collect(id linked, NSString **why) {
         if (prev) { if ([prev isEqualToString:sha]) continue; if (why) *why = [NSString stringWithFormat:@"the name '%@' is linked to two different functions", nm]; return nil; }
         byName[nm] = sha; total += bc.length;
         if (out.count >= N48X_MAX_DEPS || total > N48X_MAX_DEP_AIR || !n48x_air_size_ok(bc.length)) { if (why) *why = @"too many linked functions or too much bitcode"; return nil; }
-        [out addObject:@{ @"name": nm, @"bc": bc, @"sha": sha }];
+        [out addObject:@{ @"name": [nm copy], @"bc": [bc copy], @"sha": sha }];
     }
     return out;
 }
@@ -313,12 +344,32 @@ static NSArray<NSString *> *n48_spv_dirs(void) {
         return a[idx];
     }
 }
-static NSDictionary *n48_meta_for(NSString *sha) {
-    NSData *d = nil;
-    for (NSString *dir in n48_spv_dirs()) { d = n48x_dir_read(dir, sha, ".meta.json"); if (d.length) break; }   // A directory or the memory-only store
+static NSDictionary *n48_meta_parse(NSData *d, NSString *sha) {
     if (!d.length) return nil;
     id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-    return [j isKindOfClass:[NSDictionary class]] ? j : nil;
+    NSString *why = nil; NSDictionary *m = n48_meta_checked(j, &why);   // n48_metacheck.h: the file is data; its readers index into it
+    if (!m) { static _Atomic int said; if (atomic_fetch_add(&said, 1) < 8) N48LOG("shader meta %s.meta.json is not used: %s", sha.UTF8String, why.UTF8String); }
+    return m;
+}
+static NSDictionary *n48_meta_from_dir(NSString *dir, NSString *sha) {
+    return n48_meta_parse(n48x_dir_read(dir, sha, ".meta.json"), sha);
+}
+static NSDictionary *n48_meta_for(NSString *sha) {
+    NSString *u = n48x_active() ? n48x_user_dir() : nil;
+    for (NSString *dir in n48_spv_dirs()) {
+        if (u && [dir isEqualToString:u]) {
+            n48x_cache_pair_t pair;
+            if (n48x_user_cache_read_pair(dir.fileSystemRepresentation, sha.UTF8String, &pair, NULL, 0) == N48X_READ_OK) {
+                NSData *md = [NSData dataWithBytes:pair.meta length:pair.metaLen];
+                n48x_cache_pair_free(&pair);
+                return n48_meta_parse(md, sha);
+            }
+            continue;
+        }
+        NSDictionary *m = n48_meta_from_dir(dir, sha);
+        if (m) return m;
+    }
+    return nil;
 }
 static int n48_idx(id s, const char *const *tbl) {
     if (![s isKindOfClass:[NSString class]]) return -1;
@@ -347,7 +398,8 @@ static BOOL n48_static_cfg(NSDictionary *ss, N48SampCfg *c, NSError **err) {
     if (mf < 0 || gf < 0 || mp < 0 || a1 < 0 || a2 < 0 || a3 < 0 || cf < 0 || bc < 0) {
         if (err) *err = n48_err(73, [NSString stringWithFormat:@"static sampler state not understood: %@", ss]); return NO; }
     *c = (N48SampCfg){ .minF = mf, .magF = gf, .mipF = mp, .as = a1, .at = a2, .ar = a3, .border = bc,
-        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"] && n48px196_unnorm(), .lodMin = [ss[@"lod_min_clamp"] floatValue], .lodMax = [ss[@"lod_max_clamp"] floatValue] };
+        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"] && n48px196_unnorm(),
+        .lodMin = [ss[@"lod_min_clamp"] isKindOfClass:[NSNumber class]] ? [ss[@"lod_min_clamp"] floatValue] : 0.0f, .lodMax = [ss[@"lod_max_clamp"] isKindOfClass:[NSNumber class]] ? [ss[@"lod_max_clamp"] floatValue] : 0.0f };
     // JSON compare index -> MTLCompareFunction: Less 1, Equal 2, LessEqual 3, Greater 4, NotEqual 5, GreaterEqual 6, Always 7 (== table index for 1..7)
     return YES;
 }
@@ -381,7 +433,7 @@ int n48_m3_heap_stage(const N48sRefl *r, int set, id dev, const char **reason) {
         const N48sBind *a = &r->bind[N48M3H_SET][b]; if (!a->used) continue;
         if (b < (int)N48M3H_BINDINGS) { used[b] = 1; type[b] = (uint32_t)a->type; } else stray = 1;
     }
-    const char *why = NULL; const enum n48m3h_use u = n48m3h_stage(r->maxset, set, between, stray, used, type, N48M3H.storage, &why);
+    const char *why = NULL; const enum n48m3h_use u = n48m3h_stage(r->maxset, set, between, stray, used, type, N48M3H.storage, N48M3H.texel, &why);
     if (used[2] && type[2] == N48M3H_VK_STORAGE_IMAGE && !N48M3H.storage && why &&
         !strcmp(why, "heap binding 2 is unavailable on this device")) why = N48M3H.storageReason;
     if (reason) *reason = why;
@@ -658,9 +710,11 @@ BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags stage,
         }
     }
     if (n48_m3_status() == N48M3_ENABLED && !n48eb_parse(meta, pb, nb, err)) { free(bnd); free(pb); return NO; }
-    if (meta) for (NSDictionary *bd in meta[@"bindings"]) {
-        if (![bd[@"kind"] isEqual:@"StaticSampler"] || ![bd[@"static_sampler"] isKindOfClass:[NSDictionary class]]) continue;
-        uint32_t bn = (uint32_t)[bd[@"descriptor"][@"binding"] unsignedIntValue];
+    if (meta && [meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *bd in meta[@"bindings"]) {   // every class is checked here too: a meta can come from more than one place
+        if (![bd isKindOfClass:[NSDictionary class]] || ![bd[@"kind"] isEqual:@"StaticSampler"] || ![bd[@"static_sampler"] isKindOfClass:[NSDictionary class]]) continue;
+        id bdd = bd[@"descriptor"]; uint64_t bn64 = 0;
+        if (![bdd isKindOfClass:[NSDictionary class]] || !n48eb_uint(bdd[@"binding"], &bn64) || bn64 > 0xffffffffull) continue;
+        uint32_t bn = (uint32_t)bn64;
         for (uint32_t i = 0; i < nb; i++) if (pb[i].binding == bn && pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLER) {
             N48SampCfg c; NSError *e = nil; memset(&c, 0, sizeof c);
             if (!n48_static_cfg(bd[@"static_sampler"], &c, &e)) { free(bnd); free(pb); if (err) *err = e; return NO; }
@@ -753,7 +807,7 @@ VkBlendOp n48_bo(MTLBlendOperation o, BOOL *bad) {
         case MTLBlendOperationReverseSubtract: return VK_BLEND_OP_REVERSE_SUBTRACT; case MTLBlendOperationMin: return VK_BLEND_OP_MIN;
         case MTLBlendOperationMax: return VK_BLEND_OP_MAX; default: *bad = YES; return VK_BLEND_OP_ADD; }
 }
-@implementation N48HSEntry @end
+@implementation N48HSEntry { @public uint32_t savedRsc; int rqBound; } @end
 static NSMutableArray<N48HSEntry *> *n48hs_reg;
 static NSLock *n48hs_lock;
 static dispatch_queue_t n48hs_q;
@@ -769,7 +823,15 @@ static int64_t n48hs_wall_ns(void) { struct timespec t; clock_gettime(CLOCK_REAL
 // First lookup directory holding a usable file (same order and sanity as the creation-time lookup).
 static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {
     n48hs_obs o = {0};
+    NSString *u = n48x_active() ? n48x_user_dir() : nil;
     for (NSString *dir in n48_spv_dirs()) {
+        if (u && [dir isEqualToString:u]) {
+            uint64_t sz = 0; int64_t mtNs = 0;
+            if (!n48x_user_cache_probe_pair(dir.fileSystemRepresentation, sha.UTF8String, spv ? 1 : 0, &sz, &mtNs)) continue;
+            n48hs_obs uc = { 1, sz, mtNs };
+            if (spv && !n48hs_spv_ok(&uc)) continue;
+            return uc;
+        }
         if (n48x_dir_is_mem(dir)) {   // An entry of the memory-only store never changes: a fixed, old time stamp
             char nm[N48XM_NAME_MAX]; const void *mp = NULL; size_t ml = 0;
             if (!n48xm_name(nm, sizeof nm, sha.UTF8String, ext) || !n48xm_get(n48xm_shared(), nm, &mp, &ml)) continue;
@@ -777,6 +839,7 @@ static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {
             if (spv && !n48hs_spv_ok(&mc)) continue;
             return mc;
         }
+        if ([dir isEqualToString:n48_side_dir()] && !n48_side_dir_trusted(dir)) continue;
         struct stat sb; NSString *path = [dir stringByAppendingPathComponent:[sha stringByAppendingString:@(ext)]];
         if (stat(path.fileSystemRepresentation, &sb) || !S_ISREG(sb.st_mode)) continue;
         n48hs_obs c = { 1, (uint64_t)sb.st_size, (int64_t)sb.st_mtimespec.tv_sec * 1000000000LL + sb.st_mtimespec.tv_nsec };
@@ -786,21 +849,56 @@ static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {
     return o;
 }
 static void n48hs_drop(N48HSEntry *e) {
-    [n48hs_lock lock]; [n48hs_reg removeObjectIdenticalTo:e];
+    BOOL removed = NO;
+    [n48hs_lock lock];
+    const NSUInteger ix = [n48hs_reg indexOfObjectIdenticalTo:e];
+    if (ix != NSNotFound) { [n48hs_reg removeObjectAtIndex:ix]; removed = YES; }
     if (!n48hs_reg.count && n48hs_timer) { dispatch_source_cancel(n48hs_timer); n48hs_timer = nil; }
     [n48hs_lock unlock];
+    if (removed && e->rqBound) {
+        for (NSString *s in e->shas) n48x_rq_watch_drop(&N48XL.rq, s.UTF8String);
+    }
 }
 static void n48hs_tick_all(void) {
     @autoreleasepool {
+        int haveRq = 0;
+        NSString *udir = n48x_active() ? n48x_user_dir() : nil;
+        if (udir) {
+            pthread_mutex_lock(&N48XL.mu);
+            haveRq = (N48XL.engineInit && N48XL.rqInit);
+            pthread_mutex_unlock(&N48XL.mu);
+            if (haveRq) (void)n48x_rq_tick(&N48XL.rq, &N48XL.eng);
+        }
         [n48hs_lock lock]; NSArray<N48HSEntry *> *snap = [n48hs_reg copy]; [n48hs_lock unlock];
         for (N48HSEntry *e in snap) {
             id o = e->obj;
             if (!o || e->st.st == N48HS_SWAPPED || e->st.st == N48HS_GAVEUP) { n48hs_drop(e); continue; }
             n48hs_key_obs cur[N48HS_MAXKEY] = {{{0},{0}}};
-            for (int k = 0; k < e->st.nkeys; k++) { cur[k].spv = n48hs_stat(e->shas[(NSUInteger)k], ".spv", YES); cur[k].meta = n48hs_stat(e->shas[(NSUInteger)k], ".meta.json", NO); }
+            BOOL terminalMiss = NO; int termTries = 0; NSString *termSha = nil;
+            for (int k = 0; k < e->st.nkeys; k++) {
+                NSString *sk = e->shas[(NSUInteger)k];
+                cur[k].spv = n48hs_stat(sk, ".spv", YES);
+                cur[k].meta = n48hs_stat(sk, ".meta.json", NO);
+                if (!cur[k].spv.present && haveRq && udir &&
+                    !n48x_engine_has_job(&N48XL.eng, udir.fileSystemRepresentation, sk.UTF8String) &&
+                    n48x_rq_status(&N48XL.rq, udir.fileSystemRepresentation, sk.UTF8String, &termTries) == -1 &&
+                    !n48hs_stat(sk, ".spv", YES).present) {
+                    terminalMiss = YES;
+                    termSha = sk;
+                }
+            }
+            if (terminalMiss) {
+                e->st.st = N48HS_GAVEUP;
+                N48LOG("HOT-SWAP %s: GAVE UP waiting for %s after %d recovery attempt(s) (the fallback stays)", e->name.UTF8String, termSha.UTF8String, termTries);
+                n48hs_drop(e);
+                continue;
+            }
             if (n48hs_tick(&e->st, n48hs_wall_ns(), cur) != N48HS_BUILD) continue;
             N48LOG("HOT-SWAP %s: spvcache complete and stable (attempt %d), building the real pipeline off the render thread", e->name.UTF8String, e->st.attempts);
-            uint64_t t0 = n48_now(); BOOL ok = e->build(o); double ms = (double)(n48_now() - t0) / 1e6;
+            uint64_t t0 = n48_now();
+            BOOL ok;
+            { N48_RSC_SCOPE(e->savedRsc); ok = e->build(o); }
+            double ms = (double)(n48_now() - t0) / 1e6;
             if (n48hs_build_done(&e->st, ok, n48hs_wall_ns())) { N48LOG("HOT-SWAP %s: fallback -> real (built in %.3f ms)", e->name.UTF8String, ms); n48hs_drop(e); }
             else if (e->st.st == N48HS_GAVEUP) { N48LOG("HOT-SWAP %s: GAVE UP after %d failed builds (the fallback stays)", e->name.UTF8String, e->st.attempts); n48hs_drop(e); }
             else N48LOG("HOT-SWAP %s: build failed (attempt %d), will retry", e->name.UTF8String, e->st.attempts);
@@ -813,7 +911,15 @@ void n48hs_register(id obj, NSArray<NSString *> *shas, BOOL metaRequired, NSStri
     static dispatch_once_t once;
     dispatch_once(&once, ^{ n48hs_lock = [NSLock new]; n48hs_reg = [NSMutableArray array]; n48hs_q = dispatch_queue_create("navi48.hotswap", DISPATCH_QUEUE_SERIAL); });
     N48HSEntry *e = [N48HSEntry new]; e->obj = obj; e->shas = [shas copy]; e->name = [name copy]; e->build = [build copy];
+    e->savedRsc = n48_tl_rsc;
     n48hs_init(&e->st, (int)shas.count, metaRequired ? 1 : 0);
+    if (n48x_active()) {
+        pthread_mutex_lock(&N48XL.mu);
+        if (!N48XL.rqInit) { n48x_rq_init(&N48XL.rq); N48XL.rqInit = 1; }
+        pthread_mutex_unlock(&N48XL.mu);
+        for (NSString *s in e->shas) n48x_rq_watch_add(&N48XL.rq, s.UTF8String);
+        e->rqBound = 1;
+    }
     [n48hs_lock lock];
     [n48hs_reg addObject:e];
     if (!n48hs_timer) {
@@ -896,19 +1002,38 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
         if (err) *err = n48_err(40, [NSString stringWithFormat:@"%s function has no bitcodeData", role]); return nil; }
     if (n48_force_fallback()) { if (err) *err = n48_err(41, [NSString stringWithFormat:@"N48M_FORCE_FALLBACK: %s treated as a spvcache miss", role]); return nil; }
     NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);
-    NSString *path = nil; NSData *spv = nil;
+    NSString *path = nil; NSData *spv = nil; NSDictionary *hitMeta = nil; NSString *hitDir = nil; BOOL hitFromUser = NO;
+    NSString *userDir = n48x_active() ? n48x_user_dir() : nil;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage looks under the linked key first, then under the entry's own sha (an entry that needs none of its dependencies translates alone)
     for (NSString *cs in (lk ? @[ lk->lsha, sha ] : @[ sha ])) {
-        for (NSString *dir in n48_spv_dirs()) {   // H2: bundle spvcache first, then the side directory
+        for (NSString *dir in n48_spv_dirs()) {   // H2: bundle read-only spvcache first, then user cache (unified atomic pair), then side directory
             path = [dir stringByAppendingPathComponent:[cs stringByAppendingString:@".spv"]];
-            spv = n48x_dir_read(dir, cs, ".spv");   // A directory or the memory-only store
-            if (spv.length && n48_spv_cache_ok(spv, path, cs)) break;   // (B2) the whole module is checked, not only its size
+            if (userDir && [dir isEqualToString:userDir]) {
+                n48x_cache_pair_t pair; char why[200] = "";
+                const int rrc = n48x_user_cache_read_pair(dir.fileSystemRepresentation, cs.UTF8String, &pair, why, sizeof why);
+                if (rrc == N48X_READ_OK) {
+                    NSData *sData = [NSData dataWithBytes:pair.spv length:pair.spvLen];
+                    NSData *mData = [NSData dataWithBytes:pair.meta length:pair.metaLen];
+                    n48x_cache_pair_free(&pair);
+                    NSDictionary *parsedMeta = n48_meta_parse(mData, cs);
+                    if (parsedMeta && n48_spv_cache_ok(sData, path, cs)) {
+                        spv = sData; hitMeta = parsedMeta; hitDir = dir; hitFromUser = YES; break;
+                    }
+                } else if (rrc == N48X_READ_CORRUPT) {
+                    N48LOG("spvcache user-cache corrupt %s (%s): %s; treated as miss", cs.UTF8String, dir.UTF8String, why);
+                }
+                spv = nil; hitMeta = nil;
+                continue;
+            }
+            // Built-in read-only bundle spvcache or trusted side directory: kept strictly separate by source.
+            spv = n48x_dir_read(dir, cs, ".spv");
+            if (spv.length && n48_spv_cache_ok(spv, path, cs)) { hitDir = dir; break; }   // (B2) the whole module is checked, not only its size
             spv = nil;
         }
         if (spv) { sha = cs; break; }
     }
     if (!spv) { if (err) *err = n48_err(41, [NSString stringWithFormat:@"spvcache miss for %s: %@", role, [[n48_spv_dirs().firstObject stringByAppendingPathComponent:sha] stringByAppendingString:@".spv"]]); return nil; }
-    if (meta) *meta = n48_meta_for(sha);
+    if (meta) *meta = hitFromUser ? hitMeta : (hitDir ? n48_meta_from_dir(hitDir, sha) : n48_meta_for(sha));
     n48x_touch_hit(path, sha);
     N48LOG("spvcache hit %s: %s (%lu bytes%s)", role, path.UTF8String, (unsigned long)spv.length, (meta && *meta) ? ", meta" : ", no meta");
     return spv;

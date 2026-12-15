@@ -9,12 +9,26 @@ namespace n48vcn48 {
 // device-only pool had no room) keeps the old 512 MiB bound of its own.
 // 8 session slots (was 4) and a 4 GiB total (was 2 GiB: one 4K HEVC 8-bit session takes ~240 MiB, Main10 up to 430 MiB);
 // the CPU-visible bound stays 512 MiB. Only slots 0..kSysSlots-1 get the system-memory picture view (GART space is a bump
-// allocator of 256 MiB that is never returned: 4 x 40 MiB as before); a decoder in a later slot keeps the BO output path.
+// allocator that is never returned). 0.1.171: every slot (was 4): a decoder in slots 4..7 had only the BO output path, the CPU
+// reading the picture out of VRAM (~1 s for a 4K Main10 picture: Resolve, 12 Dec 2026, froze on 4K once it held more than four
+// decoders). 8 x 40 MiB of windows leave the surface arena ~150 MiB of the 512 MiB GART (arenaWant) instead of 256.
 constexpr uint64_t Budget=4096ull*1024*1024,VisibleBudget=512ull*1024*1024;
-constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=4u;
+constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=kDecodeSlots;
 static_assert(kDecodeSlots>=kSysSlots&&kDecodeSlots<=16u,"decoder session slots");
 constexpr uint32_t align(uint32_t n,uint32_t a){return (n+a-1)&~(a-1);}
+constexpr uint64_t align64(uint64_t n,uint64_t a){return (n+a-1ull)&~(a-1ull);}
+constexpr uint32_t EncIbBytes=16384u;
+// 0.1.170: the largest HEVC picture, and the picture part of a session's system-memory view (the backend's SysBytes).
+constexpr uint32_t kHevcMaxW=8192u,kHevcMaxH=4352u;
+constexpr uint64_t kViewPictureBytes=32ull<<20;
 inline bool span(uint64_t at,uint64_t n,uint64_t cap){return at<=cap&&n<=cap-at;}
+// 0.1.171: the surface arena's size, reserved once from the bump GART: what is left after `used` and `keep` (the unbound slots' windows
+// and 16 MiB), in whole MiB, at most 256 MiB; under 64 MiB there is no arena (0). Was a power of two (256, 128 or 64).
+inline uint64_t arenaWant(uint64_t size,uint64_t used,uint64_t keep){
+ if(used>size||size-used<keep)return 0;
+ uint64_t a=(size-used-keep)&~((1ull<<20)-1);if(a>(256ull<<20))a=256ull<<20;
+ return a>=(64ull<<20)?a:0;
+}
 struct Layout {uint32_t codedW,codedH,pitch,chroma,output,dpbPitch,dpbUV,dpbH,dpb,hw,context,enc/* REVIEW 955: an encoder session */,msg/* 0.1.91: message arena bytes, 0 = 4096 */;};
 // REVIEW 955: encoder sessions (vcn_service_enc_pure.h).
 inline bool enc264(const n48v_create&c){return c.codec==N48V_CODEC_H264_ENC;}
@@ -64,20 +78,24 @@ inline bool av1_10(const n48v_create&c){return c.codec==N48V_CODEC_AV1&&c.profil
 // 0.1.91 AV1-END
 inline uint32_t rowBytes(const n48v_create&c){return (hevc10(c)||vp9_10(c)||av1_10(c)/* 0.1.91 */)?c.width*2u:c.width;}
 inline bool createValid(const n48v_create&c){
+ if(c.reserved&~N48V_CREATE_KNOWN_FLAGS)return false;
  if(enc(c))return encCreateValid(c);   // REVIEW 955
  // REVIEW 939
- if(c.codec==N48V_CODEC_VP9)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+ if(c.codec==N48V_CODEC_VP9)return c.version==1&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2/* 0.0.998: 10-bit */)&&!c.level&&c.max_dpb==N48V_VP9_SLOTS;
  // AV1 Main, 8-bit (profile 0) or 10-bit (profile 2), as VP9
- if(c.codec==N48V_CODEC_AV1)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+ if(c.codec==N48V_CODEC_AV1)return c.version==1&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2)&&!c.level&&c.max_dpb==N48V_AV1_SLOTS;
  // REVIEW 941
- if(c.codec==N48V_CODEC_HEVC)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+ // 0.1.170: HEVC up to 8192x4352 (VCN 5.0's HEVC limit: upstream amdgpu vcn_v5_0_0 codec table). A picture larger than the view (huge())
+ // has no picture in the view: only N48V_OUT_SURFACE into a cached surface with its own GART range (N48V_FLAG_HUGE).
+ if(c.codec==N48V_CODEC_HEVC)return c.version==1&&c.width>=16&&c.width<=kHevcMaxW&&c.height>=16&&c.height<=kHevcMaxH&&!((c.width|c.height)&1)&&
     (c.profile==1||c.profile==2/* REVIEW 942: Main10 */)&&!c.level&&c.max_dpb>=2&&c.max_dpb<=17;
- if(c.version!=1||c.codec!=1||c.reserved||c.width<16||c.width>4096||c.height<16||c.height>2304||((c.width|c.height)&1)||
+ if(c.version!=1||c.codec!=1||c.width<16||c.width>4096||c.height<16||c.height>2304||((c.width|c.height)&1)||
     (c.profile!=66&&c.profile!=77&&c.profile!=100)||!c.max_dpb||c.max_dpb>17)return false;
  switch(c.level){case 10:case 11:case 12:case 13:case 20:case 21:case 22:case 30:case 31:case 32:case 40:case 41:case 42:case 50:case 51:case 52:case 60:case 61:case 62:return true;default:return false;}
 }
+inline bool streamConfigValid(const n48v_create&c){return !c.reserved&&createValid(c);}
 inline Layout layout(const n48v_create&c){
  Layout l{};if(!createValid(c))return l;
  if(enc(c))return encLayout(c);   // REVIEW 955
@@ -134,16 +152,99 @@ inline Layout layout(const n48v_create&c){
  l.hw=c.max_dpb*align((l.codedW/16)*align(l.codedH/16,2)*192,256);
  l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
 }
-// The 32 KiB covers the message arena (4 KiB; AV1 28 KiB) and the control arena (4 KiB).
-inline uint64_t bytes(const Layout&l){
- if(l.enc)return 32768ull+align(l.context,16384)+align(l.dpb,16384);   // REVIEW 955: no bitstream arena, no private picture
- return 32768ull+N48V_MAX_BITSTREAM+align(l.context,16384)+align(l.dpb,16384)+align(l.output,16384);
+// 0.1.179: single source of truth for the six 16 KiB-aligned VRAM arenas (VRAMBumpAllocator rounds every request up to 16 KiB):
+//   [0] message / encoder IB   [1] bitstream (1 page for encode)   [2] context   [3] DPB / recon   [4] private picture   [5] control
+inline void arenaSizes(const Layout&l,uint64_t(&sz)[6]){
+ const uint64_t raw[6]={
+  l.enc?uint64_t(EncIbBytes):(l.msg?uint64_t(l.msg):4096ull),
+  l.enc?4096ull:uint64_t(N48V_MAX_BITSTREAM),
+  uint64_t(l.context),
+  align64(uint64_t(l.dpb),4096ull),
+  l.enc?4096ull:uint64_t(l.output),
+  4096ull
+ };
+ for(unsigned i=0;i<6;++i)sz[i]=align64(raw[i],16384ull);
 }
-// The part of bytes() that is not reference pictures (what the CPU-visible pool gives at least).
-inline uint64_t visibleBytes(const Layout&l){return bytes(l)-align(l.dpb,16384);}
+inline uint64_t bytes(const Layout&l){
+ uint64_t sz[6];arenaSizes(l,sz);
+ return sz[0]+sz[1]+sz[2]+sz[3]+sz[4]+sz[5];
+}
+// Conservative CPU-visible estimate (everything except reference / recon storage in arena 3).
+inline uint64_t conservativeVis(const Layout&l){
+ uint64_t sz[6];arenaSizes(l,sz);
+ return sz[0]+sz[1]+sz[2]+sz[4]+sz[5];
+}
+inline uint64_t visibleBytes(const Layout&l){return conservativeVis(l);}
+// Minimum mandatory CPU-visible bytes: includes decoder arena 4 iff CPU BAR0 readback must remain available.
+inline uint64_t minRequiredVis(const Layout&l,bool requireVisArena4){
+ uint64_t sz[6];arenaSizes(l,sz);
+ const bool need4=requireVisArena4&&!l.enc;
+ return sz[0]+sz[1]+sz[2]+(need4?sz[4]:0ull)+sz[5];
+}
 // Admission of a new session before anything is allocated.
-inline bool admits(unsigned active,uint64_t allocated,uint64_t allocatedVisible,const Layout&l){
- return active<kDecodeSlots&&allocated<=Budget&&bytes(l)<=Budget-allocated&&allocatedVisible<=VisibleBudget&&visibleBytes(l)<=VisibleBudget-allocatedVisible;
+inline bool admits(unsigned active,uint64_t allocated,uint64_t allocatedVisible,const Layout&l,bool requireVisArena4=true){
+ const uint64_t tot=bytes(l),vis=minRequiredVis(l,requireVisArena4);
+ return active<kDecodeSlots&&allocated<=Budget&&tot<=Budget-allocated&&allocatedVisible<=VisibleBudget&&vis<=VisibleBudget-allocatedVisible;
+}
+constexpr int kArenaPlaced=-1,kArenaReserveRefused=-2;
+// Pure 6-arena placement shared by kernel allocate() and host allocator models:
+//  - reserveOk(total, minVis) failure -> badArena = kArenaReserveRefused (-2), zero pool touches;
+//  - mandatory visible arenas ({0,1,2,4,5} when requireVisArena4 && !l.enc, else {0,1,2,5}) placed largest-first;
+//  - optional-visible arena 4 placed in visible pool only while visExtraOk(sz[4]) holds, else high pool (hugeOut: high first);
+//  - arena 3 (DPB / recon) placed in high pool first, spilling to visible pool only while visExtraOk(sz[3]) holds;
+//  - on any arena failure (badArena = 0..5), partial allocations are freed immediately and a[0..5] cleared.
+template<class AllocT,class ReserveFn,class VisExtraOkFn,class VisAllocFn,class VisFreeFn,class VisLeftFn,
+         class HiAvailFn,class HiAllocFn,class HiOwnsFn,class HiFreeFn>
+inline bool placeArenas(const Layout&l,bool requireVisArena4,AllocT(&a)[6],
+                        ReserveFn&&reserveOk,VisExtraOkFn&&visExtraOk,VisAllocFn&&visAlloc,VisFreeFn&&visFree,VisLeftFn&&visLeft,
+                        HiAvailFn&&hiAvail,HiAllocFn&&hiAlloc,HiOwnsFn&&hiOwns,HiFreeFn&&hiFree,
+                        int*outBadArena=nullptr,uint64_t*outVisLeftBeforeCleanup=nullptr){
+ for(unsigned i=0;i<6;++i)a[i]={};
+ uint64_t sz[6];arenaSizes(l,sz);
+ const uint64_t total=sz[0]+sz[1]+sz[2]+sz[3]+sz[4]+sz[5];
+ const bool need4=requireVisArena4&&!l.enc;
+ const uint64_t minVis=sz[0]+sz[1]+sz[2]+(need4?sz[4]:0ull)+sz[5];
+ if(!reserveOk(total,minVis)){
+  if(outVisLeftBeforeCleanup)*outVisLeftBeforeCleanup=visLeft();
+  if(outBadArena)*outBadArena=kArenaReserveRefused;
+  return false;
+ }
+ unsigned reqIdx[5]={0u,1u,2u,need4?4u:5u,5u};
+ const unsigned reqN=need4?5u:4u;
+ for(unsigned i=0;i<reqN;++i){
+  for(unsigned j=i+1;j<reqN;++j){
+   if(sz[reqIdx[j]]>sz[reqIdx[i]]||(sz[reqIdx[j]]==sz[reqIdx[i]]&&reqIdx[j]<reqIdx[i])){
+    const unsigned tmp=reqIdx[i];reqIdx[i]=reqIdx[j];reqIdx[j]=tmp;
+   }
+  }
+ }
+ int bad=kArenaPlaced;
+ for(unsigned k=0;k<reqN;++k){
+  const unsigned idx=reqIdx[k];
+  if(!visAlloc(sz[idx],&a[idx])){bad=int(idx);break;}
+ }
+ if(bad==kArenaPlaced&&!need4){
+  const bool hugeOut=!l.enc&&uint64_t(l.output)>kViewPictureBytes;
+  bool got4=false;
+  if(hugeOut){
+   got4=(hiAvail()&&hiAlloc(sz[4],&a[4]))||(visExtraOk(sz[4])&&visAlloc(sz[4],&a[4]));
+  }else{
+   got4=(visExtraOk(sz[4])&&visAlloc(sz[4],&a[4]))||(hiAvail()&&hiAlloc(sz[4],&a[4]));
+  }
+  if(!got4)bad=4;
+ }
+ if(bad==kArenaPlaced){
+  const bool got3=(hiAvail()&&hiAlloc(sz[3],&a[3]))||(visExtraOk(sz[3])&&visAlloc(sz[3],&a[3]));
+  if(!got3)bad=3;
+ }
+ if(outVisLeftBeforeCleanup)*outVisLeftBeforeCleanup=visLeft();
+ if(outBadArena)*outBadArena=bad;
+ if(bad==kArenaPlaced)return true;
+ for(unsigned i=0;i<6;++i){
+  if(a[i].size){if(hiOwns(a[i]))hiFree(a[i]);else visFree(a[i]);}
+  a[i]={};
+ }
+ return false;
 }
 // Streaming check of the COPIED slice-only Annex B snapshot. SPS/PPS/SEI or
 // address-bearing firmware bytes never enter the decoder's bitstream buffer.
@@ -186,6 +287,23 @@ struct Session {
 };
 // N48V_OUT_SURFACE. The rows the decoder may write: the picture height rounded to 16 (Mesa's VCN target surfaces).
 constexpr uint64_t kSurfaceMaxBytes=32ull<<20;   // the session's GART window (SysBytes)
+// 0.1.170: a session larger than 4096x2304 (the bound of every earlier kernel), or whose picture does not fit the view (8K HEVC: ~100 MiB
+// of P010; a 5120x2160 P010 surface already reaches past the 32 MiB window). Its surfaces never use the window: each gets its own range
+// of the surface arena, at most kSurfaceHugeMaxBytes (8192x4352 P010 reaches ~104 MiB; 0.1.171: the arena is ~150 MiB, so one at a time).
+constexpr uint64_t kSurfaceHugeMaxBytes=124ull<<20;
+inline bool huge(const n48v_create&c){return createValid(c)&&!enc(c)&&(c.width>4096u||c.height>2304u||layout(c).output>kViewPictureBytes);}
+inline bool requireVisibleArena4(const n48v_create&c,const Layout&l,bool sysViewReady){
+ if(l.enc||huge(c))return false;
+ return !((c.reserved&N48V_CREATE_F_SYS_OUT)&&sysViewReady);
+}
+inline uint32_t openedOutMask(const n48v_create&c,const Layout&l,bool arena4Visible,bool sysViewReady){
+ if(l.enc)return N48V_OPENED_CONTRACT|(sysViewReady?N48V_OPENED_OUT_SYS:0u);
+ if(huge(c))return N48V_OPENED_CONTRACT|(sysViewReady?N48V_OPENED_OUT_DIRECT:0u);
+ return N48V_OPENED_CONTRACT|(arena4Visible?N48V_OPENED_OUT_CPU:0u)|
+  ((sysViewReady&&uint64_t(l.output)<=kViewPictureBytes)?N48V_OPENED_OUT_SYS:0u)|
+  (sysViewReady?N48V_OPENED_OUT_DIRECT:0u);
+}
+inline uint64_t surfaceCap(const n48v_create&c){return huge(c)?kSurfaceHugeMaxBytes:kSurfaceMaxBytes;}
 // output_offset is the luma plane's address and need not be page-aligned: the wired range starts at its page.
 inline uint32_t surfaceLumaOff(const n48v_decode&d){return uint32_t(d.output_offset&4095ull);}
 inline uint64_t surfaceBytes(const n48v_create&c,const n48v_decode&d){
@@ -204,14 +322,15 @@ inline uint64_t surfaceReach(const n48v_create&c,const n48v_decode&d){
 inline uint64_t surfaceMargin(const n48v_decode&d){return uint64_t(d.output_pitch)*96ull;}
 // The shape native() can check with the height alone (it has no session config): alignment to 16, the second plane after the
 // first one's rows, the reach inside the window.
-inline bool surfaceShape(uint32_t height,const n48v_decode&d){
+inline bool surfaceShape(uint32_t height,const n48v_decode&d,uint64_t cap=kSurfaceMaxBytes){
  n48v_create c{};c.height=height;
  return height&&d.output_offset>=4096ull&&!(d.output_offset&15ull)&&d.output_offset<0x00007fffffe00000ull&&
   d.output_pitch&&d.output_pitch<=16384u&&!(d.output_pitch&15u)&&!(d.output_chroma_offset&15u)&&
-  uint64_t(d.output_chroma_offset)>=uint64_t(d.output_pitch)*align(height,16)&&surfaceReach(c,d)<=kSurfaceMaxBytes;
+  uint64_t(d.output_chroma_offset)>=uint64_t(d.output_pitch)*align(height,16)&&surfaceReach(c,d)<=cap;
 }
 inline bool surfaceValid(const n48v_create&c,const n48v_decode&d){
- return (d.reserved&1u)&&d.output_pitch>=rowBytes(c)&&surfaceShape(c.height,d)&&surfaceBytes(c,d)+surfaceMargin(d)<=kSurfaceMaxBytes;
+ const uint64_t cap=surfaceCap(c);
+ return (d.reserved&1u)&&d.output_pitch>=rowBytes(c)&&surfaceShape(c.height,d,cap)&&surfaceBytes(c,d)+surfaceMargin(d)<=cap;
 }
 inline bool outputOrSurfaceValid(const n48v_create&c,const n48v_decode&d,uint64_t cap);
 inline bool outputValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){
@@ -399,6 +518,40 @@ void vp9Defaults(uint32_t out[1024]);   // REVIEW 939: first page of a new VP9 h
 // AV1 hardware context starts with the four of them, index i at SwContext + i * Av1Frame.
 void av1Defaults(unsigned index,uint8_t out[Av1Frame]);
 unsigned messageAv1(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb,const n48vcn46::rvcn_dec_message_av1_t&side);
+// Bounded soft-recovery policy: when a single job or session start fails and the
+// VCN ring stop is hardware-proven, park/free the affected session without
+// permanently quarantining the service for the remainder of the boot.
+constexpr uint32_t kMaxSoftRecoveries=8u;
+constexpr uint32_t kSurfRetireMaxActiveTries=6u;
+constexpr uint32_t kSurfRetireDeferPowerDown=7u;
+enum class SurfRetireStep : uint32_t { Skip=0u, UnmapNow=1u };
+enum class SurfRetireFail : uint32_t { Retry=0u, DeferPowerDown=1u, Condemn=2u };
+constexpr bool can_soft_recover(bool stopped,bool alreadyUncertain,bool vcn50Requested,bool pspPoisoned,uint32_t recoveriesSoFar){
+ return stopped&&!alreadyUncertain&&!vcn50Requested&&!pspPoisoned&&recoveriesSoFar<kMaxSoftRecoveries;
+}
+constexpr SurfRetireStep surf_retire_step(uint32_t tries,bool powered){
+ if(tries==0u)return SurfRetireStep::Skip;
+ if(tries>=kSurfRetireDeferPowerDown&&powered)return SurfRetireStep::Skip;
+ return SurfRetireStep::UnmapNow;
+}
+constexpr SurfRetireFail surf_retire_on_fail(uint32_t tries,bool powered){
+ if(!powered)return SurfRetireFail::Condemn;
+ return tries<kSurfRetireMaxActiveTries?SurfRetireFail::Retry:SurfRetireFail::DeferPowerDown;
+}
+constexpr bool surf_needs_wake(uint32_t tries){return tries>=1u&&tries<kSurfRetireDeferPowerDown;}
+constexpr bool surf_recoverable_after_stop(bool stopped,bool windowFailed,bool vcn50Requested){
+ return stopped&&!windowFailed&&!vcn50Requested;
+}
+// Hard 1 GiB wired surface RAM budget across BOTH active cached entries and permanently
+// condemned entries (whose IOMemoryDescriptor remains prepared for DMA safety).
+constexpr uint64_t kSurfCacheBytes=1024ull<<20;
+constexpr bool surf_budget_admits(uint64_t currentWiredBytes,uint64_t addBytes,uint64_t capBytes=kSurfCacheBytes){
+ return addBytes>0ull&&currentWiredBytes<=capBytes&&addBytes<=capBytes-currentWiredBytes;
+}
+constexpr uint64_t surf_wired_after_release(uint64_t currentWiredBytes,uint64_t entryBytes,bool condemned){
+ if(condemned)return currentWiredBytes;
+ return currentWiredBytes>=entryBytes?(currentWiredBytes-entryBytes):0ull;
+}
 #include "vcn_service_enc_pure.h"
 }
 // VCN48-END

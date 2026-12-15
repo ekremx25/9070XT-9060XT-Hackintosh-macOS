@@ -2,6 +2,7 @@
 # n48-install-root.sh - the privileged part of "RDNA4 Install" / "RDNA4 Uninstall". Run by the GUI through macOS's administrator dialog.
 #
 #   n48-install-root.sh find-efi            list EFI partitions that hold OpenCore (one per line: <device>\t<mount point>)
+#   n48-install-root.sh release-efi         unmount the EFI partitions find-efi mounted (install / update / uninstall do it themselves)
 #   n48-install-root.sh plan <efi-mount> <release-dir>      what install would change, in plain words; changes nothing
 #   n48-install-root.sh install <efi-mount> <release-dir>
 #   n48-install-root.sh update-plan <efi-mount> <release-dir>   what an update of an installed driver would change; changes nothing (rc7f)
@@ -51,11 +52,67 @@ find_efi() {
     return 0
   fi
   for dev in $(diskutil list | awk '/EFI/ {print $NF}' | grep '^disk'); do
-    mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}')
-    if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}'); fi
-    [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ] && printf '%s\t%s\n' "$dev" "$mp"
+    mp=$(efi_mount_of "$dev"); ours=0
+    if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; ours=1; mp=$(efi_mount_of "$dev"); fi
+    if [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ]; then
+      printf '%s\t%s\n' "$dev" "$mp"
+      [ "$ours" = 1 ] && efi_note_mounted "$dev"
+    elif [ "$ours" = 1 ]; then diskutil unmount "$dev" >/dev/null 2>&1 || true   # not an OpenCore EFI: back to how it was, at once
+    fi
   done
   return 0
+}
+
+# A mounted EFI partition is a FAT volume: it has no owners, so every program of the logged-in user can change the files the Mac
+# starts from. The search above has to mount the EFIs to look into them; what it mounted is written down (device names, in a file
+# only root writes, gone at a restart) and unmounted again: the EFIs that were not chosen as soon as the plan is shown, the chosen
+# one when install / update / uninstall ends (or by "release-efi" when the user cancels). An EFI that was mounted before the search
+# is never unmounted here. stdout stays clean: find-efi's output is read by the installer app line by line.
+EFI_REC="$R/private/var/run/rdna4-efi-mounted"
+efi_mount_of() {   # $1 device -> its mount point ("" = not mounted)
+  if [ "${N48_FAKE:-0}" = 1 ]; then
+    if [ "$1" = "${N48_EFI_DEVICE:-fake}" ]; then printf '%s\n' "${N48_EFI:-}"; elif [ "$1" = "${N48_EFI2_DEVICE:-fake}" ]; then printf '%s\n' "${N48_EFI2:-}"; fi
+    return 0
+  fi
+  diskutil info "$1" 2>/dev/null | awk -F': *' '/Mount Point/ {print $2}'
+}
+efi_rec_ok() {   # the list is a plain file that root wrote (fake mode: this user)
+  [ -f "$EFI_REC" ] && [ ! -L "$EFI_REC" ] || return 1
+  [ "${N48_FAKE:-0}" = 1 ] || [ "$(stat -f %u "$EFI_REC")" = 0 ]
+}
+efi_note_mounted() {
+  mkdir -p "$(dirname "$EFI_REC")"
+  if [ -e "$EFI_REC" ] || [ -L "$EFI_REC" ]; then efi_rec_ok || rm -f "$EFI_REC"; fi
+  ( umask 077; printf '%s\n' "$1" >> "$EFI_REC" )
+}
+efi_release() {   # $1 = a mount point to keep mounted ("" = none), $2 = quiet ("" = say what happened)
+  efi_rec_ok || return 0
+  rel_keep=${1:-}; rel_quiet=${2:-}; rel_left=
+  for dev in $(sort -u "$EFI_REC"); do
+    case "$dev" in disk[0-9]*s[0-9]*|fake-disk[0-9]*s[0-9]*) ;; *) continue ;; esac
+    rel_mp=$(efi_mount_of "$dev")
+    [ -n "$rel_mp" ] || continue                                   # unmounted by someone else already
+    if [ -n "$rel_keep" ] && [ "$rel_mp" = "$rel_keep" ]; then rel_left="$rel_left $dev"; continue; fi
+    if [ "${N48_FAKE:-0}" = 1 ]; then rel_ok=1; [ -n "$rel_quiet" ] || log "(fake) diskutil unmount $dev"
+    elif diskutil unmount "$dev" >/dev/null 2>&1; then rel_ok=1; else rel_ok=0; fi
+    [ -n "$rel_quiet" ] && continue
+    if [ "$rel_ok" = 1 ]; then log "the EFI partition $dev is unmounted again (this installer had mounted it)"
+    else log "note: the EFI partition $dev is in use and stays mounted until you eject it or restart"; fi
+  done
+  rm -f "$EFI_REC"
+  for dev in $rel_left; do efi_note_mounted "$dev"; done
+  return 0
+}
+with_efi_release() {   # $1 = mount to keep ("" = none), $2 = quiet flag, rest = the command: run it, then release whatever happened
+  wr_keep=$1; wr_quiet=$2; shift 2
+  # NOT "if ( ... )" and not "( ... ) || ...": inside a condition the shell ignores "set -e", and the command would run on after
+  # a failed step. A plain subshell with its own "set -e" stops at the first failure exactly as before.
+  set +e
+  ( set -e; "$@" )
+  wr_rc=$?
+  set -e
+  efi_release "$wr_keep" "$wr_quiet"
+  return "$wr_rc"
 }
 
 receipt_value() { awk -F'\t' -v key="$1" '$1==key {print $2; exit}' "$RECEIPT"; }
@@ -157,6 +214,43 @@ ensure_kext() {   # $1 BundlePath $2 ExecutablePath $3 Min $4 Max $5 position: "
     *) pos=$(kext_count) ;;
   esac
   add_kext_entry "$pos" "$1" "$2" "$3" "$4"; note config-kext "$1"; log "config: added $1 at $pos"
+}
+# Only sensor packages carry this plugin. A pre-existing user entry or file
+# belongs to its owner. Record our path under the original EFI mount for uninstall.
+smc_gpu_plan() {
+  SMC_GPU=; SMC_GPU_FILE=; SMC_GPU_SKIP=
+  [ "$card" = navi44 ] && [ -d "$P/EFI-Kexts/SMCNavi48GPU.kext" ] || return 0
+  smc_index=$(kext_index VirtualSMC.kext)
+  if [ "$smc_index" -lt 0 ] || [ "$(pbq "Print :Kernel:Add:$smc_index:Enabled" || true)" != true ] ||
+     [ ! -f "$EFI/EFI/OC/Kexts/VirtualSMC.kext/Contents/MacOS/VirtualSMC" ]; then
+    SMC_GPU_SKIP='GPU temperature sync requires an enabled VirtualSMC.kext on this EFI.'
+    return 0
+  fi
+  smc_path="$EFI/EFI/OC/Kexts/SMCNavi48GPU.kext"
+  SMC_GPU_FILE=$smc_path
+  smc_owned=
+  if [ -f "$RECEIPT" ]; then
+    smc_mount=$(receipt_value efi)
+    SMC_GPU_FILE="${smc_mount:-$EFI}/EFI/OC/Kexts/SMCNavi48GPU.kext"
+    if awk -F '\t' -v f="$SMC_GPU_FILE" '$1=="efi-file" && $2==f {found=1} END {exit !found}' "$RECEIPT"; then smc_owned=1; fi
+  fi
+  plugin_index=$(kext_index SMCNavi48GPU.kext)
+  if [ -z "$smc_owned" ] && { [ "$plugin_index" -ge 0 ] || [ -e "$smc_path" ] || [ -L "$smc_path" ]; }; then
+    SMC_GPU_SKIP='Found a manually installed SMCNavi48GPU.kext. Keeping the existing plugin and settings.'
+    return 0
+  fi
+  if [ "$plugin_index" -ge 0 ] && { [ "$plugin_index" -le "$smc_index" ] || [ "$(pbq "Print :Kernel:Add:$plugin_index:Enabled" || true)" != true ]; }; then
+    SMC_GPU_SKIP='GPU temperature sync needs SMCNavi48GPU enabled after VirtualSMC in Kernel -> Add.'
+    return 0
+  fi
+  SMC_GPU=SMCNavi48GPU.kext
+}
+
+smc_gpu_config() {
+  [ -n "$SMC_GPU" ] || return 0
+  if [ "$(kext_index "$SMC_GPU")" -lt 0 ]; then
+    ensure_kext "$SMC_GPU" Contents/MacOS/SMCNavi48GPU 20.0.0 "" after:VirtualSMC.kext
+  fi
 }
 bootargs_merge() {   # replace / append tokens key=value; keep everything else the user has
   path=":NVRAM:Add:$GUID:boot-args"
@@ -327,16 +421,32 @@ settings_restore() {   # $1 = the card kind of this install
 # rc6c: games switched by RDNA4 Vulkan Games (rdna4-vk-game.sh replace) point at /usr/local/navi48/vulkan; once that is gone they would
 # not start. Uninstall puts every user's original .app back from ~/Applications/RDNA4 Vulkan/Original apps (backup) (the tool's own
 # "restore": only the game's .app moves; data, saves untouched). Separate copies made with "make" are left; they stop working.
+as_user() {   # $1 = numeric user id, rest = a command: run it with that user's rights (tests and fake mode: as the caller, who is not root)
+  au_uid=$1; shift
+  if [ "$(id -u)" != 0 ]; then "$@"; return $?; fi
+  [ "$au_uid" != 0 ] || return 1
+  /usr/bin/sudo -n -H -u "#$au_uid" -- "$@"
+}
 vulkan_games_restore() {
   tool="$R/usr/local/navi48/vulkan/rdna4-vk-game.sh"
   [ -f "$tool" ] || return 0
   for pf in "$R"/Users/*/"Applications/RDNA4 Vulkan/Original apps (backup)"/*.path; do
-    [ -f "$pf" ] || continue
-    out_root=$(dirname "$(dirname "$pf")"); game=$(cat "$pf")
+    [ -f "$pf" ] && [ ! -L "$pf" ] || continue
+    # The note and the path in it were written by a user, in that user's folder: the restore runs AS THAT USER, never as root
+    # (as root, a note naming another application would have made this uninstall replace that application). A note that root
+    # owns is not one the tool wrote; a symbolic link on the way is not followed.
+    bk_dir=$(dirname "$pf"); out_root=$(dirname "$bk_dir")
+    if [ -L "$bk_dir" ] || [ -L "$out_root" ] || [ -L "$(dirname "$out_root")" ] || [ -L "$(dirname "$(dirname "$out_root")")" ]; then
+      log "WARNING: $pf is behind a symbolic link: left alone"; continue
+    fi
+    owner=$(stat -f %u "$pf")
+    if [ "$owner" = 0 ]; then log "WARNING: $pf belongs to root: left alone (put the game back with Steam's Verify integrity of game files)"; continue; fi
+    game=$(head -n 1 "$pf")
     case "$game" in /*.app) ;; *) continue ;; esac
+    case "$game" in */../*|*/./*) continue ;; esac
     [ -n "$R" ] && case "$game" in "$R"/*) ;; *) game="$R$game" ;; esac   # fake root (tests)
     if [ -f "$game/Contents/Resources/rdna4-vulkan.txt" ]; then
-      if RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore "$game" >/dev/null 2>&1; then log "Vulkan game put back to its original: $game"
+      if as_user "$owner" /usr/bin/env RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore "$game" >/dev/null 2>&1; then log "Vulkan game put back to its original: $game"
       else log "WARNING: could not put back the original of $game (Steam: Verify integrity of game files brings it back)"; fi
     fi
   done
@@ -401,15 +511,20 @@ verify_payload() {   # $1 release dir: every file listed in SHA256SUMS must matc
     [ -f "$rel/SHA256SUMS" ] && [ -f "$rel/SHA256SUMS.sig" ] || die "this release is not signed: refusing (official builds always are)"
     openssl dgst -sha256 -verify "$HERE/release-key.pub" -signature "$rel/SHA256SUMS.sig" "$rel/SHA256SUMS" >/dev/null 2>&1 || die "the release signature does not match the project key: refusing"
   elif [ -f "$rel/SHA256SUMS" ]; then log "development build: file list checked, no release signature"
-  else log "development build: no file list"; return 0; fi
+  elif [ "${N48_FAKE:-0}" = 1 ] && [ "${N48_FAKE_REQUIRE_LIST:-0}" != 1 ] || [ "${N48_DEV_NO_LIST:-0}" = 1 ]; then log "development build: no file list"; return 0
+  # A release without its file list was installed unchecked ("development build: no file list"). Every published release has one
+  # (build-release.sh writes it), so its absence means the folder is incomplete or was altered: refuse. A developer who runs the
+  # installer from a source tree sets N48_DEV_NO_LIST=1; the fake-mode tests run without a list unless N48_FAKE_REQUIRE_LIST=1.
+  else die "this release has no file list (SHA256SUMS), so its files cannot be checked: refusing. Download the release again"; fi
   ( cd "$rel" && while IFS= read -r line; do
       h=${line%%  *}; f=${line#*  }
       [ "$(openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}')" = "$h" ] || { echo "rdna4: ERROR: $f does not match the release file list" >&2; exit 1; }
     done < SHA256SUMS ) || die "the release files were changed after it was built: refusing"
   # the install copies by pattern (Extensions/*.kext, LaunchDaemons/*.plist, ...): a payload file the list does not name would be
   # installed unchecked, so it is refused too (Finder's .DS_Store aside). Every release up to rc7l lists its whole payload.
+  # The three applications are copied by pattern too ("$REL"/apps/*.app), so the apps folder is held to the same rule.
   if [ -d "$rel/payload" ]; then
-    extra=$(cd "$rel" && find payload \( -type f -o -type l \) ! -name .DS_Store | awk 'FILENAME == "SHA256SUMS" { listed[substr($0, index($0, "  ") + 2)] = 1; next } !($0 in listed)' SHA256SUMS - | head -5)
+    extra=$(cd "$rel" && find payload $([ -d apps ] && echo apps) \( -type f -o -type l \) ! -name .DS_Store | awk 'FILENAME == "SHA256SUMS" { listed[substr($0, index($0, "  ") + 2)] = 1; next } !($0 in listed)' SHA256SUMS - | head -5)
     [ -z "$extra" ] || die "the release has files its file list does not name ($(printf '%s' "$extra" | tr '\n' ' ')): refusing"
   fi
   log "release files verified"
@@ -428,12 +543,14 @@ preconditions() {   # shared by plan and install; touches nothing
   [ "$v" = Optional ] || die "OpenCore Vault is '$v': adding files would stop OpenCore from booting. Set Vault to Optional first: nothing changed"
   card=$(card_kind); [ "$card" != none ] || die "no supported card (RX 9070 / 9070 XT / 9060 XT) found"
   verify_payload "$REL"
+  smc_gpu_plan
 }
 edit_config() {   # every config.plist change; CFG may be a copy (plan)
   ensure_kext Lilu.kext Contents/MacOS/Lilu "" "" first
   ensure_kext AMFIAnchor.kext Contents/MacOS/AMFIAnchor 20.0.0 25.99.99 after:Lilu.kext
   ensure_kext Navi48LocalAnchor.kext "" 20.0.0 25.99.99 after:AMFIAnchor.kext
   ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
+  smc_gpu_config
   # shellcheck disable=SC2046
   bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
   # rc6b (2 Dec 2026): macOS's size of the card's BAR0. ResizeAppleGpuBars 0 gives the card a 256 MiB CPU window: a 9060 XT tester's
@@ -475,6 +592,8 @@ do_plan() {
   echo "Files:"
   K="$EFI/EFI/OC/Kexts"
   echo "  EFI/OC/Kexts: Navi48Bringup.kext, Navi48LocalAnchor.kext (this Mac's own signing key)$([ -e "$K/Lilu.kext" ] || echo ", Lilu.kext")$([ -e "$K/AMFIAnchor.kext" ] || echo ", AMFIAnchor.kext")"
+  [ -z "$SMC_GPU" ] || echo "  EFI/OC/Kexts/$SMC_GPU (RX 9060 XT temperature sync)"
+  [ -z "$SMC_GPU_SKIP" ] || echo "  $SMC_GPU_SKIP"
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && echo "  /Library/Extensions/$(basename "$k")"; done
   echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
@@ -495,12 +614,41 @@ do_plan() {
     echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the lines above)."
   fi
 }
+# An install that stops half way must not leave OpenCore's config.plist pointing at a driver whose services, NVRAM defaults and
+# boot guard are not there yet. Until do_install has written "done ok", leaving the script puts config.plist back from the copy
+# made at the start and says so (the dialog shows these lines). Files already copied stay listed in the receipt for RDNA4 Uninstall.
+INSTALL_STAGE=; INSTALL_BAK=
+efi_kext_put() {   # $1 = kext name: the whole new copy lands beside the old one first, so a copy that fails (EFI full) never leaves a partial kext under the name config.plist lists
+  rm -rf "$K/$1.rdna4-new"
+  cp -R "$P/EFI-Kexts/$1" "$K/$1.rdna4-new" || { rm -rf "$K/$1.rdna4-new"; die "$1 could not be copied to the EFI partition (is it full?)"; }
+  if [ -e "$K/$1" ]; then mv "$K/$1" "$K/$1.rdna4-old-$stamp"; note efi-moved-aside "$K/$1.rdna4-old-$stamp"; fi
+  mv "$K/$1.rdna4-new" "$K/$1"; note efi-file "$K/$1"
+}
+install_guard() {
+  rc=$?
+  [ -z "${work:-}" ] || rm -rf "$work"
+  if [ "$INSTALL_STAGE" = started ]; then
+    if [ -f "$INSTALL_BAK" ] && cmp -s "$INSTALL_BAK" "$CFG"; then
+      echo "rdna4: the installation did not finish. config.plist was not changed yet." >&2
+    elif [ -f "$INSTALL_BAK" ] && cp -p "$INSTALL_BAK" "$CFG.rdna4-restore" && mv -f "$CFG.rdna4-restore" "$CFG"; then
+      echo "rdna4: the installation did not finish. config.plist was put back as it was before, so the next start does not load a half-installed driver." >&2
+    else
+      echo "rdna4: the installation did not finish AND config.plist could not be put back. Before you restart, copy $INSTALL_BAK over $CFG by hand." >&2
+    fi
+    echo "rdna4: files that were already copied are listed in the receipt: run RDNA4 Uninstall to remove them, then install again." >&2
+  fi
+  exit "$rc"
+}
 do_install() {
   preconditions "$1" "$2"
   # SIP guards /Library/GPUBundles (rootless.conf: KernelExtensionManagement). Stop here, before anything is changed.
   mkdir -p "$R/Library/GPUBundles" 2>/dev/null || true
   if ( : > "$R/Library/GPUBundles/.rdna4-probe" ) 2>/dev/null; then rm -f "$R/Library/GPUBundles/.rdna4-probe"
   else die "System Integrity Protection guards /Library/GPUBundles, so the driver cannot be installed yet. In EFI/OC/config.plist set NVRAM -> Add -> $GUID -> csr-active-config to 03000000, add csr-active-config under NVRAM -> Delete -> $GUID, restart and run RDNA4 Install again: nothing changed"; fi
+  # The copy of config.plist comes first: without it there is no way back, so nothing else is written (no receipt either) if it fails.
+  stamp=$(date +%Y%m%d-%H%M%S)
+  cp -p "$CFG" "$CFG.rdna4-backup-$stamp" 2>/dev/null || { rm -f "$CFG.rdna4-backup-$stamp" 2>/dev/null || true; die "config.plist could not be copied to $CFG.rdna4-backup-$stamp (is the EFI partition full or read-only?): nothing changed"; }
+  INSTALL_BAK="$CFG.rdna4-backup-$stamp"; INSTALL_STAGE=started; trap install_guard EXIT
   mkdir -p "$STATE"; chmod 755 "$STATE"; : > "$RECEIPT"; chmod 644 "$RECEIPT"
   note date "$(date '+%Y-%m-%d %H:%M:%S')"; note card "$card"; note efi "$EFI"
   efi_device=$(disk_info "$EFI" DeviceIdentifier || true)
@@ -508,15 +656,12 @@ do_install() {
   [ -n "$efi_device" ] && note efi-device "$efi_device"
   [ -n "$efi_uuid" ] && note efi-uuid "$efi_uuid"
   efi_pu=$(disk_info "$EFI" DiskUUID || true); [ -n "$efi_pu" ] && note efi-partuuid "$efi_pu"   # rc7f
-  stamp=$(date +%Y%m%d-%H%M%S)
-  cp -p "$CFG" "$CFG.rdna4-backup-$stamp"; note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
+  note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
   note config-backup-sha256 "$(sha_of "$CFG.rdna4-backup-$stamp")"
   K="$EFI/EFI/OC/Kexts"
   # 1. EFI kexts: ours always; Lilu / AMFIAnchor only if the EFI has none
-  for k in Navi48Bringup.kext; do
-    [ -e "$K/$k" ] && mv "$K/$k" "$K/$k.rdna4-old-$stamp" && note efi-moved-aside "$K/$k.rdna4-old-$stamp"
-    cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"
-  done
+  efi_kext_put Navi48Bringup.kext
+  if [ -n "$SMC_GPU" ]; then efi_kext_put "$SMC_GPU"; fi
   for k in Lilu.kext AMFIAnchor.kext; do
     if [ ! -e "$K/$k" ]; then
       cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "added $k (the EFI had none)"
@@ -525,8 +670,7 @@ do_install() {
       have=$($PB -c "Print :CFBundleVersion" "$K/$k/Contents/Info.plist" 2>/dev/null || echo 0)
       want=$($PB -c "Print :CFBundleVersion" "$P/EFI-Kexts/$k/Contents/Info.plist" 2>/dev/null || echo 0)
       if [ "$have" != "$want" ] && [ "$(printf '%s\n%s\n' "$have" "$want" | sort -V | head -1)" = "$have" ]; then
-        mv "$K/$k" "$K/$k.rdna4-old-$stamp"; note efi-moved-aside "$K/$k.rdna4-old-$stamp"
-        cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "replaced $k $have with $want (the EFI's copy was too old)"
+        efi_kext_put "$k"; log "replaced $k $have with $want (the EFI's copy was too old)"
       fi
     fi
   done
@@ -544,7 +688,7 @@ do_install() {
     fi
   fi
   [ -e "$K/Navi48LocalAnchor.kext" ] || { "$SIGN" anchor "$K/Navi48LocalAnchor.kext"; note efi-file "$K/Navi48LocalAnchor.kext"; }
-  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  work=$(mktemp -d)   # removed by install_guard (the EXIT trap set above)
   gpub_links_undo   # links left behind by an earlier install: the real folders go back first (copy_tree must never follow a link)
   for b in Navi48Metal Navi48VADriver; do
     "$SIGN" sign "$P/GPUBundles/$b.bundle" "$work/$b.bundle"
@@ -645,6 +789,7 @@ N48LINKS
   # 7. Safari's GPU path (rc7l): at once; never stops the install (Safari then draws in software, the guard tries again at every start)
   safari_gpu install || log "Safari GPU path: not made now (see above); Safari draws in software until it is"
   note done ok
+  INSTALL_STAGE=done
   log "installed for $card; restart to start the driver"
 }
 
@@ -724,6 +869,7 @@ upd_preconditions() {   # $1 EFI mount (chosen by the user), $2 release dir; tou
   [ "$v" = Optional ] || die "OpenCore Vault is '$v': changing files would stop OpenCore from booting. Set Vault to Optional first: nothing changed"
   [ -e "$EFI/EFI/OC/Kexts/Navi48Bringup.kext" ] || die "Navi48Bringup.kext is missing from $EFI/EFI/OC/Kexts: run RDNA4 Uninstall, then RDNA4 Install"
   verify_payload "$REL"
+  smc_gpu_plan
 }
 upd_config_copy() {   # the config.plist this release wants, in $work/config.plist; UPD_CFG=1 when it differs from the live one
   cp -p "$CFG" "$work/config.plist"
@@ -731,6 +877,7 @@ upd_config_copy() {   # the config.plist this release wants, in $work/config.pli
   live=$CFG; keep_receipt=$RECEIPT; CFG="$work/config.plist"; RECEIPT="$work/receipt-config"; : > "$RECEIPT"
   {
     ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
+    smc_gpu_config
     # shellcheck disable=SC2046
     bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
   } > "$work/config.log" 2>&1 || { CFG=$live; RECEIPT=$keep_receipt; cat "$work/config.log" >&2; die "config check failed: nothing changed"; }
@@ -749,6 +896,13 @@ upd_scan() {   # sets UPD_* and prints one line per part that changes (nothing p
     sed -n 's/^rdna4: config: added \(.*\) at .*/    + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/    = kext \1 (enabled again)/p' "$work/config.log" | grep -v "= kext Navi48Bringup.kext" || true
   fi
   UPD_EFI=; same_files "$P/EFI-Kexts/Navi48Bringup.kext" "$K/Navi48Bringup.kext" || { UPD_EFI=1; echo "  EFI/OC/Kexts/Navi48Bringup.kext: $(bundle_ver "$K/Navi48Bringup.kext") -> $(bundle_ver "$P/EFI-Kexts/Navi48Bringup.kext")"; }
+  UPD_SMC=
+  if [ -n "$SMC_GPU" ] && ! same_files "$P/EFI-Kexts/$SMC_GPU" "$K/$SMC_GPU"; then
+    UPD_SMC=1
+    smc_version=none
+    if [ -f "$K/$SMC_GPU/Contents/Info.plist" ]; then smc_version=$(bundle_ver "$K/$SMC_GPU"); fi
+    echo "  EFI/OC/Kexts/$SMC_GPU: $smc_version -> $(bundle_ver "$P/EFI-Kexts/$SMC_GPU") (RX 9060 XT temperature sync)"
+  fi
   UPD_KX=
   for k in "$P"/Extensions/*.kext; do
     [ -e "$k" ] || continue; b=$(basename "$k")
@@ -793,6 +947,7 @@ do_update_plan() {
   upd_preconditions "$1" "$2" > /dev/null   # its log lines (EFI found, files verified) are not part of the plan; errors still show
   [ -z "$UPD_EFIWARN" ] || { echo "$UPD_EFIWARN"; echo; }
   upd_versions "Card: $card. EFI: $EFI. Update:"
+  [ -z "$SMC_GPU_SKIP" ] || echo "$SMC_GPU_SKIP"
   upd_scan > "$work/scan"
   if [ -s "$work/scan" ]; then echo "Changes:"; cat "$work/scan"
     echo "Kept: your OpenCore backup from the first install (RDNA4 Uninstall still restores it), the signing key, Lilu, AMFIAnchor, RDNA4 Settings choices, application lists."
@@ -815,6 +970,13 @@ do_update() {
   if [ ! -s "$work/scan" ]; then log "nothing to update: this release is installed already"; return 0; fi
   sed 's/^  /rdna4: will change: /' "$work/scan"
   stamp=$(date +%Y%m%d-%H%M%S); B="$STATE/update-backup/$stamp"; mkdir -p "$B"; chmod 700 "$STATE/update-backup" "$B"
+  # Copy the optional plugin before enabling its entry. A retry can finish
+  # publishing the config even if the first attempt ran out of EFI space.
+  if [ -n "$UPD_SMC" ]; then
+    note_once efi-file "$SMC_GPU_FILE"
+    upd_put "$P/EFI-Kexts/$SMC_GPU" "$K/$SMC_GPU" "efi/$SMC_GPU"
+    log "installed $K/$SMC_GPU"
+  fi
   # 1. config.plist (only when the release needs another entry or other driver boot-args)
   if [ -n "$UPD_CFG" ]; then
     cp -p "$CFG" "$B/config.plist"
@@ -1147,6 +1309,14 @@ do_uninstall() {
   restore="$CFG.rdna4-restoring.$$"
   cp -p "$BAK" "$restore" || die "cannot stage the pre-install config: nothing was removed"
   plutil -lint -s "$restore" >/dev/null 2>&1 || { rm -f "$restore"; die "the staged config is invalid: nothing was removed"; }
+  # The pre-install copy replaces config.plist whole. Everything the user changed in it since the install (an OpenCore update,
+  # another kext, a boot-arg) would be gone without a trace, so the current file is kept beside it first. Not kept when the two
+  # are the same file already. A copy that fails (EFI full) is said aloud and does not stop the uninstall.
+  if ! cmp -s "$BAK" "$CFG"; then
+    kept="$CFG.rdna4-before-uninstall-$(date +%Y%m%d-%H%M%S)"
+    if cp -p "$CFG" "$kept" 2>/dev/null; then log "your current config.plist was kept as $kept (changes you made after the install are in it)"
+    else rm -f "$kept" 2>/dev/null || true; log "WARNING: the current config.plist could not be copied before it is replaced (is the EFI partition full?)"; fi
+  fi
   mv -f "$restore" "$CFG" || { rm -f "$restore"; die "cannot replace config.plist: nothing was removed"; }
   plutil -lint -s "$CFG" >/dev/null 2>&1 || die "config.plist is invalid after restore; files were kept"
   sync
@@ -1188,13 +1358,14 @@ do_uninstall() {
 
 case "${1:-}" in
   find-efi) find_efi ;;
-  plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
-  install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
-  update-plan) [ $# -eq 3 ] || die "usage: update-plan <efi-mount> <release-dir>"; do_update_plan "$2" "$3" ;;
-  update) [ $# -eq 3 ] || die "usage: update <efi-mount> <release-dir>"; do_update "$2" "$3" ;;
+  release-efi) efi_release "" "" ;;                                                  # the user cancelled after find-efi / a plan
+  plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; with_efi_release "$2" quiet do_plan "$2" "$3" ;;
+  install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; with_efi_release "" "" do_install "$2" "$3" ;;
+  update-plan) [ $# -eq 3 ] || die "usage: update-plan <efi-mount> <release-dir>"; with_efi_release "$2" quiet do_update_plan "$2" "$3" ;;
+  update) [ $# -eq 3 ] || die "usage: update <efi-mount> <release-dir>"; with_efi_release "" "" do_update "$2" "$3" ;;
   driver-efi) driver_efis ;;
   installed) do_installed ;;
-  uninstall) do_uninstall ;;
+  uninstall) with_efi_release "" "" do_uninstall ;;
   settings-save) settings_save ;;                                                    # the two halves of "choices survive an update", for the tests
   settings-restore) [ $# -eq 2 ] || die "usage: settings-restore <card>"; RECEIPT=${N48_TEST_RECEIPT:-$RECEIPT}; settings_restore "$2" ;;
   system-video) [ $# -eq 2 ] || die "usage: system-video <release-dir>"; do_system_video "$2" ;;
@@ -1203,5 +1374,5 @@ case "${1:-}" in
             [ -f "$2/EFI/OC/Kexts/Navi48Bringup.kext/Contents/Info.plist" ] || die "no Navi48Bringup.kext in $2/EFI/OC/Kexts"
             [ -d "$R/usr/local/navi48/desktop" ] || die "/usr/local/navi48/desktop is missing: copy the services first"
             gen_desktop_manifest "$2/EFI/OC/Kexts" ;;
-  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | update-plan <efi-mount> <release-dir> | update <efi-mount> <release-dir> | driver-efi | installed | uninstall | manifest <efi-mount> | system-video <release-dir> | system-video-remove" ;;
+  *) die "usage: find-efi | release-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | update-plan <efi-mount> <release-dir> | update <efi-mount> <release-dir> | driver-efi | installed | uninstall | manifest <efi-mount> | system-video <release-dir> | system-video-remove" ;;
 esac

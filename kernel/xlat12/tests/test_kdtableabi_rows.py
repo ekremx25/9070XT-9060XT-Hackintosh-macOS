@@ -2,7 +2,7 @@
 """build 0.0.470 (an internal design note section 5, test N5) - EVERY kDTableAbi ROW AGAINST ITS OWN
 PROGRAM'S ABI JSON, and every such program's xlat12_abi_ptrs.h row against the same JSON.
 
-kDTableAbi (src/xlat12/xlat12_ib.c) is hand-transcribed. A no-sampler row that is wrong about its program (the program
+kDTableAbi (xlat12_ib_descriptors.inc) is hand-transcribed. A no-sampler row that is wrong about its program (the program
 really does sample) would leave Apple's S# untranslated and unnamed - the design's risk R7, a fail-OPEN guarded only by
 this check. So every row is parsed out of the C source (never re-typed here) and compared with the `user_data` array of
 the program's own .abi.json (re/pc-26.6.2/xlat/windowserver{,-r2}/work/<LABEL>/, re/graphics/g2/work/):
@@ -27,8 +27,8 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 XLAT = HERE.parent
 ROOT = XLAT.parent.parent
-IB_C = XLAT / "xlat12_ib.c"
-# build 0.0.513: kDTableAbi's rows live in the GENERATED xlat12_dtable_rows.inc, which xlat12_ib.c
+DESCRIPTORS = XLAT / "xlat12_ib_descriptors.inc"
+# build 0.0.513: kDTableAbi's rows live in the GENERATED xlat12_dtable_rows.inc, which the descriptor part
 # #includes as the array's whole body; every read below splices it back in where the compiler does.
 INC = XLAT / "xlat12_dtable_rows.inc"
 DT_INC = '#include "xlat12_dtable_rows.inc"'
@@ -63,8 +63,8 @@ def ints(csv):
 
 
 def ib_text():
-    """xlat12_ib.c with its kDTableAbi #include line replaced by the .inc's rows (the text the compiler sees)."""
-    text = IB_C.read_text()
+    """Read the descriptor source with the generated kDTableAbi rows expanded."""
+    text = DESCRIPTORS.read_text()
     if DT_INC in text.split("\n"):
         text = text.replace(DT_INC, INC.read_text(), 1)
     return text
@@ -300,8 +300,8 @@ def main():
     # build 0.0.491: 38 - Z, AO, AN, AF (: identity rows with a class-19 table and no row) join them.
     # build 0.0.513: 39 - the generator's one ADDED row, ws_M_TextureCopy (42/0x1ddbfcad), appended after main's 38.
     check(f"every kDTableAbi row parses in the grown shape (39 rows, the table's own count)", len(rows) == 39)
-    check("0.0.513: the rows come from the generated xlat12_dtable_rows.inc (xlat12_ib.c #includes it as the whole body)",
-          DT_INC in IB_C.read_text().split("\n") and INC.exists())
+    check("0.0.513: the rows come from the generated xlat12_dtable_rows.inc (included as the whole table body)",
+          DT_INC in DESCRIPTORS.read_text().split("\n") and INC.exists())
     m513 = [r for r in rows if (r["ndw"], r["fnv"]) == (42, 0x1DDBFCAD)]
     check("0.0.513: M (42/0x1ddbfcad) has exactly one row, the LAST (index 39, so D_TBL_ABI_M_INDEX 39u and every earlier "
           "index keep their meaning)", len(m513) == 1 and rows[-1] is m513[0])

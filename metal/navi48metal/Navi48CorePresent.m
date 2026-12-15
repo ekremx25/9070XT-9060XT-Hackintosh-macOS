@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 
 // The DP private-copy path's EARLY slot plan and bounded PLAN WAIT (rules, reasons and the measured numbers: n48_early.h; host test tests/test-m125-early.c).
 // OFF unless a switch file exists: N48PE_FILE_TRIAL (/private/tmp: gone at every boot, so a boot always starts on the old rule) or N48PE_FILE_KEEP (/private/var/tmp);
@@ -16,7 +17,7 @@ static void n48pe_mode_locked(uint64_t now) {
     n48pe_mode_t m = { 0, 0 }; const char *src = "none";
     static const char *const files[2] = { N48PE_FILE_TRIAL, N48PE_FILE_KEEP };
     for (int i = 0; i < 2; i++) {      // the trial file wins; a file that cannot be read or parsed is OFF
-        int fd = open(files[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK); if (fd < 0) continue;
+        int fd = n48_switch_open_root(files[i]); if (fd < 0) continue;   // root-made file only (n48_switchfile.h)
         char b[16]; ssize_t n = read(fd, b, sizeof b); close(fd);
         m = n48pe_parse(b, n > 0 ? (int)n : 0); src = files[i]; break;
     }
@@ -141,7 +142,7 @@ BOOL n48s_crc_on(void) {
     if (!n48_is_ws()) return NO;
     uint64_t now = n48_now(), nx = atomic_load(&N48C.next);
     if (now >= nx && atomic_compare_exchange_strong(&N48C.next, &nx, now + 2000000000ull)) {
-        int fd = open(N48_CRC_FILE, O_RDONLY | O_CLOEXEC), was = atomic_load(&N48C.on);
+        int fd = n48_switch_open_root(N48_CRC_FILE), was = atomic_load(&N48C.on);
         if (fd >= 0) {
             char b[48] = { 0 }; ssize_t n = read(fd, b, sizeof b - 1); close(fd); long v = n > 0 ? atol(b) : 0;
             atomic_store(&N48C.noslot, n > 0 && strstr(b, "noslot") != NULL);
@@ -454,15 +455,26 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
                     if(ended)N48LOG("scanout: DP frames resumed after %llu skipped frame(s) (%llu skipped in all, %llu streaks, longest %llu)",
                         (unsigned long long)ended,(unsigned long long)N48DL.total,(unsigned long long)N48DL.streaks,(unsigned long long)N48DL.longest);}
                 else if(rc==-EBUSY&&!N48S.dpPause.m.fault){sm->inflight[slot]=0;returnBusy=1;n48s_dp_return_wait_locked("present");}
-                else if(rc==-ETIME&&!N48S.dpPause.m.fault&&n48dl_skip(&N48DL,n48_now())){
-                    // (C2b) kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
-                    // retired only through an automatic recovery). Nothing was copied: the slot is free again, the output stays up.
+                else if(rc==-ETIME&&!N48S.dpPause.m.fault&&!f.fault){
+                    const uint64_t now_=n48_now();
                     sm->inflight[slot]=0;lateSkip=1;
-                    if(n48dl_log_now(&N48DL))N48LOG("scanout: DP frame skipped by the kernel (late GPU work or a recovery), slot %d after %llu us; streak %llu, %llu skipped in all",
-                        slot,(unsigned long long)dpfUs,(unsigned long long)N48DL.streak,(unsigned long long)N48DL.total);}
-                else {if(rc==-ETIME)N48LOG("scanout: DP frames skipped for %llu s without a present (%llu in this streak): giving up as before",
-                        (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)N48DL.streak);
-                    n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
+                    if(n48dl_skip(&N48DL,now_)){
+                        // (C2b) kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
+                        // retired only through an automatic recovery). Nothing was copied: the slot is free again, the output stays up.
+                        if(n48dl_log_now(&N48DL))N48LOG("scanout: DP frame skipped by the kernel (late GPU work or a recovery), slot %d after %llu us; streak %llu, %llu skipped in all",
+                            slot,(unsigned long long)dpfUs,(unsigned long long)N48DL.streak,(unsigned long long)N48DL.total);
+                    }else{
+                        // Recoverable soft-reset + bounded backoff instead of permanently latching N48DP_F_GPU_UNKNOWN.
+                        const uint64_t prevStreak=N48DL.streak;
+                        const uint64_t backoffNs=n48dl_soft_reset(&N48DL,now_);
+                        sm->head=-1;sm->head_id=0;sm->carry_full=1;
+                        N48S.dpBackoffUntilNs=now_+backoffNs;
+                        n48s_dp_return_wait_locked("etime-backoff");
+                        N48LOG("scanout: DP frames skipped for %llu s (%llu in streak): soft-reset #%llu, backing off %llu ms before resuming",
+                            (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)prevStreak,
+                            (unsigned long long)N48DL.resets,(unsigned long long)(backoffNs/1000000ull));
+                    }}
+                else {n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
             }else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);
             if (!xinst && n48cbl_on()) n48s_lum_probe(slot, sid, seq);   // Metal 240 diagnostic: after the present call (the slot is the one now queued for the screen)
             n48cbl_present(tp0_, n48_now(), sid, seq, slot, rc);   // Stage 0b (no-op unless /private/tmp/n48m-cblog exists)

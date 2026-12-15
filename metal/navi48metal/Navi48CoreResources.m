@@ -8,20 +8,22 @@
 // AIR dump for the pipeline-creation overrides (NATIVE-S4-M10 "Shaders": cache miss -> /tmp/n48m/<sha256>.air).
 // ---------------------------------------------------------------------------------------------------------------
 NSString *n48_sha256hex(NSData *d) {
-    unsigned char h[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(d.bytes, (CC_LONG)d.length, h);
-    NSMutableString *s = [NSMutableString string];
-    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [s appendFormat:@"%02x", h[i]];
-    return s;
+    char hex[65];
+    n48x_sha256_hex(d.bytes, d.length, hex);
+    return [NSString stringWithUTF8String:hex];
 }
 // roadmap-4k160 Metal 40: a function that asks for the pipeline's sample count (air.get_num_samples; ANGLE's WebGL shaders do) is
 // translated for that count, so its cache key is sha256("<sha>|rsc=<n>") while a render pipeline with rasterSampleCount n is being
 // created (n48_tl_rsc, set by its initializer). Every other function keeps its plain sha (no cache change for anything else).
+// Uses the shared pure-C helpers in n48_xlate.h so runtime and n48-reverify-one derive bit-identical keys.
 __thread uint32_t n48_tl_rsc;
 void n48_rsc_scope_end(n48_rsc_scope *sc) { n48_tl_rsc = sc->prev; }
-BOOL n48_needs_rsc(NSData *bc) { return bc.length && memmem(bc.bytes, bc.length, "air.get_num_samples", 19) != NULL; }
+BOOL n48_needs_rsc(NSData *bc) { return n48x_air_needs_rsc((const uint8_t *)bc.bytes, bc.length) ? YES : NO; }
 NSString *n48_rsc_key(NSString *sha, NSData *bc) {
     if (!sha || !n48_tl_rsc || !n48_needs_rsc(bc)) return sha;
-    return n48_sha256hex([[NSString stringWithFormat:@"%@|rsc=%u", sha, n48_tl_rsc] dataUsingEncoding:NSUTF8StringEncoding]);
+    char out[65];
+    if (n48x_compute_key_rsc(sha.UTF8String, (const uint8_t *)bc.bytes, bc.length, n48_tl_rsc, out, NULL) != 0) return sha;
+    return [NSString stringWithUTF8String:out];
 }
 // Bundle 9 (app crash study item 1): runs when Metal loads this bundle.  Core Image reflects a CIKL string kernel through [device newLibraryWithSource:] and asks the stitchable function
 // for its arguments; that goes to -[_MTLDevice compiler] (nil here), the argument list stays empty and CIKernelReflection::consolidate faults (Preview, Adjust Color).  With the variable
@@ -157,7 +159,7 @@ BOOL n48res230_done(uint64_t s) {
 }
 void n48res230_wait(uint64_t s) {
     if (n48res230_done(s)) return;
-    n48b_flush(5);
+    n48b_flush(N48B_WAIT);   // Was 5: one past the end of n48b_why[5], so each such flush added 1 to n48b_q (Dubler2 crash)
     const uint64_t t0 = n48_now();
     while (!n48res230_done(s)) {
         if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); return; }

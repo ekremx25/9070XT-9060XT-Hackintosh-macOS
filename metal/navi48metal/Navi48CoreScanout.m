@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 
 // Metal 55 BEGIN dispvram_fn: the switch of "display surfaces in video memory" (WindowServer only, latched once per process).
 _Atomic uint64_t n48_dispvram_n;
@@ -79,7 +80,11 @@ static void n48bt_store(uintptr_t a, BOOL hit) {
 }
 static BOOL n48s_bt_signal(BOOL logframes) {
     void *fr[64]; const int n = backtrace(fr, 64);
-    const BOOL cache = access("/private/tmp/n48m-nobtcache236", F_OK) != 0;
+    static _Atomic uint64_t next236; static _Atomic int val236 = 1;
+    { const uint64_t now_ = n48_now(); uint64_t nx_ = atomic_load_explicit(&next236, memory_order_relaxed);
+      if (now_ >= nx_ && atomic_compare_exchange_strong(&next236, &nx_, now_ + 1000000000ull))
+          atomic_store_explicit(&val236, access("/private/tmp/n48m-nobtcache236", F_OK) != 0 ? 1 : 0, memory_order_relaxed); }
+    const BOOL cache = atomic_load_explicit(&val236, memory_order_relaxed) != 0;
     BOOL hit = NO; char line[1600]; size_t o = 0; line[0] = 0;
     for (int i = 0; i < n; i++) {
         const uintptr_t a = (uintptr_t)fr[i];
@@ -337,9 +342,10 @@ static void n48x_recopy_locked(int inst) {
     N48LOG("scanout (instance %d, %s): re-copy of IOSurface %u (a tentative DP-planned frame turned out to be this display's): %s", inst, d->name, sid, shown ? "presented" : ok ? "copied but NOT shown (stale: a newer frame of this display was presented since)" : "FAILED (the next present of this display repaints the whole surface)");
 }
 static void n48s_tick(void) {   // 1 s keep-alive (a status call counts as activity: no 5 s idle restore); counters every 10 s
+    n48rw_poll_tick();
     (void)n48s_crc_on();   // keeps the 2 s file poll alive on an idle screen
     {   // P3 present hold switch (1 s tick): absent = off; present = on, H from the content (decimal 1..8 ms, else 3); a log line on every change
-        int on = 0, ms = N48DF_HOLD_DEFAULT_MS; int fd = open(N48_HOLD_FILE, O_RDONLY);
+        int on = 0, ms = N48DF_HOLD_DEFAULT_MS; int fd = n48_switch_open_root(N48_HOLD_FILE);   // root-made file only
         if (fd >= 0) { char b[32]; ssize_t n = read(fd, b, sizeof b); close(fd); on = 1; ms = n48df_hold_parse(b, n > 0 ? (int)n : 0); }
         int pon = atomic_load(&N48H.on), pms = atomic_load(&N48H.ms);
         if (on != pon || (on && ms != pms)) {

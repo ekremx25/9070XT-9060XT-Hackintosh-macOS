@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 
 struct N48H_s N48H;   // switch state (atomics); counters are written by the present queue under N48S.mu
 // The format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
@@ -270,7 +271,7 @@ void n48s_vivid278(void) {
     int v[2] = { 0, 0 }; struct stat st;
     if (stat("/private/tmp/n48m-nohdrvivid278", &st) == 0) v[0] = v[1] = 100;
     else {
-        char b[32] = ""; const int fd = open("/Users/Shared/RDNA4/hdr-vivid", O_RDONLY);
+        char b[32] = ""; const int fd = n48_switch_open("/Users/Shared/RDNA4/hdr-vivid");
         if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); if (sscanf(b, "%d %d", &v[0], &v[1]) < 1) v[0] = v[1] = 0; }
     }
     for (int w = 0; w < 2; ++w) {
@@ -437,7 +438,7 @@ BOOL n48s_dp_poll_locked(void) {
         // RESUMED with the same token is the kernel's completed return to the single surface. Leave the private
         // channel; observe() accepts RESUMED only from a paused, ACKed producer, and a resume starts a full copy.
         if (n48dp_token(&p->m,&out)&&out.phase==N48DP_RESUMED&&!out.fault&&out.flags==N48DP_CAP_PROTOCOL&&!out.reserved) {
-            N48S.dpFrameActive=0; N48S.dpReturnWait=0; p->paused=1;
+            N48S.dpFrameActive=0; N48S.dpReturnWait=0; N48S.dpBackoffUntilNs=0; p->paused=1;
             if (n48dp_producer_observe(p,&out,n48_now())) {
                 N48S.sm.head=-1; N48S.sm.head_id=0; N48S.sm.carry_full=1;
                 N48LOG("scanout: the kernel returned the display to the single surface; legacy presents resume with a full copy");
@@ -448,6 +449,9 @@ BOOL n48s_dp_poll_locked(void) {
         if (!n48dp_token(&p->m,&out)||out.phase!=N48DP_ACKED||out.fault||out.flags!=N48DP_CAP_PROTOCOL||out.reserved)
             n48s_dp_fault_locked(N48DP_F_PROTOCOL);
         else if (N48S.dpReturnWait) {
+            const uint64_t now_=n48_now();
+            if (N48S.dpBackoffUntilNs && now_ < N48S.dpBackoffUntilNs) return !p->paused && !p->m.fault;
+            N48S.dpBackoffUntilNs=0;
             struct n48dpf_request q=n48s_dp_frame_request_locked(0,0);struct n48dpf_reply f;
             if(n48s_dp_frame_call(N48DPF_STATUS,&q,&f)) n48s_dp_fault_locked(N48DP_F_PROTOCOL);
             else if(f.active){   // the private channel is live again: the refused frame is gone, repaint everything

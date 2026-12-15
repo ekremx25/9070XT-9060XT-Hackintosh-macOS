@@ -45,6 +45,8 @@ static BOOL n48pd_late(void) {
 - (void)n48M77BeginEncoder { if (_m77Encoders<UINT64_MAX) _m77Encoders++; }
 - (void)n48M77DidDispatch { _m77Dispatched=YES; }
 - (BOOL)n48M77CPUIndirect { return n48m77_cpu_indirect(_m77Encoders,_m77Dispatched,0); }
+- (BOOL)n48HeadBarrierDone { return _headBarrier; }
+- (void)n48MarkHeadBarrier { _headBarrier = YES; }
 - (BOOL)n48IOFirstTouch:(N48Texture *)t {
     if (!_iot) { _iot = [NSMutableArray array]; _iow = [NSMutableArray array]; }
     if ([_iot indexOfObjectIdenticalTo:t] != NSNotFound) return NO;
@@ -285,10 +287,15 @@ static BOOL n48_gl_present_caller(void) {
     // came back = WindowServer showed what the surface held a few frames earlier. The user: "Düzeldi" with the switch file. Off for Chromium:
     // /private/tmp/n48m-nolate244 (per process, at its first command buffer).
     if (!v) {
-        BOOL chr = NO;
-        if (!n48_is_ws()) for (NSString *a in [[NSProcessInfo processInfo] arguments]) if ([a isEqualToString:@"--type=gpu-process"]) { chr = YES; break; }
-        v = (!n48_is_ws() && (access("/private/tmp/n48m-lateschedule", F_OK) == 0 || (chr && access("/private/tmp/n48m-nolate244", F_OK) != 0))) ? 1 : 2; atomic_store(&st, v);
-        if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : "switch file present");
+        BOOL chr = NO, wk = NO;
+        if (!n48_is_ws()) {
+            for (NSString *a in [[NSProcessInfo processInfo] arguments]) if ([a isEqualToString:@"--type=gpu-process"]) { chr = YES; break; }
+            const char *pn = getprogname();
+            if (pn && (strcmp(pn, "com.apple.WebKit.GPU") == 0 || strncmp(pn, "com.apple.WebKit.GPU.", 21) == 0)) wk = YES;
+        }
+        const BOOL autoLate = chr || wk;
+        v = (!n48_is_ws() && (access("/private/tmp/n48m-lateschedule", F_OK) == 0 || (autoLate && access("/private/tmp/n48m-nolate244", F_OK) != 0))) ? 1 : 2; atomic_store(&st, v);
+        if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : wk ? "WebKit GPU process" : "switch file present");
     }
     if (v != 1 || !_iow.count) return NO;
     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
@@ -378,7 +385,7 @@ static BOOL n48_gl_present_caller(void) {
     // final pass reading the working surface the composite command buffer drew ~0.25 ms before it was committed (GPU clock capped, each
     // command buffer ~3.8 ms): the glass strips drawn last at the top (menu bar, browser tab strip) went missing for one refresh.
     // Off (looked at once a second): /private/tmp/n48m-nohead239.
-    if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); atomic_fetch_add(&n48s_head239_n, 1); }
+    if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); _headBarrier = YES; atomic_fetch_add(&n48s_head239_n, 1); }
     // The fence serial is taken at the command buffer's FIRST USE (an encoder, an event, a present, commit), not at
     // its creation. The pool reuses freed memory, descriptor pools and host imports only when every serial opened before the free has
     // closed, and a command buffer that is created and then left alone kept its serial open for as long as it lived. Dawn (WebGPU, and
@@ -405,17 +412,24 @@ static BOOL n48_gl_present_caller(void) {
     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
     if (N48R.ok) {
-        if (_pser && !_fence) n48_fence_close(_pser);   // P1: never submitted (a submitted one is closed by its completion block; a hung one stays open)
-        for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }   // P1: ON -> the pool goes to the fence-gated free list (cap 32)
-        if (_qpools.count) {   // build 18 (P2); Metal 130: kept for the next command buffer when the GPU is certainly finished with them (fence signalled, or never submitted)
-            BOOL idle_ = !_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS;
-            for (NSValue *v in _qpools) { VkQueryPool q_ = (VkQueryPool)v.pointerValue; if (!(idle_ && n48qp_give(q_))) vkDestroyQueryPool(N48R.dev, q_, NULL); }
+        if (_pser) {
+            uint64_t ps = _pser; _pser = 0;
+            if (!_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS) n48_fence_close(ps);
+            else n48_fence_timeout(ps);
         }
-        for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
-        for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
+        const BOOL liveFence = _timedOut && _fence != VK_NULL_HANDLE && vkGetFenceStatus(N48R.dev, _fence) == VK_NOT_READY;
+        if (!liveFence) {
+            for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(!_timedOut && N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }   // P1: ON -> the pool goes to the fence-gated free list
+            if (_qpools.count) {   // build 18 (P2); Metal 130: kept for the next command buffer when the GPU is certainly finished with them (fence signalled, or never submitted)
+                BOOL idle_ = !_timedOut && (!_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS);
+                for (NSValue *v in _qpools) { VkQueryPool q_ = (VkQueryPool)v.pointerValue; if (!(idle_ && n48qp_give(q_))) vkDestroyQueryPool(N48R.dev, q_, NULL); }
+            }
+            for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
+            for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
+        }
         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
-        if (_fence && !_fbox) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
-        if (_vk && _nq && !(n48b_on() && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
+        if (_fence && !_fbox && !liveFence) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
+        if (_vk && _nq && !liveFence && !(n48b_on() && !_timedOut && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
     }
     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
     [m4PoolLock unlock];
@@ -505,7 +519,7 @@ N48_DNR(N48CommandBuffer)
         id e = w[0];
         const uint64_t sv = [w[1] unsignedLongLongValue];
         if (n48so_on() && n48so_done((__bridge void *)self, e, sv) && [e respondsToSelector:@selector(signaledValue)] && [(id<MTLSharedEvent>)e signaledValue] >= sv) { N48LOG("Metal 182: event already at %llu (signaled early); left as it is", (unsigned long long)sv); continue; }
-        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:sv]; N48LOG("event signaled to %llu", (unsigned long long)sv); }
+        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:sv]; N48LOGR("event signaled to %llu", (unsigned long long)sv); }
         else N48LOG("encodeSignalEvent: the event cannot be signaled from the CPU; skipped");
     }
     _evSig = nil;
@@ -586,7 +600,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
 - (N48Texture *)n48CuTex { return _cuTex; } - (uint64_t)n48CuSeq { return _cuSeq; } - (uint64_t)n48CuT0 { return _cuT0; }
 - (uint32_t)n48CuMask { return _cuMask; } - (uint32_t)n48CuTries { return _cuTries; } - (int)n48CuInst { return _cuInst; } - (N48CommandQueue *)n48CuQueue { return _nq; }
 // Metal 54 END catchup_impl
-- (BOOL)n48DispSeq {
+- (BOOL)n48DispAdmit {
     if (_dslot>=0 && _dinst==0 && _dpTicket) {
         pthread_mutex_lock(&N48S.mu);
         if (!n48dp_writer_attempt(&N48S.dpPause,(unsigned)_dslot,_dpTicket)) {
@@ -595,11 +609,15 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         _dpAttempted=YES;
         pthread_mutex_unlock(&N48S.mu);
     } // attempted BEFORE vkQueueSubmit: any failed submit is unknown, never "not submitted"
-
+    return YES;
+}
+- (void)n48DispTakeSeq {
     if (_dslot >= 0 || (_dcrc && _dtex)) _dseq = atomic_fetch_add(&N48S.seq, 1) + 1;
     // Metal 54 BEGIN catchup_seq: a catch-up keeps the place its dropped frame had in the frame order (stale / superseded rules then order it against later frames)
     if (_cuIs && _dslot >= 0) _dseq = _cuSeq;
     // Metal 54 END catchup_seq
+}
+- (void)n48DispPostSubmit {
     if (_dslot >= 0 && (_dsid || _dcid)) { pthread_mutex_lock(&N48S.mu); n48df_t *const dsm = n48x_desc((uint32_t)_dinst) ? &N48XI(_dinst).sm : &N48S.sm; if (_dsid) n48df_submit(dsm, _dslot, _dsid, _dseq); n48df_chain_submit(dsm, _dslot, _dcid, _dbid); pthread_mutex_unlock(&N48S.mu); }   // #12: only frames WITH a slot supersede earlier ones
     // This frame got no slot. A frame of the SAME surface still in flight (submitted before this one) shows the surface before this
     // command buffer's passes: it is superseded like under n48df_submit, and the finished surface is shown by a forced catch-up.
@@ -610,8 +628,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         _dropSid = 0; _dropTex = nil;
     }
     if (_dcrc && _dtex && [_dtex n48IOSRef]) n48s_crc_note(IOSurfaceGetID([_dtex n48IOSRef]), _dseq);   // CRC diagnostic: which surface this submission wrote
-    return YES;
-}   // call with the submit lock held, right before vkQueueSubmit
+}
 - (BOOL)n48Finish:(NSError **)err {
     if (_ended) return _encErr == nil;
     _ended = YES;
@@ -632,7 +649,9 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         if (v == 1) {
             static _Atomic uint64_t nCanon;
             for (N48Texture *t in _canon) {
-                if (!([t usage] & MTLTextureUsageShaderRead) || [t n48IsIOS]) continue;
+                N48Texture *tb = [t n48Base];
+                const BOOL iosLin = [tb n48IsIOS] && [tb n48IOSLinear] && ![tb n48Shadow] && ![tb n48HostBuf] && n48_linopt_on();
+                if (!([t usage] & MTLTextureUsageShaderRead) || ([tb n48IsIOS] && !iosLin)) continue;
                 const VkImageLayout l = [t layout];
                 if (l != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && l != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) continue;
                 n48_tex_to(_vk, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -874,8 +893,70 @@ static BOOL n48_earlyfree_on(void) {
         }
     }
 }
+// Bounded quarantine for command buffers whose fence timed out or ended in uncertain GPU state.
+// Keeps their own GPU handles and retained resources alive until vkGetFenceStatus != VK_NOT_READY,
+// while n48_fence_timeout closes their pool serial so N48P.p.completed is never permanently frozen.
+#define N48TQ_MAX 32
+static struct {
+    pthread_mutex_t mu;
+    N48CommandBuffer * __strong q[N48TQ_MAX];
+    uint32_t n;
+    uint64_t total, drained, evicted;
+} gN48TQ = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static void n48_tq_add(N48CommandBuffer *cb) {
+    if (!cb) return;
+    N48CommandBuffer *evict = nil;
+    uint64_t tot = 0, ev = 0; uint32_t cur = 0;
+    pthread_mutex_lock(&gN48TQ.mu);
+    for (uint32_t i = 0; i < gN48TQ.n; i++) {
+        if (gN48TQ.q[i] == cb) { pthread_mutex_unlock(&gN48TQ.mu); return; }
+    }
+    if (gN48TQ.n >= N48TQ_MAX) {
+        evict = gN48TQ.q[0];
+        for (uint32_t i = 1; i < gN48TQ.n; i++) gN48TQ.q[i - 1] = gN48TQ.q[i];
+        gN48TQ.q[--gN48TQ.n] = nil;
+        gN48TQ.evicted++;
+    }
+    gN48TQ.q[gN48TQ.n++] = cb;
+    gN48TQ.total++;
+    tot = gN48TQ.total; ev = gN48TQ.evicted; cur = gN48TQ.n;
+    pthread_mutex_unlock(&gN48TQ.mu);
+    if (evict) N48LOG("timeout quarantine full (%u): evicting oldest cb %p (total=%llu evicted=%llu)", N48TQ_MAX, (__bridge void *)evict, (unsigned long long)tot, (unsigned long long)ev);
+    else if (tot <= 16 || (tot & 63u) == 0) N48LOG("timeout quarantine: held cb %p (live=%u total=%llu)", (__bridge void *)cb, cur, (unsigned long long)tot);
+    evict = nil;
+}
+
+void n48_tq_drain(void) {
+    if (!N48R.ok) return;
+    N48CommandBuffer *drop[N48TQ_MAX]; uint32_t nd = 0;
+    pthread_mutex_lock(&gN48TQ.mu);
+    uint32_t w = 0;
+    for (uint32_t i = 0; i < gN48TQ.n; i++) {
+        N48CommandBuffer *cb = gN48TQ.q[i];
+        VkFence f = [cb fence];
+        BOOL retired = (f != VK_NULL_HANDLE) && (vkGetFenceStatus(N48R.dev, f) != VK_NOT_READY);
+        if (retired) { drop[nd++] = cb; gN48TQ.q[i] = nil; gN48TQ.drained++; }
+        else { if (w != i) { gN48TQ.q[w] = cb; gN48TQ.q[i] = nil; } w++; }
+    }
+    gN48TQ.n = w;
+    pthread_mutex_unlock(&gN48TQ.mu);
+    for (uint32_t i = 0; i < nd; i++) drop[i] = nil;
+}
+
+- (void)n48PoolTimeout:(VkResult)r {
+    _timedOut = YES;
+    if (_fbox) ((N48FenceBox *)_fbox)->timedOut = YES;
+    [self n48UCRelease];
+    [self n48OccResolve];
+    if (_pser) { uint64_t ps = _pser; _pser = 0; n48_fence_timeout(ps); }
+    N48LOG("command buffer %p fence uncertain/timed out (vk=%d): closed pool serial, quarantining handles until fence retires", (__bridge void *)self, (int)r);
+    n48_tq_drain();
+    n48_tq_add(self);
+}
 - (void)n48PoolDone {
-    _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
+    _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve];
+    if (_pser) { uint64_t ps = _pser; _pser = 0; n48_fence_close(ps); }
     if (N48R.ok && _pools.count && n48_earlyfree_on()) {   // Back to the free list now, not at -dealloc
         for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }
         [_pools removeAllObjects]; _pool = VK_NULL_HANDLE;
@@ -966,6 +1047,7 @@ static BOOL n48_earlyfree_on(void) {
 // A module without the decoration (older cache) is treated as written, as before. Kill file /private/tmp/n48m-nowr280 (read once).
 static BOOL n48wr280_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowr280", F_OK) == 0 ? 1 : 0; return v == 1; }
 static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowb210", F_OK) == 0 ? 1 : 0; return v == 1; }
+- (NSUInteger)n48WB210Count { return _wb210.count; }
 - (void)n48WB210Flush {
     if (!_wb210.count) return;
     for (NSArray *e in _wb210) {

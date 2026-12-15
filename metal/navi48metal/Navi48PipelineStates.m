@@ -26,7 +26,7 @@
     N48_RSC_SCOPE((uint32_t)(d.rasterSampleCount ? d.rasterSampleCount : 1));   // The sample count every stage lookup / translation of this pipeline uses
     self = [super init];
     if (!self) return nil;
-    _dev = dev; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
+    _dev = dev; _noRaster = !d.isRasterizationEnabled; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
     if (!n48_radv_open(err)) return nil;
     if (!n48v_render(self,dev,&d,err)) return nil;
     if(n48v_has(self))nofb=YES;
@@ -110,6 +110,7 @@
         // Metal 52 END fs_set
         fsp = n48_spv_set(fsd, 1);   // fragment descriptors live in set 1 (binding-model comment above)
         rv = calloc(1, sizeof *rv); rf = calloc(1, sizeof *rf);
+        if (!rv || !rf) { free(rv); free(rf); if (err) *err = n48_err(51, @"no memory for the SPIR-V reflection"); return nil; }
         BOOL bad = NO;
         if (n48s_parse(vsd.bytes, vsd.length / 4, &mv, why, sizeof why) || !mv.has_ep || mv.ep_model != 0 || n48s_reflect(&mv, 0, rv)) {
             if (err) *err = n48_err(51, [NSString stringWithFormat:@"vertex SPIR-V reflection: %s", why[0] ? why : rv->why[0] ? rv->why : "no/wrong entry point"]); bad = YES; }
@@ -374,7 +375,11 @@
 - (BOOL)n48HasStencil { return _spf != MTLPixelFormatInvalid; }
 - (VkFormat)n48DSVk { return _dsVk; }
 - (unsigned)n48SampleCount { return _pc.samples; }
+- (BOOL)n48NoRaster { return _noRaster; }
 - (VkPipeline)n48Build:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk error:(NSError **)err {
+    return [self n48Build:topo cull:cull front:front ds:dk rp:VK_NULL_HANDLE samples:_pc.samples na:_na nd:(_pc.hasDS ? 1u : 0u) error:err];
+}
+- (VkPipeline)n48Build:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk rp:(VkRenderPass)rp samples:(unsigned)samples na:(uint32_t)pna nd:(uint32_t)pnd error:(NSError **)err {
     VkPipelineShaderStageCreateInfo st[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = _vs, .pName = _vep },
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = _fs, .pName = _fep } };
@@ -411,8 +416,16 @@
     VkGraphicsPipelineCreateInfo gpc = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st, .pVertexInputState = &vi,
         .pInputAssemblyState = &ia, .pViewportState = &vps, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = _pc.hasDS ? &dss : NULL, .pColorBlendState = &cb,
         .pDynamicState = &ds, .layout = _pl, .renderPass = _rp };
+    VkPipelineColorBlendAttachmentState zcba[8] = { { 0 } };
+    if (_noRaster) {   // Metal rasterizationEnabled == NO: discard primitives before rasterization, build compatible with the active pass
+        rs.rasterizerDiscardEnable = VK_TRUE;
+        gpc.stageCount = 1;
+        if (samples) ms.rasterizationSamples = (VkSampleCountFlagBits)samples;
+        if (rp) { cb.attachmentCount = pna; cb.pAttachments = zcba; gpc.pDepthStencilState = pnd ? &dss : NULL; gpc.renderPass = rp; }
+    }
     VkPipelineShaderStageCreateInfo ts[4]; VkPipelineTessellationStateCreateInfo tess;
     if (n48_tess_graphics(self,&gpc,ts,&tess)) ia.topology=VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    if (_noRaster && gpc.stageCount > 1 && gpc.pStages[gpc.stageCount - 1].stage == VK_SHADER_STAGE_FRAGMENT_BIT) gpc.stageCount--;
     VkPipeline p = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateGraphicsPipelines(N48R.dev, N48R.pc, 1, &gpc, NULL, &p); n48t_add(&T1.gfx, n48_now() - t_); atomic_fetch_add(&n48_pipes_new, 1);
     if (r != VK_SUCCESS) { if (err) *err = n48_err(47, [NSString stringWithFormat:@"vkCreateGraphicsPipelines = %d", r]); return VK_NULL_HANDLE; }
     return p;
@@ -430,6 +443,23 @@
         n48sp_build = 0; n48sp_buildn = 0;
         if (!p) N48LOG("Metal 257: pipeline variant with %u sample positions failed: %s", n, e.localizedDescription.UTF8String);
         else { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; N48LOG("Metal 257: pipeline variant topology %d with %u programmable sample positions 0x%016llx", topo, n, (unsigned long long)sp); }
+    }
+    [_lock unlock];
+    return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+}
+- (VkPipeline)n48NoRasterPipeline:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front rp:(VkRenderPass)rp ads:(const VkAttachmentDescription *)ads na:(uint32_t)pna nd:(uint32_t)pnd samples:(unsigned)samples sp:(uint64_t)sp n:(uint32_t)spn {
+    struct { uint32_t tag, topo, cull, front, pna, pnd, samples, spn; int32_t fmts[9]; uint32_t pad; uint64_t sp; } key = { 0x4e524153u, (uint32_t)topo, (uint32_t)cull, (uint32_t)front, pna, pnd, samples, spn, { 0 }, 0, sp };
+    const uint32_t tot = pna + pnd <= 9u ? pna + pnd : 9u;
+    for (uint32_t i = 0; ads && i < tot; i++) key.fmts[i] = (int32_t)ads[i].format;
+    NSData *kd = [NSData dataWithBytes:&key length:sizeof key];
+    [_lock lock];
+    NSValue *v = _variants[kd];
+    if (!v) {
+        NSError *e = nil; n48sp_build = spn ? sp : 0; n48sp_buildn = spn;
+        VkPipeline p = [self n48Build:topo cull:cull front:front ds:0 rp:rp samples:samples na:pna nd:pnd error:&e];
+        n48sp_build = 0; n48sp_buildn = 0;
+        if (!p) N48LOG("no-raster pipeline variant (topology %d samples %u na %u nd %u) failed: %s", topo, samples, pna, pnd, e.localizedDescription.UTF8String);
+        else { v = [NSValue valueWithPointer:(void *)p]; _variants[kd] = v; N48LOG("no-raster pipeline variant (topology %d samples %u na %u nd %u) created", topo, samples, pna, pnd); }
     }
     [_lock unlock];
     return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
@@ -563,20 +593,43 @@ BOOL n48_m3_heap_ensure(id dev) {
                 })) N48M3H.storageReason = "heap binding 2 storage dummy could not be created/initialized";
                 else N48M3H.dummyStorageView = v;
             }
-            // A failed third-binding allocation must not take away the existing sampled/sampler heap.
-            for (unsigned nb = N48M3H.storageReason ? 2 : 3; nb >= 2; nb--) {
+            // Metal 295: heap binding 3, uniform texel buffers (MoltenVK's texel buffer views stored in argument buffers; Minecraft's terrain).
+            // Its empty slots hold a 1-texel zero buffer view, as binding 0's hold the dummy texture.
+            static id<MTLBuffer> dtb; static N48Texture *dtt;
+            if (!e->descriptorBindingUniformTexelBufferUpdateAfterBind || !e->shaderUniformTexelBufferArrayNonUniformIndexing)
+                N48M3H.texelReason = "heap binding 3 needs uniform-texel-buffer update-after-bind and non-uniform indexing";
+            else if (lim->maxPerStageUpdateAfterBindResources < 3u * N48M3H_TEX_SLOTS + N48M3H_SMP_SLOTS || lim->maxUpdateAfterBindDescriptorsInAllPools < 3u * N48M3H_TEX_SLOTS + N48M3H_SMP_SLOTS)
+                N48M3H.texelReason = "heap binding 3 exceeds update-after-bind descriptor limits";
+            else {
+                dtb = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+                if (dtb.contents) memset(dtb.contents, 0, 256);
+                MTLTextureDescriptor *td = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 resourceOptions:MTLResourceStorageModeShared usage:MTLTextureUsageShaderRead];
+                id t = dtb ? [dtb newTextureWithDescriptor:td offset:0 bytesPerRow:256] : nil;
+                dtt = [t isKindOfClass:[N48Texture class]] ? t : nil;
+                if (!dtt || ![dtt n48GLBufferView]) N48M3H.texelReason = "heap binding 3 dummy texel buffer view could not be created";
+                else N48M3H.dummyTexelView = [dtt n48GLBufferView];
+            }
+            // A failed allocation with more bindings must not take away the existing sampled/sampler heap: try (storage, texel), then fewer.
+            const int tries[3][2] = { { !N48M3H.storageReason, !N48M3H.texelReason }, { !N48M3H.storageReason, 0 }, { 0, 0 } };
+            for (int tr = 0; tr < 3; tr++) {
+            const int wantS = tries[tr][0], wantT = tries[tr][1];
+            if (tr && wantS == tries[tr - 1][0] && wantT == tries[tr - 1][1]) continue;   // the same combination as the attempt before
             const VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                 (e->descriptorBindingUpdateUnusedWhilePending ? VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT : 0);
-            const VkDescriptorBindingFlags fl[3] = { bf, bf, bf };
+            const VkDescriptorBindingFlags fl[4] = { bf, bf, bf, bf };
             const VkShaderStageFlags st = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-            const VkDescriptorSetLayoutBinding b[3] = { { N48M3H_BIND_TEX, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS, st, NULL },
-                                                        { N48M3H_BIND_SMP, VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS, st, NULL },
-                                                        { N48M3H_BIND_STORAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS, st, NULL } };
+            VkDescriptorSetLayoutBinding b[4] = { { N48M3H_BIND_TEX, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS, st, NULL },
+                                                  { N48M3H_BIND_SMP, VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS, st, NULL } };
+            VkDescriptorPoolSize ps[4] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS }, { VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS } };
+            unsigned nb = 2;
+            if (wantS) { ps[nb] = (VkDescriptorPoolSize){ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS };
+                         b[nb++] = (VkDescriptorSetLayoutBinding){ N48M3H_BIND_STORAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS, st, NULL }; }
+            if (wantT) { ps[nb] = (VkDescriptorPoolSize){ VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, N48M3H_TEX_SLOTS };
+                         b[nb++] = (VkDescriptorSetLayoutBinding){ N48M3H_BIND_UTEXEL, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, N48M3H_TEX_SLOTS, st, NULL }; }
             const VkDescriptorSetLayoutBindingFlagsCreateInfo bfi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = nb, .pBindingFlags = fl };
             const VkDescriptorSetLayoutCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfi,
                 .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT, .bindingCount = nb, .pBindings = b };
             const VkDescriptorSetLayoutCreateInfo ec = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-            const VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS }, { VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS } };
             const VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
                 .maxSets = 1, .poolSizeCount = nb, .pPoolSizes = ps };
             VkDescriptorImageInfo *ii = calloc(N48M3H_TEX_SLOTS, sizeof *ii);
@@ -593,7 +646,16 @@ BOOL n48_m3_heap_ensure(id dev) {
                 VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = N48M3H_BIND_TEX, .descriptorCount = N48M3H_TEX_SLOTS,
                     .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii };
                 vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
-                if (nb == 3) {
+                if (wantT) {
+                    VkBufferView *tv = calloc(N48M3H_TEX_SLOTS, sizeof *tv);
+                    if (tv) {
+                        for (uint32_t i = 0; i < N48M3H_TEX_SLOTS; i++) tv[i] = N48M3H.dummyTexelView;
+                        const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = N48M3H_BIND_UTEXEL,
+                            .descriptorCount = N48M3H_TEX_SLOTS, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = tv };
+                        vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL); free(tv);
+                    }
+                }
+                if (wantS) {
                     for (uint32_t i = 0; i < N48M3H_TEX_SLOTS; i++) ii[i] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, N48M3H.dummyStorageView, VK_IMAGE_LAYOUT_GENERAL };
                     w.dstBinding = N48M3H_BIND_STORAGE; w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
@@ -603,8 +665,11 @@ BOOL n48_m3_heap_ensure(id dev) {
                 vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
                 N48M3H.layout = lay; N48M3H.empty = emp; N48M3H.pool = pool; N48M3H.set = set; N48M3H.dummyView = dv; N48M3H.dummySampler = dsm;
                 N48M3H.tex = (n48m3h_pub){ gt, N48M3H_TEX_SLOTS, 0 }; N48M3H.smp = (n48m3h_pub){ gs, N48M3H_SMP_SLOTS, 1 };
-                N48M3H.state = 1; N48M3H.storage = nb == 3;
+                N48M3H.state = 1; N48M3H.storage = wantS ? YES : NO; N48M3H.texel = wantT ? YES : NO;
+                if (!wantS && !N48M3H.storageReason) N48M3H.storageReason = "heap binding 2 layout/pool/set allocation failed; sampled heap retained";
+                if (!wantT && !N48M3H.texelReason) N48M3H.texelReason = "heap binding 3 layout/pool/set allocation failed";
                 N48LOG("Metal 3 heap binding 2: %s", N48M3H.storage ? "ready (storage images, GENERAL)" : N48M3H.storageReason);
+                N48LOG("Metal 3 heap binding 3: %s", N48M3H.texel ? "ready (uniform texel buffers, Metal 295)" : N48M3H.texelReason);
                 N48LOG("Metal 3 heap: ready (set %u: %u texture slots, %u sampler slots, update-unused-while-pending %u)", N48M3H_SET, N48M3H_TEX_SLOTS, N48M3H_SMP_SLOTS,
                        e->descriptorBindingUpdateUnusedWhilePending);
             } else {
@@ -613,11 +678,10 @@ BOOL n48_m3_heap_ensure(id dev) {
                 if (emp) vkDestroyDescriptorSetLayout(N48R.dev, emp, NULL);
                 if (lay) vkDestroyDescriptorSetLayout(N48R.dev, lay, NULL);
                 free(gt); free(gs);
-                if (nb == 3) N48M3H.storageReason = "heap binding 2 layout/pool/set allocation failed; sampled heap retained";
             }
             free(ii);
             if (N48M3H.state == 1) break;
-            } // try three bindings, then two
+            } // try (storage, texel), (storage), (neither)
         }
     }
     const BOOL ok = N48M3H.state == 1;
@@ -648,6 +712,15 @@ uint64_t n48_m3_heap_publish(id obj, uint64_t handle, int sampler) {
             }
             if (!sampler) [(N48Texture *)obj n48M3Published:handle];
             n48m3h_pub_set(p, handle);
+        } else if (!sampler && N48M3H.texel && [(N48Texture *)obj n48GLBufferView]) {
+            // Metal 295: a texture buffer has no image view; its buffer view goes to heap binding 3 at the same slot (binding 0 keeps the dummy).
+            const VkBufferView tv = [(N48Texture *)obj n48GLBufferView];
+            const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = N48M3H.set, .dstBinding = N48M3H_BIND_UTEXEL,
+                .dstArrayElement = n48m3h_slot(handle, 0), .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = &tv };
+            vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL);
+            N48_ONCE("Metal 295: a texture buffer's resource ID is served from heap binding 3");
+            [(N48Texture *)obj n48M3Published:handle];
+            n48m3h_pub_set(p, handle);
         }
     }
     pthread_mutex_unlock(&N48M3H.mu);
@@ -666,6 +739,12 @@ void n48_m3_heap_retire(uint64_t handle, int sampler) {
             const VkDescriptorImageInfo si = { VK_NULL_HANDLE, N48M3H.dummyStorageView, VK_IMAGE_LAYOUT_GENERAL };
             VkWriteDescriptorSet sw = w; sw.dstBinding = N48M3H_BIND_STORAGE; sw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; sw.pImageInfo = &si;
             vkUpdateDescriptorSets(N48R.dev, 1, &sw, 0, NULL);
+        }
+        if (!sampler && N48M3H.texel) {   // Metal 295
+            const VkBufferView tv = N48M3H.dummyTexelView;
+            const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = N48M3H.set, .dstBinding = N48M3H_BIND_UTEXEL,
+                .dstArrayElement = n48m3h_slot(handle, 0), .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = &tv };
+            vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL);
         }
     }
     pthread_mutex_unlock(&N48M3H.mu);
@@ -744,9 +823,9 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
         if (err) *err = n48_err(62, [NSString stringWithFormat:@"compute function '%@': spvcache has no .meta.json with kernel_dispatch/local_size (run add-air.py)", fname]); return nil; }
     id kd = meta[@"kernel_dispatch"];
     if ([kd isEqual:@"Workgroups"]) _mode = 0;
-    else if ([kd isKindOfClass:[NSDictionary class]] && kd[@"ThreadsDynamic"]) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
+    else if ([kd isKindOfClass:[NSDictionary class]] && [kd[@"ThreadsDynamic"] isKindOfClass:[NSDictionary class]] && (kd[@"ThreadsDynamic"][@"offset"] == nil || [kd[@"ThreadsDynamic"][@"offset"] isKindOfClass:[NSNumber class]])) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
-    for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
+    for (int i = 0; i < 3; i++) { id ls_ = meta[@"local_size"][i]; _local[i] = [ls_ isKindOfClass:[NSNumber class]] ? (uint32_t)[ls_ unsignedIntValue] : 1u; }
     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
         BOOL ok212 = YES, ok213 = YES; uint32_t n212 = 0, t212 = 0, wr213 = 0;
         for (NSDictionary *b_ in meta[@"bindings"]) {
@@ -767,6 +846,7 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
         _sinMask |= 1u << a_; _sinKind[a_] = ([tn hasPrefix:@"uint"] || [tn hasPrefix:@"ushort"] || [tn hasPrefix:@"uchar"]) ? 'u' : ([tn hasPrefix:@"int"] || [tn hasPrefix:@"short"] || [tn hasPrefix:@"char"]) ? 'i' : 'f';
     }
     N48sRefl *r = calloc(1, sizeof *r); N48sMod m = {0}; char why[256] = "";
+    if (!r) { if (err) *err = n48_err(64, @"no memory for the SPIR-V reflection"); return nil; }
     if (n48s_parse(spv.bytes, spv.length / 4, &m, why, sizeof why) || !m.has_ep || m.ep_model != 5 || n48s_reflect(&m, 2, r)) {
         if (err) *err = n48_err(64, [NSString stringWithFormat:@"kernel SPIR-V reflection: %s", why[0] ? why : r->why[0] ? r->why : "no/wrong entry point"]); n48s_free(&m); free(r); return nil; }
     strlcpy(_ep, m.ep_name, sizeof _ep); n48s_free(&m);

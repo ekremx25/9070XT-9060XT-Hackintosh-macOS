@@ -44,6 +44,7 @@ struct Plan {
     bool dcf750 = false;   // E2 opt-in: DCF may read 750000 (PMFW rounding of the 720 floor)
     bool roundedDisplay = false; // accept only observed 720/750 MHz, separately per domain
     bool noSecondary = false;    // roadmap-4k160 852 (H2): no second display: hdmiMask must be 0 (otherwise exactly one HDMI pipe)
+    uint32_t floorMhz = 0;       // 0 = legacy 720 MHz; explicit Tier 2 opt-in: 750 or 782 MHz
 };
 struct Write { bool attempted = false, ack = false, complete = false; uint32_t rawReply = 0; };
 struct Io {
@@ -83,12 +84,17 @@ inline bool valid(const Io &i) {
     return i.guard && i.now && i.snapshot && i.floor && i.dto && i.measured60_165 && i.retainFault;
 }
 inline unsigned bits(uint32_t x) { unsigned n = 0; for (; x; x &= x - 1) ++n; return n; }
+inline uint32_t floorTargetKHz(uint32_t floorMhz) {
+    return floorMhz == 782u ? 782608u : floorMhz == 750u ? 750000u : 720000u;
+}
 inline bool valid(const Plan &p) {
+    if (p.floorMhz != 0u && p.floorMhz != 720u && p.floorMhz != 750u && p.floorMhz != 782u) return false;
+    const uint32_t maxReq = floorTargetKHz(p.floorMhz);
     if (!p.ownerMask || (p.ownerMask & ~15u) || bits(p.mainMask) != 2 || (p.noSecondary ? p.hdmiMask != 0u : bits(p.hdmiMask) != 1) ||
         (p.mainMask & p.hdmiMask) || ((p.mainMask | p.hdmiMask) & ~p.ownerMask)) return false;
     for (unsigned n = 0; n < Pipes; ++n) {
         const uint32_t bit = 1u << n, r = p.requiredKHz[n];
-        if (r && (!(p.ownerMask & bit) || r < 1000 || r > 720000)) return false;
+        if (r && (!(p.ownerMask & bit) || r < 1000 || r > maxReq)) return false;
         if ((p.mainMask & bit) && r < 705882) return false;
         if ((p.hdmiMask & bit) && r < 392470) return false;
     }
@@ -98,7 +104,18 @@ inline bool valid(const Plan &p) {
 // 620689 kHz (DID 29), exactly as it rounds 720 to 750 (DID 24). Either value is
 // an accepted "returned" floor; both are >= the boot 600000 kHz (DID 30).
 inline bool restKHz(uint32_t k){return k==600000||k==620689;}
-inline uint32_t gridDid(uint32_t k){return k==600000?30u:k==620689?29u:k==720000?25u:24u;}
+inline bool gridKHz(uint32_t k){return restKHz(k)||k==720000||k==750000||k==782608||k==818181;}
+inline uint32_t gridDid(uint32_t k){return k==600000?30u:k==620689?29u:k==720000?25u:k==750000?24u:k==782608?23u:k==818181?22u:0u;}
+inline bool floorActualOk(uint32_t mhz,uint32_t actual){
+    if(mhz==600u)return restKHz(actual);
+    if(mhz==720u)return actual==720000u||actual==750000u;
+    if(mhz==750u)return actual==750000u||actual==782608u;
+    if(mhz==782u)return actual==782608u||actual==818181u;
+    return false;
+}
+inline bool floorRoundedUp(uint32_t mhz,uint32_t actual){
+    return (mhz==720u&&actual==750000u)||(mhz==750u&&actual==782608u)||(mhz==782u&&actual==818181u);
+}
 // VCN50-BEGIN
 inline bool clocks(const Snapshot &s, uint32_t disp, uint32_t dpp, bool dcf750 = false, bool vcnWindow = false) {
 #if 0
@@ -110,7 +127,7 @@ inline bool clocks(const Snapshot &s, uint32_t disp, uint32_t dpp, bool dcf750 =
     const auto &c = s.clock;
     return c.ok && c.dentAgree && c.chgDone && c.vcoKhz == 4500000 &&
         c.dispKhz == disp && c.dppKhz == dpp &&
-        (restKHz(disp)||disp==720000||disp==750000) && (restKHz(dpp)||dpp==720000||dpp==750000) &&
+        gridKHz(disp) && gridKHz(dpp) &&
         c.dispDid == gridDid(disp) && c.dppDid == gridDid(dpp) &&
         s.dprefKHz == 720000 && s.dtbKHz == 720000 &&
 // VCN50-BEGIN
@@ -129,7 +146,7 @@ inline bool retainedClocks(const Snapshot&s,uint32_t disp,uint32_t dpp,uint32_t 
  const auto&c=s.clock;
  return c.ok&&c.dentAgree&&c.chgDone&&c.vcoKhz==4500000&&
   c.dispKhz==disp&&c.dppKhz==dpp&&
-  (restKHz(disp)||disp==720000||disp==750000)&&(restKHz(dpp)||dpp==720000||dpp==750000)&&
+  gridKHz(disp)&&gridKHz(dpp)&&
   c.dispDid==gridDid(disp)&&c.dppDid==gridDid(dpp)&&s.dprefKHz==720000&&s.dtbKHz==720000&&
   n48vcn56::khz(s.dcfKHz,steady,window);
 }
@@ -144,6 +161,13 @@ class Controller {
     // roadmap-4k160 827 (D1b-2): the rest clocks a raise starts from. 600000 at boot; a completed return leaves what PMFW gave for
     // the 600 MHz floor (600000 or 620689, restKHz) and the next raise of the same boot must start from exactly that.
     uint32_t baseDispKHz=600000,baseDppKHz=600000;
+    // Option 4, stage 6 (the 4K as the second display beside a foreign main display): the boot's clock floors are ANOTHER owner's
+    // raised floors (720000 / 750000, navi48_foreign_clock.inc), kept for the whole boot because the second display's 4K60 needs them.
+    // They are this controller's rest clocks then: a raise starts from them (its two floor messages ask for what is already there),
+    // and a return / cancellation restores the DTOs only and never lowers a floor (the DTO ratios of the running displays were made
+    // against that reference: the 600 MHz floors would underclock them). Set once, by boot_rebase_external, before any raise.
+    bool extFloor=false;
+    bool rest(uint32_t k) const { return restKHz(k) || (extFloor && (k==720000||k==750000)); }
     // (S3 resume) after a system sleep the card starts cold and no UEFI/VBIOS display init runs: DENTIST_DISPCLK_CNTL keeps its
     // reset dividers (0.1.61: 0x64190064) while the DFS dividers PMFW gave read 0x1e/0x1e (600 MHz). At boot the UEFI init had written
     // DENTIST to match; PMFW rewrites it with every DFS change (boot log: 0x1e7f1e1e -> 0x1e1f1818 -> 0x18791818 on the 720/750 raise).
@@ -253,14 +277,14 @@ class Controller {
         const uint32_t nextDpp=domain==Domain::Dpp?actual:dppKHz;
         // The reply is kHz on this IF33 firmware. It must agree with BOTH
         // DFS/DENTIST reads; neither a response nor a target substitutes for it.
-        if((mhz==600?!restKHz(actual):(actual!=720000&&actual!=750000))||
+        if(!floorActualOk(mhz,actual)||
            w.rawReply!=actual||!restClocks(s,nextDisp,nextDpp,dcf750)||s.knownMask!=15||
            s.enabledMask!=expected.enabledMask)return fail(Fault::Snapshot);
         for(unsigned n=0;n<Pipes;n++)if(s.dto[n]!=expected.dto[n])return fail(Fault::Snapshot);
         dispKHz=nextDisp;dppKHz=nextDpp;prefixKnown=true;dentSeen(s);
         if(result.state==State::Raising){
             if(domain==Domain::Disp)result.raisedDispKHz=actual;else result.raisedDppKHz=actual;
-            if(actual==750000&&!activePlan.roundedDisplay)return fail(Fault::Snapshot,true);
+            if(floorRoundedUp(mhz,actual)&&!activePlan.roundedDisplay)return fail(Fault::Snapshot,true);
         }
         return true;
     }
@@ -299,12 +323,13 @@ class Controller {
         // Restore the original ratios while the reference is still high.
         // Lowering DPP first with the new smaller ratios could underclock HDMI.
         for(unsigned n=0;n<Pipes;n++)if(!setDto(n,saved.dto[n]))return false;
-        if(!restKHz(dppKHz)&&!setFloor(Domain::Dpp,600))return false;
-        if(!restKHz(dispKHz)&&!setFloor(Domain::Disp,600))return false;
+        const uint32_t restMhz=extFloor?720u:600u;
+        if(!rest(dppKHz)&&!setFloor(Domain::Dpp,restMhz))return false;
+        if(!rest(dispKHz)&&!setFloor(Domain::Disp,restMhz))return false;
         result.restDispKHz=dispKHz;result.restDppKHz=dppKHz;
         return rested();
     }
-    bool rested(){return restKHz(dispKHz)&&restKHz(dppKHz)&&check(dispKHz,dppKHz);}
+    bool rested(){return rest(dispKHz)&&rest(dppKHz)&&check(dispKHz,dppKHz);}
     bool measured() {
         if (!alive()) return false;
         const bool ok = io.measured60_165(io.ctx, lease, end);
@@ -318,7 +343,7 @@ public:
     // raise's base. Nothing is sent or written here. A cancelled, faulted, held or fresh controller is never re-armed.
     bool rearm_after_restored() {
         if (result.state != State::Restored || result.first != Fault::None || result.cancelAttempted ||
-            !restKHz(result.restDispKHz) || !restKHz(result.restDppKHz) ||
+            !rest(result.restDispKHz) || !rest(result.restDppKHz) ||
             dispKHz != result.restDispKHz || dppKHz != result.restDppKHz) return false;
         baseDispKHz = result.restDispKHz; baseDppKHz = result.restDppKHz;
         result = Report{}; saved = Snapshot{}; expected = Snapshot{};
@@ -327,13 +352,17 @@ public:
         return true;
     }
     // (S3 resume) after a system sleep PMFW starts again and the rest clocks are whatever it gave then (0.1.59: the round's
-    // raise refused its first snapshot against the pre-sleep base). Only from Restored (the return before the sleep completed), only to
-    // a known rest clock; the next rearm_after_restored then starts the raise from exactly these. The VCN57 DCF record follows the
-    // DCF policy acquired again after the resume.
+    // raise refused its first snapshot against the pre-sleep base). Accepts Restored (return before sleep completed) or Fresh
+    // (sleep before the first round), and any rest clock valid for this boot (600/620.689 MHz, or 720/750 MHz when external
+    // floors are active). The VCN57 DCF record follows the DCF policy acquired again after the resume.
     bool s3_rebase(const Snapshot &now) {
-        if (result.state != State::Restored || result.first != Fault::None || !now.clock.ok ||
-            !restKHz(now.clock.dispKhz) || !restKHz(now.clock.dppKhz)) return false;
-        result.restDispKHz = now.clock.dispKhz; result.restDppKHz = now.clock.dppKhz;
+        if ((result.state != State::Restored && result.state != State::Fresh) || result.first != Fault::None ||
+            !now.clock.ok || !rest(now.clock.dispKhz) || !rest(now.clock.dppKhz)) return false;
+        if (result.state == State::Restored) {
+            result.restDispKHz = now.clock.dispKhz; result.restDppKHz = now.clock.dppKhz;
+        } else {
+            baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz;
+        }
         dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
         s3ColdDentist = !now.clock.dentAgree && now.clock.chgDone;
         coldDispW = now.dentist & 0x7Fu; coldDppW = (now.dentist >> 24) & 0x7Fu;
@@ -341,6 +370,25 @@ public:
             __atomic_store_n(&vcn57DcfKHz, now.dcfKHz, __ATOMIC_RELEASE);
         return true;
     }
+    // Role swap (a boot whose 4K this driver lit, Navi48Bringup roleswap): PMFW answered the 600 MHz floors with 600000 or 620689 like
+    // after a resume; the first raise of the boot starts from what it gave. Only before any raise (Fresh), only the two rest values.
+    bool boot_rebase(const Snapshot &now) {
+        if (result.state != State::Fresh || !now.clock.ok || !now.clock.dentAgree || !restKHz(now.clock.dispKhz) || !restKHz(now.clock.dppKhz)) return false;
+        baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz; dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
+        return true;
+    }
+    // Stage 6: the external floors as the base (see extFloor). Only before any raise, only the two raised values, both domains raised.
+    // The snapshot must already pass the raise's own first-snapshot rule (clocks(): PLL, both dividers on the grid, DENTIST agreeing,
+    // DPREF / DTB 720000, the DCF rule; every DTO readable): what a raise would refuse after the mark is refused here, at boot.
+    bool boot_rebase_external(const Snapshot &now, bool dcf750Plan) {
+        const auto raised = [](uint32_t k) { return k == 720000 || k == 750000; };
+        if (result.state != State::Fresh || extFloor || !raised(now.clock.dispKhz) || !raised(now.clock.dppKhz) ||
+            !clocks(now, now.clock.dispKhz, now.clock.dppKhz, dcf750Plan) || now.knownMask != 15) return false;
+        baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz; dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
+        extFloor = true; return true;
+    }
+    bool external_floor() const { return extFloor; }
+    bool rest_ok(uint32_t k) const { return rest(k); }
     bool s3_cold_dentist() const { return s3ColdDentist; }
     const Snapshot &last_read(uint32_t *ok) const { if (ok) *ok = lastReadOk; return lastRead; }
     uint32_t cold_disp_w() const { return coldDispW; }
@@ -441,8 +489,8 @@ public:
     // This ONLY tightens the captured snapshot, and never learns a new value.
     bool begin_vcn57(const Snapshot&s,const Lease&l) {
         if(l.token!=lease.token||l.generation!=lease.generation||l.epoch!=lease.epoch||
-           !activePlan.dcf750||!activePlan.noSecondary||activePlan.ownerMask!=11u||
-           !n48vcn57::steady(n48vcn57::did(s.dcfKHz),true)||
+           !activePlan.noSecondary||(activePlan.ownerMask!=11u&&activePlan.ownerMask!=9u)||
+           !n48vcn57::steady(n48vcn57::did(s.dcfKHz),activePlan.dcf750)||
            !accepts_retained_snapshot(s,n48vcn57::did(s.dcfKHz),false)||
            (held_dcf57()?s.dcfKHz!=held_dcf57():s.dcfKHz!=expected.dcfKHz))return false;
         __atomic_store_n(&vcn57DcfKHz,s.dcfKHz,__ATOMIC_RELEASE);return true;
@@ -476,8 +524,12 @@ public:
         expected = saved;
         prefixKnown=true;
         targetEnabledMask = saved.enabledMask | plan.mainMask;
-        if(!planDtos(720000))return false; // validate all pipe ratios before writing
-        if (!setFloor(Domain::Disp,720) || !setFloor(Domain::Dpp,720)) return false;
+        const uint32_t reqMhz=plan.floorMhz?plan.floorMhz:720u;
+        const uint32_t reqKHz=floorTargetKHz(reqMhz);
+        const uint32_t planRef=(extFloor&&baseDppKHz>reqKHz)?baseDppKHz:reqKHz;
+        // validate all pipe ratios before writing; from external floors the reference can stay or rise
+        if(!planDtos(planRef))return false;
+        if (!setFloor(Domain::Disp,reqMhz) || !setFloor(Domain::Dpp,reqMhz)) return false;
         if(!planDtos(dppKHz))return false; // use the measured DPP reference, not DISP
         for (unsigned n = 0; n < Pipes; ++n)
             if (!setDto(n, planned[n])) return false;

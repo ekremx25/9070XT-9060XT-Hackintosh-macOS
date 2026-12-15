@@ -142,6 +142,9 @@ bool scanDpHoldBegin(uint32_t generation, uint32_t leaseToken, bool *pendingOnly
 bool scanDpHoldMarkMutation(uint32_t generation);
 bool scanDpHoldHealthy(uint32_t generation);
 uint32_t coldLightRun(uint32_t level, char *note, size_t cap);   // Navi48_coldlight.inc (levels 3..5 of the cold light)
+uint32_t roleSwapClocks(char *note, size_t cap);
+void roleSwapRoundPrep();
+uint32_t roleSwapLight(uint32_t from, uint32_t to, char *note, size_t cap);   // navi48_coldlight.inc: role swap stage 1 (NVRAM navi48-roleswap=1)
 uint32_t coldLightGoldenRetake();   // Golden copies again after the cold light (navi48_dcn.cpp); bit 0 timing, bit 1 mode trial
 // Kernel-only proof that both frozen ODM halves fetch the private snapshot.
 // pitch is bytes; this does not resume the main producer or perform a flip.
@@ -362,6 +365,13 @@ bool dp2SetConnector(uint32_t real);
 // 869 (S3b): the second display's run-time mode table (built from its EDID with the display model when the link comes up)
 bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out);
 bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id);
+// Option 4 (4b): the 4K's 120 / 144 / 160 Hz rows of the second display (navi48_dp2_engine_rows.inc). Inert unless dp2EngineTarget().
+bool dp2EngineTarget();
+uint32_t dp2EngineViewBoot(uint32_t port);   // stage 5: the native boot turns the engine's view on (0 = on)
+void dp2EngineSetMaxHz(uint32_t hz);         // the second display's own top rate (its EDID): engine rows above it are not listed
+bool dp2EngineRow(const struct N48DispSnap *s, uint32_t k, struct N48DispMode4 *out);
+int dp2EngineSetMode(const struct N48DispSnap *s, uint32_t mode, uint32_t *now);   // -1 = not the engine's: the old path decides
+bool dp2EngineModeState(uint32_t *now, uint32_t *flags);                           // false = not the engine's
 uint64_t dp2PixHzForRaster(uint32_t hTot, uint32_t vTot);   // 0 = no mode with these totals
 uint32_t dp2Connector();
 void dp2SwapForget();   // 876 (live swap): the user chose a mode: nothing is restored over it later
@@ -393,7 +403,7 @@ uint32_t s3DcnRestorePipe0();
 uint32_t s3DcnRestoreCursor0(char *note, size_t cap);
 void s3RoundCapture();                      // Before the sleep (working 60 Hz): power-domain configs + boot-proof registers
 uint32_t s3RoundPrep(char *note, size_t cap);
-uint32_t s3PolicyReacquire(char *note, size_t cap);   // Memory hold + DCF policy again on the new SMU epoch   // 0.1.52: after the resume: those + the round's saved 60 Hz words written back
+uint32_t s3PolicyReacquire(char *note, size_t cap, bool restFloorsDone = false);   // Memory hold + DCF policy again on the new SMU epoch
 uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // The second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
 uint32_t thermalMonitorRead(struct ::Navi48ThermalReading *out);   // roadmap-4k160 885 (selector 35): one temperature / fan reading, read-only
 uint32_t foreignClockRun(bool second, char *text, uint32_t cap);   // 880: the 720 MHz clock floor beside a foreign main (native boot only)
@@ -414,6 +424,7 @@ void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // The nub: macOS sel
 bool dp2VrrWanted();
 void dp2HdrWant(bool on, const uint8_t *sdp);   // The nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
 bool dp2HdrWanted();
+void dp2HotplugStart();              // Declared here for single-display boot arming (navi48_dp2_hotplug.inc)
 void dp2HotplugPause(bool paused);   // Declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // (global monitor modes, Navi48MainRates.h) the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
@@ -423,6 +434,20 @@ bool mainRateBusy();
 // (HDR on a foreign main monitor) true = no rate change of the foreign main display runs and no sleep holds it. bpc = the depth its
 // DisplayPort stream runs at NOW (0 = not understood); onePipe = its rate list is ready (the firmware's mode scans on one pipe).
 bool mainHdrLook(uint32_t *bpc, bool *onePipe);
+// Generic 4K high-refresh DP 1.4 + DSC 1.2 + ODM 2:1 engine (behind boot-arg navi48-dp4k=1|2; default 0 = off).
+uint32_t dp4kLevel();
+bool dp4kActive();
+bool dp4kPromoted();
+bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len);
+bool dp4kOtgActive4k();
+uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap);
+uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays);
+bool dp4kS3Ready();
+bool dp4kS3NeedClocks(uint32_t &needDispKhz, uint32_t &needDppKhz);
+bool dp4kS3LiveClocks(uint32_t &liveDispKhz, uint32_t &liveDppKhz);
+uint32_t dp4kS3PreLightClocks(bool &restFloorsDone, bool &policyDone, char *pnote, size_t pnoteCap);
+void dp4kS3ResetWake();
+uint32_t dp4kS3ColdLight(char *note, size_t cap);
 // roadmap-4k160 D4: DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
 // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.
@@ -447,10 +472,17 @@ uint32_t hdmiPreholdAdoptable();                 // CPU-only; published token if
 void hdmiPreholdRetire();                        // sticky: no later adoption this boot
 uint32_t hdmiLeaseBeginForTrial(bool *adopted);  // adopt the hold token instead of reserving
 bool hdmiLeaseEndAdopted(uint32_t token, bool verified, bool mutationAttempted);
+bool dpHdrPendingSdrWhilePq(uint32_t slot, bool flag10);
+void zeroConsoleIfGraphical(uint64_t vramStart);
+bool shutdownBlankDisplays(const char *why, bool powerOff);
 
 }  // namespace n48dcn
 
-namespace n48dcn { int auxOwnerPhase(IOService *, void *, void *); }
+namespace n48dcn {
+int auxOwnerPhase(IOService *, void *, void *);
+int dpCoordPhase(IOService *, void *, void *);
+void dpWantKick();
+}
 
 #endif /* Navi48Dcn_hpp */
 

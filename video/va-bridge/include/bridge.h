@@ -48,13 +48,18 @@ struct n48_nv12_view {
     size_t bytes, y_offset, uv_offset, y_pitch, uv_pitch;
     uint32_t width, height;
 };
+#define N48_PIXFMT_420V UINT32_C(0x34323076) /* '420v': 8-bit NV12 video range */
+#define N48_PIXFMT_420F UINT32_C(0x34323066) /* '420f': 8-bit NV12 full range */
+#define N48_PIXFMT_X420 UINT32_C(0x78343230) /* 'x420': 10-bit P010 video range */
+#define N48_PIXFMT_XF20 UINT32_C(0x78663230) /* 'xf20': 10-bit P010 full range */
 int n48_nv12_valid(const struct n48_nv12_view *);
 int n48_nv12_copy(const struct n48_nv12_view *dst,
                   const struct n48_nv12_view *src);
+void n48_nv12_clear_neutral(const struct n48_nv12_view *dst, uint32_t pixel_format);
 
 enum n48_result {
     N48_OK = 0, N48_ERROR = -1, N48_ARGUMENT = -2, N48_BUSY = -3,
-    N48_UNSUPPORTED = -4, N48_DEAD = -5
+    N48_UNSUPPORTED = -4, N48_DEAD = -5, N48_RESOURCES = -6
 };
 struct n48_completion { uint64_t fence, cookie; int32_t poc; };
 struct n48_bridge;
@@ -100,12 +105,46 @@ uint32_t n48_bridge_service_flags(const struct n48_bridge *);
 /* Creates the VP9 kernel session NOW (decoder creation time): a kernel without VP9, a size outside the service or no
  * session left then fail the creation instead of the first picture. */
 int n48_bridge_start_vp9(struct n48_bridge *, uint32_t width, uint32_t height, int ten /* 0.5.7: profile 2 (a 10-bit output format) */);
-/* 0.4.5: is there room in the kernel decoder service for a session like `config` RIGHT NOW? Creates such a session and gives it
- * back at once (the connection stays). H.264 and HEVC sessions are made at the first picture (their buffering comes from the
- * parameter sets), and a refusal there cannot be turned into software decode any more: AppleGVA ignores it and hands out unwritten
- * (green) pictures. Asked while the decoder is being created, a refusal still makes VideoToolbox take its software decoder.
- * N48_OK = a session of this size was created and released; anything else = refuse the decoder. */
+/* Probe lease contract (0.5.14+):
+ * H.264 and HEVC sessions are normally opened at frame 1 (once SPS/PPS buffering is known), where a resource
+ * refusal can no longer fall back to software decode in AppleGVA (AppleGVA ignores it and hands out unwritten
+ * pictures). n48_bridge_probe() creates a matching kernel session during decoder creation so a resource shortage
+ * fails creation cleanly (letting VideoToolbox choose software decode), and parks that session in
+ * N48_LEASE_PARKED so frame 1 reuses it in place without a destroy/recreate VRAM race window.
+ *
+ * Lease bounds, active expiration, and repeat-probe policy:
+ * - Default TTL: N48_PROBE_LEASE_TTL_NS (2 s) measured from probe creation (probe_origin_ns).
+ * - Hard maximum residency cap: N48_PROBE_LEASE_MAX_NS (2 s). Any configured TTL above N48_PROBE_LEASE_MAX_NS
+ *   is clamped to N48_PROBE_LEASE_MAX_NS; ttl_ns == 0 requests immediate creation-then-release (no parked lease).
+ * - Active expiration: a lifecycle-managed monotonic background timer wakes at the earliest parked deadline
+ *   (0% CPU when idle; scheduling tolerance <= N48_PROBE_LEASE_TOLERANCE_NS = 100 ms under normal scheduling)
+ *   and tears down expired parked sessions and their BOs exact-once even if the bridge receives zero further calls.
+ * - Repeat probes: repeated n48_bridge_probe() calls for the same unexpired config reuse the parked lease and
+ *   NEVER extend probe_deadline_ns beyond probe_origin_ns + min(ttl_ns, N48_PROBE_LEASE_MAX_NS). A probe for a
+ *   different config or after expiry destroys the old parked session first and opens a fresh bounded lease.
+ * - Promotion & teardown: frame 1 / start_vp9 / start_av1 with a matching unexpired config promotes the lease to
+ *   N48_LEASE_ACTIVE_PLAYBACK (immune to timer reaping). A mismatched config or expired lease is destroyed and
+ *   replaced cleanly. n48_bridge_free() drains any in-flight reaper before freeing the bridge.
+ * - Return value: N48_OK = matching session created (parked for <= min(ttl_ns, 2 s), or released immediately if
+ *   ttl_ns == 0); N48_RESOURCES / error = refuse the decoder. */
+#define N48_PROBE_LEASE_TTL_NS       UINT64_C(2000000000) /* 2 s default bounded probe -> frame 1 lease TTL */
+#define N48_PROBE_LEASE_MAX_NS       UINT64_C(2000000000) /* 2 s hard maximum residency cap (never extended) */
+#define N48_PROBE_LEASE_TOLERANCE_NS UINT64_C(100000000)  /* 100 ms active timer scheduling tolerance */
+enum n48_lease_state {
+    N48_LEASE_NONE = 0,
+    N48_LEASE_PARKED = 1,
+    N48_LEASE_ACTIVE_PLAYBACK = 2,
+    N48_LEASE_REAPING = 3,
+    N48_LEASE_CLOSED = 4
+};
 int n48_bridge_probe(struct n48_bridge *, const struct n48v_create *config);
+uint32_t n48_bridge_out_mask(const struct n48_bridge *);
+uint32_t n48_bridge_last_reason(const struct n48_bridge *);
+int n48_bridge_has_probe_lease(const struct n48_bridge *);
+enum n48_lease_state n48_bridge_lease_state(const struct n48_bridge *);
+unsigned n48_bridge_poll_expired_leases(void);
+void n48_bridge_set_probe_clock(struct n48_bridge *, uint64_t (*clock_ns)(void *), void *opaque, uint64_t ttl_ns);
+void n48_bridge_invalidate_view(struct n48_bridge *);
 /* Caller must exclude destruction from all other calls, as with free(). */
 int n48_bridge_free(struct n48_bridge *);
 struct n48_h264 *n48_bridge_parser(struct n48_bridge *);

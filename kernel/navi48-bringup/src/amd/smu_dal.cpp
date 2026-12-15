@@ -23,6 +23,7 @@
 
 #include "smu_dal.h"
 #include "smu_dp_thermal_api.h"
+#include "smu_live_telemetry_api.h"
 #include "smu_dal_pure.h"
 #include "smu_dp_clock.h"
 #include "smu_dp_shared_policy.h"
@@ -188,6 +189,22 @@ static bool owner_cas(uint32_t from, uint32_t to) { return __atomic_compare_exch
 // VCN43-BEGIN
 #include "vcn_runtime_dal.inc"
 // VCN43-END
+// Called with the VCN turn held. The normal VCN power bracket already owns
+// DAL. Otherwise claim idle DAL just for the duration of the TABLE5 copy.
+void dal_n44_sensors(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket,
+                     Navi48LiveTelemetry &out) {
+    SmuTrySeq sequence;
+    if (!sequence.held || smu_dp_policy_owned() || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE)) return;
+    const bool video = n48vcnrt::powerReserved();
+    if (video ? !vcnrtOwnerHeld() : !owner_cas(kOwnerIdle, kOwnerDal)) return;
+    struct Release {
+        bool acquired;
+        ~Release() { if (acquired) owner_cas(kOwnerDal, kOwnerIdle); }
+    } release{!video};
+    if (n48dcn::modeTrialBusy() || gDal.latch.stopped || smu_dp_policy_owned()) return;
+    smu_n44_sensors_locked(dev, ticket, out);
+}
+
 static n48n_scan_status gSt;             // file-scope: the stack stays small; used only while gDalOwner is 1
 static n48n_scan_query gQ;
 
@@ -229,7 +246,7 @@ static kern_return_t resp_to_rc(uint32_t resp) {
     }
 }
 
-namespace { static bool dp_shared_thermal_return(uint32_t token); }
+namespace { static bool dp_shared_thermal_return(uint32_t token); static bool dp_shared_thermal_return_param(uint32_t token,uint32_t param); }
 static n48fixed::State gDpFixedPolicy;
 static DeviceContext*gDpFixedDevice;
 static uint32_t gDpFixedSendingToken;
@@ -260,7 +277,8 @@ bool dal_display_clock_refresh(DeviceContext&dev,uint32_t token,const DisplayClo
     static uint32_t refreshAdmission=0;uint32_t fresh=0;
     if(!__atomic_compare_exchange_n(&refreshAdmission,&fresh,1u,false,
                                    __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
-    n48dpmem::BootTables prior{};
+    static n48dpmem::BootTables prior{};
+    memset(&prior, 0, sizeof(prior));
     if(!smu_boot_dpm_prepare_transition(dev)||!smu_boot_dpm_copy(dev,&prior))return false;
     dp_observe_memory_preflight(dev,prior,
         RREG32(dev,kRegResp)==kRespOk&&RREG32(dev,kPpsmcResp)==kRespOk);
@@ -292,7 +310,7 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
     const uint32_t dpMax6=dpTables?gDpMemory.disp.mhz[gDpMemory.disp.count-1]:0u;
     const uint32_t dpMax7=dpTables?gDpMemory.dpp.mhz[gDpMemory.dpp.count-1]:0u;
     const uint32_t clockShape=sharedSending?
-        n48sharedpolicy::allow(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables,gDpMemory.firmware,gDpMemory.driverIf):
+        n48sharedpolicy::allow(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables,gDpMemory.firmware,gDpMemory.driverIf,dal_dp4k_tier2_armed()):
         n48dpclock::allow_owned_step(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables);
     const uint32_t why = s3Rest ? (memoryOwner ? kRefMsg : kAllow) : memoryOwner&&dpToken!=memoryOwner ? kRefMsg : (thermalQuery||fixedSending) ? kAllow : memory ? (memoryAllowed?kAllow:kRefMsg) : dpToken ? (!dpOwned||diagnostic||!dpMessage||memoryOwner!=dpToken ? kRefMsg : clockShape)
         : diagnostic ? (n48dpm::allowed(dal_gated_level(), msg, param) ? kAllow : kRefMsg) : allow_check(dal_gated_level(), msg, param, gDal.max[0], gDal.max[1]);
@@ -309,7 +327,7 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
         msg == n48dpmem::Idle || msg == n48dpmem::AllowPstate) {
         const bool trial=dpOwned&&(sharedSending||fixedSending);
         const bool returning=sharedSending&&msg==kMsgSetHardMinByFreq&&
-            (param&65535u)==600u&&dp_shared_thermal_return(dpToken);
+            dp_shared_thermal_return_param(dpToken,param);
         if(!s3Rest&&(!trial||(!returning&&((!fixedSending&&!dp160_memory_transition_policy_ready(dev,dpToken))||!smu_dp_thermal_current(dev,dpToken))))){
             o->refuse = kRefMsg; o->rc = (uint32_t)kIOReturnNotReady;
             return (kern_return_t)o->rc;
@@ -388,7 +406,7 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
         o->refuse=kRefMsg;o->rc=(uint32_t)kIOReturnNotPermitted;return (kern_return_t)o->rc;
     }
     if(!s3Rest&&(msg==kMsgSetHardMinByFreq||msg==0xdu||msg==n48dpmem::Active||msg==n48dpmem::Idle||msg==n48dpmem::AllowPstate)&&
-       !(sharedSending&&msg==kMsgSetHardMinByFreq&&(param&65535u)==600u&&dp_shared_thermal_return(dpToken))&&
+       !(sharedSending&&msg==kMsgSetHardMinByFreq&&dp_shared_thermal_return_param(dpToken,param))&&
        ((!fixedSending&&!dp160_memory_transition_policy_ready(dev,dpToken))||!smu_dp_thermal_current(dev,dpToken))){
         o->refuse=kRefMsg;o->rc=(uint32_t)kIOReturnNotReady;return (kern_return_t)o->rc;
     }

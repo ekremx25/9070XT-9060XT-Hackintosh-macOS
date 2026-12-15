@@ -626,30 +626,37 @@ mes_set_hw_resources_1(DeviceContext &dev, GMCContext &gmc, MESContext &mes)
     //   coop_sch_shared_mc_addr      u64  @ 14 dw
     //   cleaner_shader_fence_mc_addr u64  @ 16 dw
     //   ... padding to 64 dw total.
-    // Natural alignment matches upstream union layout: compiler
-    // inserts 4-byte pads after `header` (to align api_status's u64
-    // fence_addr) and after `flags` (to align mes_debug_ctx_mc_addr).
-    // We sum: header 4 + auto-pad 4 + api_status 16 + _pad_after_status 4
-    // + auto-pad 4 (timestamp align) + timestamp 8 + flags 4
-    // + _pad_after_flags 4 + mes_debug_ctx_mc_addr 8 + size 4 + timeout 4
-    // + coop 8 + cleaner 8 = 80 bytes (= 20 dwords). Round to 64 dw:
-    // pad[44] adds 176 bytes → 256 total.
+    // Natural alignment matches upstream union MESAPI_SET_HW_RESOURCES_1
+    // (mes_v12_api_def.h:312-335) directly: the compiler inserts 4-byte pads
+    // after `header` (dw 1) and after `flags` (dw 9). Notice `api_status`
+    // occupies dw 2..5 (bytes 8..23), ending at byte 24 (dw 6), which is
+    // already 8-byte aligned — an extra manual pad after `api_status` previously
+    // shifted `mes_kiq_unmap_timeout` to dw 15 and `cleaner_shader_fence_mc_addr`
+    // to dw 18..19, leaving dw 16..17 at 0x0 and causing MES (GCVM CID 5) to
+    // read/write MC 0x0 on VMID 0 (STATUS_LO32 = 0x00040b52) during
+    // SET_HW_RESOURCES_1 and user-queue ADD_QUEUE!
     struct MES_SetHwResources1 {
-        MES_Header_Wire header;                       // dw  0
-        MES_API_Status  api_status;                   // dw  2..5 (auto-pad at dw 1)
-        uint32_t        _pad_after_status;            // dw  6
-        uint64_t        timestamp;                    // dw  8..9 (auto-pad at dw 7)
-        uint32_t        flags;                        // dw 10
-        uint32_t        _pad_after_flags;             // dw 11
-        uint64_t        mes_debug_ctx_mc_addr;        // dw 12..13
-        uint32_t        mes_debug_ctx_size;           // dw 14
-        uint32_t        mes_kiq_unmap_timeout;        // dw 15
-        uint64_t        coop_sch_shared_mc_addr;      // dw 16..17
-        uint64_t        cleaner_shader_fence_mc_addr; // dw 18..19
-        uint32_t        pad[44];                      // round to 64 dw
+        MES_Header_Wire header;                       // dw  0 (auto-pad at dw 1)
+        MES_API_Status  api_status;                   // dw  2..5
+        uint64_t        timestamp;                    // dw  6..7
+        uint32_t        flags;                        // dw  8 (auto-pad at dw 9)
+        uint64_t        mes_debug_ctx_mc_addr;        // dw 10..11
+        uint32_t        mes_debug_ctx_size;           // dw 12
+        uint32_t        mes_kiq_unmap_timeout;        // dw 13
+        uint64_t        coop_sch_shared_mc_addr;      // dw 14..15
+        uint64_t        cleaner_shader_fence_mc_addr; // dw 16..17
+        uint32_t        pad[46];                      // dw 18..63 (64 dw total)
     };
-    static_assert(sizeof(MES_SetHwResources1) == 64 * 4,
-                  "SetHwResources1 must be 64 dw");
+    static_assert(sizeof(MES_SetHwResources1) == 64 * 4 &&
+                  offsetof(MES_SetHwResources1, api_status) == 2 * 4 &&
+                  offsetof(MES_SetHwResources1, timestamp) == 6 * 4 &&
+                  offsetof(MES_SetHwResources1, flags) == 8 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_debug_ctx_mc_addr) == 10 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_debug_ctx_size) == 12 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_kiq_unmap_timeout) == 13 * 4 &&
+                  offsetof(MES_SetHwResources1, coop_sch_shared_mc_addr) == 14 * 4 &&
+                  offsetof(MES_SetHwResources1, cleaner_shader_fence_mc_addr) == 16 * 4,
+                  "SetHwResources1 must match upstream mes_v12_api_def.h dword offsets");
 
     MES_SetHwResources1 pkt;
     memset(&pkt, 0, sizeof(pkt));
@@ -1026,11 +1033,10 @@ mes_submit_pkt_locked(const DeviceContext &dev, MESContext &mes, MESPipe pipe,
     q[0] = mes_api_header(kMES_API_TYPE_SCHEDULER,
                           MESSchOp::QUERY_SCHEDULER_STATUS,
                           kMES_API_FRAME_DWORDS);
-    // status footprint also at the end of QUERY frame — upstream
-    // places it at the same offset as SET_HW_RSRC. We'll put it
-    // at dword 60 (16-byte aligned, 4 dwords) for simplicity.
+    // MESAPI__QUERY_MES_STATUS places MES_API_Status at byte 8 (dword 2),
+    // matching mes_query_sched_status below.
     auto *qst = reinterpret_cast<MES_API_Status *>(
-        reinterpret_cast<uint8_t *>(q) + 60u * 4u);
+        reinterpret_cast<uint8_t *>(q) + 2u * 4u);
     qst->fence_addr  = inst.wb_bus + 0xD0;
     qst->fence_value = fence_value;
 
@@ -1883,11 +1889,13 @@ static uint64_t gPokeTicks = 0, gPokeSent = 0, gPokeFailed = 0;
 // 901: what the tick has seen (plain counters: one thread writes them).
 static uint64_t gPokeSeen[(uint32_t)n48idlex::St::Count] = {};
 static uint64_t gPokeCpf80Sent = 0, gCpf80EndIdle = 0, gCpf80EndWork = 0, gCpf80EndStuck = 0, gPokeSentMark = 0;
-static uint32_t gCpf80Run = 0, gCpf80RunMax = 0, gCpf80Pokes = 0, gIdleRun = 0, gIdleRunMax = 0;
+static uint32_t gCpf80Run = 0, gCpf80RunMs = 0, gCpf80RunMsMax = 0, gCpf80Pokes = 0, gIdleRun = 0, gIdleRunMs = 0, gIdleRunMsMax = 0;
+static uint32_t gPokeLastTickMs = n48idlex::kPokeTickMs;
 static n48idlex::St gPokePrev = n48idlex::St::Other;
 // 902 (bit 9): the kick (its own thread call; counters written by that one thread, the request counter by the interrupt work loop)
 static thread_call_t gKickCall = nullptr;
-static volatile uint32_t gKickOn = 0;
+static volatile uint32_t gKickOn = 0, gKickPending = 0;
+static volatile uint64_t gKickLastRunNs = 0;
 static uint64_t gKickAsked = 0, gKickRuns = 0, gKickIdle = 0, gKickPoked = 0, gKickGaveUp = 0;
 
 // The busy boost (amd/n48_boost_pure.h). While application queues keep the GPU busy enough, the tick and the kick below skip
@@ -1950,11 +1958,14 @@ static bool idle_poke_send(const DeviceContext &dev)
 // 902 (bit 9): after an end-of-pipe interrupt. Reads only; the one write path is idle_poke_send (the same poke as the tick).
 static void idle_poke_kick_run(thread_call_param_t, thread_call_param_t)
 {
+    __atomic_store_n(&gKickPending, 0u, __ATOMIC_RELEASE);
     if (!__atomic_load_n(&gPokeOn, __ATOMIC_ACQUIRE) || !__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE) || gPokeDev == nullptr || gPokeMes == nullptr) return;
+    __atomic_store_n(&gKickLastRunNs, boost_now_ns(), __ATOMIC_RELEASE);
     const DeviceContext &dev = *gPokeDev;
     gKickRuns++;
-    const bool wsKick = idle_boost_active() && idle_boost_ws_waiting();   // 0.1.132
-    if (idle_boost_active() && !wsKick) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // Applications are working: the core stays "busy"
+    const bool boost = idle_boost_active();
+    const bool wsKick = boost && idle_boost_ws_waiting();   // 0.1.132
+    if (boost && !wsKick) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // Applications are working: the core stays "busy"
     auto rd = [&](uint32_t off) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 0, off)); };
     for (uint32_t look = 0; look < n48idlex::kKickLooks; look++) {
         if (look != 0u) IODelay(n48idlex::kKickAgainUs);
@@ -1975,8 +1986,13 @@ void idle_poke_kick()
     thread_call_t c = gKickCall;
     if (c == nullptr) return;
     gKickAsked++;
+    const bool boost = idle_boost_active();
+    const bool wsWaiting = idle_boost_ws_waiting();
+    if (boost && !wsWaiting) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }
+    if (__atomic_exchange_n(&gKickPending, 1u, __ATOMIC_ACQ_REL) != 0u) return;
+    const uint32_t delayUs = n48idlex::kick_delay_us(boost_now_ns(), __atomic_load_n(&gKickLastRunNs, __ATOMIC_ACQUIRE), wsWaiting);
     uint64_t deadline = 0;
-    clock_interval_to_deadline(0, kMicrosecondScale, &deadline);      // now (thread_call_enter is not among this kext's imports)
+    clock_interval_to_deadline(delayUs, kMicrosecondScale, &deadline);      // 0 us immediate or trailing coalesce
     thread_call_enter_delayed(c, deadline);
 }
 
@@ -1995,13 +2011,14 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
     if (gPokePrev == n48idlex::St::Cpf80 && st != n48idlex::St::Cpf80) {
         if (st == n48idlex::St::Idle) gCpf80EndIdle++; else if (st == n48idlex::St::Stuck88) gCpf80EndStuck++; else gCpf80EndWork++;
     }
-    if (st == n48idlex::St::Cpf80) { if (++gCpf80Run > gCpf80RunMax) gCpf80RunMax = gCpf80Run; } else { gCpf80Run = 0; gCpf80Pokes = 0; }
-    if (st == n48idlex::St::Idle) { if (++gIdleRun > gIdleRunMax) gIdleRunMax = gIdleRun; } else gIdleRun = 0;
+    if (st == n48idlex::St::Cpf80) { gCpf80Run++; gCpf80RunMs += gPokeLastTickMs; if (gCpf80RunMs > gCpf80RunMsMax) gCpf80RunMsMax = gCpf80RunMs; } else { gCpf80Run = 0; gCpf80RunMs = 0; gCpf80Pokes = 0; }
+    if (st == n48idlex::St::Idle) { gIdleRun++; gIdleRunMs += gPokeLastTickMs; if (gIdleRunMs > gIdleRunMsMax) gIdleRunMsMax = gIdleRunMs; } else { gIdleRun = 0; gIdleRunMs = 0; }
     gPokePrev = st;
     const bool boost = idle_boost_active();   // No poke while applications keep the GPU busy
+    const bool wsWaiting = boost && idle_boost_ws_waiting();
     if (boost) {
         if (st == n48idlex::St::Stuck88) {
-            if (idle_boost_ws_waiting()) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
+            if (wsWaiting) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
             else (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
         }
     } else if (st == n48idlex::St::Stuck88) {
@@ -2019,8 +2036,8 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
                 poked80 ? "cpf80 POKED" : "cpf80 left alone", n48idlex::kPokeStatsEveryTicks,
                 (unsigned long long)gPokeSeen[0], (unsigned long long)gPokeSeen[1], (unsigned long long)gPokeSeen[2],
                 (unsigned long long)gPokeSeen[3], (unsigned long long)gPokeSeen[4], (unsigned long long)(gPokeSent - gPokeSentMark), (unsigned long long)gPokeCpf80Sent,
-                gCpf80RunMax * n48idlex::kPokeTickMs, (unsigned long long)gCpf80EndIdle, (unsigned long long)gCpf80EndWork,
-                (unsigned long long)gCpf80EndStuck, gIdleRunMax * n48idlex::kPokeTickMs,
+                gCpf80RunMsMax, (unsigned long long)gCpf80EndIdle, (unsigned long long)gCpf80EndWork,
+                (unsigned long long)gCpf80EndStuck, gIdleRunMsMax,
                 (unsigned long long)gPokeSent, (unsigned long long)gPokeFailed, (unsigned long long)gPokeTicks);
         if (__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE))      // 902: totals since the boot (subtract the line before for an interval)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
@@ -2030,10 +2047,13 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
                     (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "",
                     (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) ? "ON" : "OFF: NVRAM navi48-wspoke=2");
         for (uint32_t i = 0; i < (uint32_t)n48idlex::St::Count; i++) gPokeSeen[i] = 0;      // every number but the totals is per interval
-        gPokeSentMark = gPokeSent; gPokeCpf80Sent = 0; gCpf80EndIdle = gCpf80EndWork = gCpf80EndStuck = 0; gCpf80RunMax = 0; gIdleRunMax = 0;
+        gPokeSentMark = gPokeSent; gPokeCpf80Sent = 0; gCpf80EndIdle = gCpf80EndWork = gCpf80EndStuck = 0; gCpf80RunMsMax = 0; gIdleRunMsMax = 0;
     }
+    const uint32_t quietRun = st == n48idlex::St::Idle ? gIdleRun : st == n48idlex::St::Cpf80 ? gCpf80Run : 0u;
+    const uint32_t nextMs = n48idlex::next_tick_ms(idlex_bits(), st, quietRun, gCpf80Pokes, gPokeTicks, boost, wsWaiting);
+    gPokeLastTickMs = nextMs;
     uint64_t deadline = 0;
-    clock_interval_to_deadline(n48idlex::kPokeTickMs, kMillisecondScale, &deadline);
+    clock_interval_to_deadline(nextMs, kMillisecondScale, &deadline);
     thread_call_enter_delayed(gPokeCall, deadline);
 }
 
@@ -2041,7 +2061,9 @@ void idle_poke_start(const DeviceContext &dev, MESContext &mes)
 {
     if (__atomic_load_n(&gPokeOn, __ATOMIC_ACQUIRE) || gPokeCall != nullptr) return;
     if (!mes.pipe[0].inited || !mes.pipe[0].enabled || gMesSubmitLock == nullptr) { MES_LOG("idle poke: not started (the scheduler pipe is not running)"); return; }
-    gPokeDev = &dev; gPokeMes = &mes; gPokeFailRow = 0;
+    gPokeDev = &dev; gPokeMes = &mes; gPokeFailRow = 0; gPokeLastTickMs = n48idlex::kPokeTickMs;
+    __atomic_store_n(&gKickPending, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKickLastRunNs, 0ull, __ATOMIC_RELEASE);
     gPokeCall = thread_call_allocate(idle_poke_tick, nullptr);
     if (gPokeCall == nullptr) { MES_LOG("idle poke: no thread call"); return; }
     __atomic_store_n(&gPokeOn, 1u, __ATOMIC_RELEASE);
@@ -2066,6 +2088,7 @@ void idle_poke_stop()
     __atomic_store_n(&gKickOn, 0u, __ATOMIC_RELEASE);      // 902: no new kick is queued past this point
     __atomic_store_n(&gPokeOn, 0u, __ATOMIC_RELEASE);
     if (gKickCall != nullptr) thread_call_cancel_wait(gKickCall);
+    __atomic_store_n(&gKickPending, 0u, __ATOMIC_RELEASE);
     if (gPokeCall != nullptr) {
         thread_call_cancel_wait(gPokeCall);
         MES_LOG("idle poke: stopped (%llu sent, %llu failed, %llu ticks)", (unsigned long long)gPokeSent, (unsigned long long)gPokeFailed, (unsigned long long)gPokeTicks);

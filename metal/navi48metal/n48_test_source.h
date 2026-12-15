@@ -19,6 +19,15 @@ static char *n48_test_append(char *all, size_t *len, const char *dir, const char
     return b;
 }
 
+// Source pins follow the physical parts introduced by split-source.py, without weakening assertions.
+static inline char *n48_xlate_source(const char *dir) {
+    size_t len = 0; char *all = calloc(1, 1); if (!all) return NULL;
+    all = n48_test_append(all, &len, dir, "n48_xlate.h");
+    if (all) all = n48_test_append(all, &len, dir, "n48_xlate_paths.inc");
+    if (all) all = n48_test_append(all, &len, dir, "n48_xlate_runtime.inc");
+    return all;
+}
+
 static char *n48_bundle_source(const char *dir) {
     size_t len = 0; char *all = calloc(1, 1); if (!all) return NULL;
     char p[1024], line[256]; snprintf(p, sizeof p, "%s/SOURCES", dir);

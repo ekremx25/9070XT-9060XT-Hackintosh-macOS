@@ -44,8 +44,14 @@ struct DpTransport {
   auto*conn=OSDynamicCast(OSString,fb->getProperty("AtomBIOS,Connectors"));
   auto*src=OSDynamicCast(OSString,fb->getProperty("AtomBIOS,AcquisitionSource"));
   if(!image||!rev||!cap||!cnt||!conn||!src)return false;
-  if(!n48dpboot::boardFacts(image->getCStringNoCopy(),image->getLength(),rev->unsigned64BitValue(),cap->unsigned64BitValue(),
-     cnt->unsigned64BitValue(),conn->getCStringNoCopy(),conn->getLength(),src->getCStringNoCopy(),src->getLength()))return false;
+  if(dp4kActive()){
+   if(amdgpu::card_profile_for_device(0x7550)!=&amdgpu::card())return false;
+   if(!image->getLength()||!rev->unsigned64BitValue()||!cnt->unsigned64BitValue()||!conn->getLength()||
+      !n48dpboot::cstrEqual(src->getCStringNoCopy(),src->getLength(),n48dpboot::kFactSource))return false;
+  }else{
+   if(!n48dpboot::boardFacts(image->getCStringNoCopy(),image->getLength(),rev->unsigned64BitValue(),cap->unsigned64BitValue(),
+      cnt->unsigned64BitValue(),conn->getCStringNoCopy(),conn->getLength(),src->getCStringNoCopy(),src->getLength()))return false;
+  }
   if(keep){conn->retain();*keep=conn;}
   return true;
  }
@@ -115,6 +121,9 @@ struct DpTransport {
      pipeline.faulted||modes.faulted||gHdmiDmState.poisoned)return stopReject(StopFault);
   if(n<start||n>=deadline)return stopReject(StopDeadline,start,deadline,n);
   if(!gDcn.dev||!gDcn.armed)return stopReject(StopDevice);
+  // Option 4: with the engine view on, the firmware commands the engine builds (PHY / hot-plug of "connector 1") must name the 4K's
+  // connector too (dcn41_dmub_set_port): otherwise a transmitter command would reach the firmware's display. Every step passes here.
+  if(gDpView.on&&(dcn41_dmub_port()!=gDpView.port||amdgpu::gPortSwap.on))return stopReject(StopState);
   if(!dm_latched_on())return stopReject(StopLatched);
   if(__atomic_load_n(&gTrialClosing,__ATOMIC_ACQUIRE))return stopReject(StopClosing);
   if(__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE))return stopReject(StopTrialBusy);
@@ -124,7 +133,7 @@ struct DpTransport {
   const uint64_t t1=::now_ns();
   if(!hdmiBuffersValidate(token))return stopReject(StopBuffers);
   const uint64_t t2=::now_ns();
-  if(!scanDpHoldHealthy(generation))return stopReject(StopScanHold);
+  if(!dpprod::scanDpHoldHealthy(generation))return stopReject(StopScanHold);
   const uint64_t t3=::now_ns();
   if(!proof.stillOwned)return stopReject(StopOwnerMissing);
   if(!proof.stillOwned(proof.owner))return stopReject(StopOwnerLost);
@@ -136,12 +145,12 @@ struct DpTransport {
  }
  bool rawRule(const n48dpboot::Rule&r){
   uint32_t a;if(!absolute(2,r.off,a))return stopReject(StopRuleAddress,r.off);
-  uint32_t value=dcn_rreg(&gDcn,a);
+  uint32_t value=dpvRead(a);   // stage 5: the rule is the engine's (connector 1): through the view, as route_ready reads it
   if(n48dpboot::rule(r,value))return true;
   if((r.off==0x28f7u||r.off==0x1762u)&&__atomic_load_n(&gDpHpdGrace,__ATOMIC_ACQUIRE)){
    const uint64_t t0=::now_ns();
    for(unsigned i=0;i<100u;i++){
-    IODelay(100);value=dcn_rreg(&gDcn,a);
+    IODelay(100);value=dpvRead(a);
     if(n48dpboot::rule(r,value)){
      const uint32_t us=(uint32_t)((::now_ns()-t0)/1000ull);
      gDpHpdGraceHits++;if(us>gDpHpdGraceMaxUs)gDpHpdGraceMaxUs=us;
@@ -154,7 +163,7 @@ struct DpTransport {
  }
  bool localStable(){
   if(!bootFb||!bootEdid||!gDcn.owner||bootFb->getProvider()!=gDcn.owner->getProvider()||
-     !identityStable()||bootFb->getProperty(amdgpu::dp_edid_key())!=bootEdid)return stopReject(StopProvider);
+     !identityStable()||bootFb->getProperty(dpvEdidKey())!=bootEdid)return stopReject(StopProvider);
   const uint64_t tr=::now_ns();
   for(const auto&r:n48dpboot::stable)if(!rawRule(r))return false;
   prof.ns[5]+=::now_ns()-tr;
@@ -172,17 +181,19 @@ struct DpTransport {
   // Properties are immutable startup exports of the actual same-PCI provider.
   // No ROM mapping/config write and no EDID probe is performed by this step.
   auto*rom=bootFb->copyProperty("AtomBIOS,DiagnosticImage");
-  auto*edid=bootFb->copyProperty(amdgpu::dp_edid_key());
+  auto*edid=bootFb->copyProperty(dpvEdidKey());
   bootRom=OSDynamicCast(OSData,rom);bootEdid=OSDynamicCast(OSData,edid);
   if(rom&&!bootRom)rom->release();if(edid&&!bootEdid)edid->release();
   if(bootRom){
-   if(!n48dpboot::board((const uint8_t*)bootRom->getBytesNoCopy(),bootRom->getLength()))return false;
+   if(dp4kActive()){if(amdgpu::card_profile_for_device(0x7550)!=&amdgpu::card())return false;}
+   else if(!n48dpboot::board((const uint8_t*)bootRom->getBytesNoCopy(),bootRom->getLength()))return false;
    romIdentity=true;
   }else{
    // E13: no published image -> the exact parsed facts of the same ROM (see n48dpboot::boardFacts).
    romIdentity=false;if(!factsOf(bootFb,&bootFacts))return false;
   }
-  if(!bootEdid||!n48dpboot::sinkIdentity((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength()))return false;
+  if(!bootEdid||(dp4kActive()?!dp4kEdidMatch((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength())
+                              :!n48dpboot::sinkIdentity((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength())))return false;
   bootProofFailure=2;
   if(!localStable())return false;
   for(const auto&r:n48dpboot::initial)if(!rawRule(r))return false;
@@ -190,7 +201,7 @@ struct DpTransport {
  }
  bool fail() {
   faulted=true;
-  if(touched){phy.poisoned=true;gHdmiDmState.poisoned=true;scanDpHoldFault(generation);}
+  if(touched){phy.poisoned=true;gHdmiDmState.poisoned=true;dpprod::scanDpHoldFault(generation);}
   return false;
  }
  bool mutation() {
@@ -198,7 +209,7 @@ struct DpTransport {
   if(!touched){
    // Mark retention before the first attempted MMIO or ring-memory write.
    touched=true;
-   if(!scanDpHoldMarkMutation(generation))return stopFailure(StopMarkScan);
+   if(!dpprod::scanDpHoldMarkMutation(generation))return stopFailure(StopMarkScan);
    if(!hdmiLeaseMutating(token))return stopFailure(StopMarkLease);
   }
   return true;
@@ -228,7 +239,11 @@ struct DpTransport {
  bool readAbs(uint32_t a,uint32_t&v){
   if(!guard())return fail();
   if(a>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,a);
-  v=dcn_rreg(&gDcn,a);
+  // `a` is in the engine's frame; the view (off = identity) names the register and the word the hardware really has.
+  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopReadRange,a);   // two connector exchanges must never stack
+  const uint32_t h=n48view::hw_addr(gDpView,a);
+  if(h>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,h);
+  v=n48view::engine_word(gDpView,a,dcn_rreg(&gDcn,h));
   if(v==0xffffffffu)return stopFailure(StopReadAllOnes,a,0,v);
   return guard()?true:fail();
  }
@@ -238,7 +253,9 @@ struct DpTransport {
   if(!dcn41_allow_write(&gDcn.allow,a,v,"dp120-private")){lastWriteAbsReason=2;return stopFailure(StopWriteAllow,a,v);}
   if(!mutation()){lastWriteAbsReason=3;return stopFailure(StopMutation,a,v);}
   if(a<gDcn.seg[2]||!auxReg(a-gDcn.seg[2],true))nonAuxWriteAttempted=true;
-  lastWriteAbsIssued=true;amdgpu::WREG32(*gDcn.dev,a,v);
+  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopWriteAllow,a,v);   // two connector exchanges must never stack
+  // The allow list and the engine's contract are in the engine's frame (`a`); the hardware gets the view's register and word.
+  lastWriteAbsIssued=true;amdgpu::WREG32(*gDcn.dev,n48view::hw_addr(gDpView,a),n48view::hw_word(gDpView,a,v));
   if(!guard()){lastWriteAbsReason=4;return fail();}
   return true;
  }
@@ -473,8 +490,15 @@ struct DpTransport {
   stop.phy=&phy;stop.link=&link;stop.ctx=this;stop.read=read;stop.write=write;stop.wait_us=delay;stop.guard=healthy;
   source.phy=&phy;source.link=&link;source.stop=&stop;source.ctx=this;source.read=read;source.write=write;source.guard=healthy;
   stream.io={this,read,write,nullptr,nullptr,delay,healthy};stream.target_hz=targetHz==160?dpPairStreamTarget():targetHz;   // 835 / 837: 1200 = the 120 pair target, 1440 = the 144 one
+  stream.custom_target=nullptr;
   pipeline.link=&link;pipeline.phy=&phy;pipeline.stream=&stream;pipeline.ctx=this;pipeline.guard=healthy;pipeline.wait_us=delay;
   modes.io={this,modeRead,modeWrite,delay,clock,modeGuard};
+  modes.overlay=nullptr;
+  if(dp4kActive()&&targetHz==160){
+   stream.custom_target=dp4kTargetFor(gDpPairHz);
+   modes.overlay=dp4kOverlayFor(gDpPairHz);
+   if(!stream.custom_target||!modes.overlay){cancelUnwritten();return false;}
+  }
   return guard();
  }
  bool qualifyReceiver(){
@@ -484,9 +508,20 @@ struct DpTransport {
   auto rd=[&](uint32_t a,uint8_t*p,unsigned n){return dcn41_aux1_transfer(&link.aux_io,&link.aux,true,false,a,p,n)==DCN41_AUX_OK&&guard();};
   // Native reads still write the AUX controller: failures retain the owner.
   // No firmware packet/source disable/sink-power write precedes this proof.
-  if(!rd(0,b,16)||!rd(0x2200,e,16)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||
-     !rd(0xf0000,lttpr,4)||!n48dpboot::receiver(b,e,mst,power,lttpr))return fail();
-  receiverQualified=true;crWaitUs=n48dpboot::crUs;eqWaitUs=n48dpboot::eqUs;
+  if(dp4kActive()){
+   uint8_t dsc[16]{},fec[1]{};
+   if(!rd(0,b,16))return fail();
+   const bool haveExt=(b[0x0e]&0x80u)!=0u;
+   if(haveExt&&!rd(0x2200,e,16))return fail();
+   if(!rd(0x060,dsc,16)||!rd(0x090,fec,1)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||!rd(0xf0000,lttpr,4))return fail();
+   n48dplt::Waits w{};
+   if(n48dp4k::qualify_sink(b,haveExt?e:nullptr,dsc,fec,mst,power,lttpr,dpPairPixelKhz(),w)!=n48dp4k::RxCheck::Ok)return fail();
+   receiverQualified=true;crWaitUs=w.cr_us;eqWaitUs=w.eq_us;
+  }else{
+   if(!rd(0,b,16)||!rd(0x2200,e,16)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||
+      !rd(0xf0000,lttpr,4)||!n48dpboot::receiver(b,e,mst,power,lttpr))return fail();
+   receiverQualified=true;crWaitUs=n48dpboot::crUs;eqWaitUs=n48dpboot::eqUs;
+  }
   phy.route_qualified=true;stop.qualified=true;source.qualified=true;bootProofFailure=0;
   return guard()||fail();
  }
@@ -592,7 +627,7 @@ struct DpTransport {
  bool runMode(dcn41_dp_modeset_stage stage){
   if(!guard()||executingMode||stage>=DCN41_DP_MS_STAGE_COUNT)return fail();
   // 835 (A3): the 120 pair profile has the same rows, masks and snapshot family as 160; only this forward executor carries its values.
-  executorStage=stage;executingMode=true;bool ok=(targetHz==160?(gDpPairHz==120u?dcn41_dp120p_modeset_run:gDpPairHz==144u?dcn41_dp144p_modeset_run:dcn41_dp160_modeset_run):dcn41_dp_modeset_run)(&modes,stage);executingMode=false;
+  executorStage=stage;executingMode=true;bool ok=(targetHz==160?(dp4kActive()?dcn41_dp160_modeset_run:gDpPairHz==120u?dcn41_dp120p_modeset_run:gDpPairHz==144u?dcn41_dp144p_modeset_run:dcn41_dp160_modeset_run):dcn41_dp_modeset_run)(&modes,stage);executingMode=false;
   return ok&&guard()?true:fail();
  }
  bool pairReady(){
@@ -605,7 +640,7 @@ struct DpTransport {
  void logAuxDiag(const char*where){
   const auto&x=link.aux;
   uint32_t ctl=0xffffffffu,mask=0xffffffffu;
-  if(gDcn.dev){ctl=dcn_rreg(&gDcn,gDcn.seg[2]+n48dpboot::kAuxCtrl5);mask=dcn_rreg(&gDcn,gDcn.seg[2]+n48dpboot::kDdc2Mask);}
+  if(gDcn.dev){ctl=dpvRead(gDcn.seg[2]+n48dpboot::kAuxCtrl5);mask=dpvRead(gDcn.seg[2]+n48dpboot::kDdc2Mask);}
   N48LOG("DP aux diag (%s): poisoned=%u first=%u fail_stage=%u fail_status=0x%08x fail_reply=%u held=%u; last %s 0x%05x len %u attempts %u class %u stage %u status 0x%08x reply %u",
    where,(unsigned)x.poisoned,(unsigned)x.first_error,x.fail_stage,x.fail_status,(unsigned)x.fail_reply,(unsigned)x.engine_held,
    x.last_write?"write":"read",x.last_address,x.last_size,x.last_attempts,(unsigned)x.last_class,x.stage,x.status,(unsigned)x.reply);

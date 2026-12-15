@@ -2,8 +2,45 @@
 
 [← Back to the README](../README.md)
 
-## Known issues
+## 0.10.0
 
+The release notes describe the validation scope and the packaged component versions.
+[0.10.0 release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
+
+- **RX 9060 XT remains experimental.** The 0.10.0 hardware checks ran on an RX 9070 XT. Earlier reports of working
+  Sapphire PULSE cards do not establish the behavior of every board and display layout. In [issue #15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15),
+  a Sapphire Nitro+ user reported HDMI dark while DisplayPort was on and a 240 Hz ceiling on a 310 Hz monitor. The separate
+  HDMI-B trial is outside 0.10.0; its result has not been confirmed on that user's hardware.
+- **The new Navi44 RADV identification patch is in source.** The DMG retains the tested RADV binaries; the #16 Mesa
+  identification change has not been compiled into those binaries.
+- **GPU-written indirect dispatch arguments have a ThreadsDynamic limitation.** This case reproduced with Metal 295 and
+  297. The 85/85 Metal GPU suite passed, including CPU-filled indirect arguments; the GPU-filled case has its own limit.
+- **Video and sleep/wake validation is incomplete for this release.** A standalone H.264 test decoded 60 frames without
+  reporting hardware acceleration. New video-session paths, RX 9060 XT and sleep/wake require further hardware checks.
+- **Two IRQ fault entries remain in the boot log.** Matching entries were observed before the update.
+
+## Earlier releases and hardware-specific reports
+
+The entries below retain their original release and hardware context. Read the current release notes before applying an
+older workaround.
+
+- **0.1.6: `navi48-dp4k` (120 Hz and more on other 4K DisplayPort monitors) has not run on the project's test Mac.** It is off by
+  default. Its author ran it on one monitor (a P275MV MAX, 4K at 170 Hz); the test Mac's monitor is the reference kind, where the
+  switch does nothing. While it is active there is no system sleep (the display's own sleep works). When the monitor starts below
+  4K, the driver switches it to 4K at 60 Hz during the start-up, and if that step fails nothing puts the firmware's picture back:
+  the screen can stay black at every start until the switch is off. Way out: "Reset NVRAM" in the OpenCore boot menu, or safe mode
+  (it ignores the switch), then `sudo nvram -d navi48-dp4k`. The 165 / 170 Hz rates of `=2` use a display clock above the one every
+  other path uses and were run on one card.
+- **0.1.6: not run yet with this package** on the test Mac: a long sleep, and variable refresh itself (a "Variable" mode was tried: it can be
+  selected and the desktop stays up at 160 Hz, but variable refresh did not start, because the monitor's own Adaptive-Sync option
+  was off). With the switch above not set, these
+  were run on 11 December 2026: start-ups (160 Hz and 165 Hz); the 4K monitor at 120 Hz and at 144 Hz, and back to 160 Hz; two
+  short sleeps in one start-up (15 to 20 seconds asleep each, woken with the power button), the first at 160 Hz, the second at
+  144 Hz. Both monitors came back each time, with no fault in the driver's log.
+- **0.1.4 only: no desktop after a wake from sleep.** With package 0.1.4 (kernel 0.1.159) the desktop did not come back after a
+  wake on the test Mac (RX 9070 XT, two DisplayPort monitors) until a restart. Fixed in 0.1.5 (kernel 0.1.160): update. 0.1.3 and
+  earlier do not have the fault. With 0.1.5 one sleep and wake was run on that Mac; a long sleep, more than one sleep in one boot,
+  a single monitor and an RX 9060 XT were not tried with it.
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
@@ -11,10 +48,34 @@
   driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
   pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays is not
   tried. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
+- Which monitor is the main display (RX 9070 / 9070 XT): the card's firmware lights the monitor on the first occupied DisplayPort
+  output at start-up, and that one is the main display. Swapping the two cables and restarting swaps the roles.
+- 4K monitor as the second display at 120 / 144 / 160 Hz (0.1.4; kernel 0.1.159; one RX 9070 XT, ASUS XG27UCS beside a 1080p 165 Hz
+  main monitor): only a 4K monitor whose preferred timing is 3840 x 2160 at 533.25 MHz gets these rows; any other 4K monitor stays a
+  plain second display at 60 Hz. 160 and 144 Hz were run, also at a scaled drawing size and twice in one boot; 120 Hz was not tried
+  in this layout. Not in this layout: real sleep (Apple menu > Sleep turns the displays off, the Mac stays awake), a main monitor on
+  HDMI, a third display. Off: `sudo nvram navi48-4k2=0`, restart.
+- A second DisplayPort monitor beside a main monitor other than the reference one (0.1.4): on by itself now (0.1.3: trial switches).
+  At start-up the driver first raises the display clock floor (only with the power firmware version it was written for, the RX 9070 XT's 0x685000; refused elsewhere, the boot goes on),
+  then lights the second monitor at its EDID preferred timing, or at 1920 x 1080, 60 Hz when the clock step was refused. Tried with ONE
+  pair of monitors (1080p 165 Hz main + the 4K). Not run on an RX 9060 XT. Off: `sudo nvram navi48-foreign2=0` (main monitor alone),
+  `navi48-foreign-clk=0` (no clock step), `navi48-foreign-pref=0` (1920 x 1080, 60 Hz only), restart.
+- Moving the 4K main monitor to another DisplayPort output while macOS runs (0.1.4; **optional, off by default**:
+  `sudo nvram navi48-mainmove=1`, restart): run on one RX 9070 XT in two directions, once with a video playing. The move needs the
+  4K as the main display at 120 / 144 / 160 Hz (at 60 Hz it is refused: restart with the cable in the new output instead) and is off
+  while the 4K is the second display. A video that was playing goes on in software after the move; reload the page for the card's
+  decoder. Not tried: a second move in one boot, the way back to the first output, sleep after a move. A move after a wake from sleep works
+  from 0.1.5 (kernel 0.1.160; with 0.1.4 the monitor stayed black on the new output until a restart): run once, in one direction. Moving BOTH monitors' cables
+  one after the other failed in one try (the rate engine stopped for that boot: restart). While this work was developed the Mac froze four times when the
+  cable sat in the new output and the move did not start; one cause was found and fixed (a wrong order of the clock switches), the
+  move now starts half a second after the plug and did not freeze in its two last runs, but a remaining cause is not ruled out. If
+  the picture does not come back within 30 seconds: restart with the cable where it is. `sudo nvram navi48-mainmove=2` also writes a
+  diagnostic record (`/Library/Logs/RDNA4/n48-mainmove-box.txt`, it grows at every boot): for bug reports only.
+- Role swap at start-up (NVRAM `navi48-roleswap=1`): written, never run on a card; leave it unset.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
-- RX 9060 XT (Navi 44): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
+- RX 9060 XT (Navi 44; 0.1.9 reported without problems by a tester on 13 Dec 2026, Sapphire PULSE 16 GB): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
   every app on its own GPU queue. The monitor's own refresh rates and hardware video at them are automatic since rc6t (75 Hz was
   proven on the tester's card with rc6q-test switches; the automatic choice has not run on an RX 9060 XT yet). Open: single frames where
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
@@ -175,13 +236,30 @@
   `sudo nvram navi48-mainnodepth=1`.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: works since 0.1.0, off by default (point 3). With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
-- Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
+- Safari decodes AV1 / VP9 on the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); drawing and H.264 / HEVC are on the card either way since rc7l.
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
   your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
   licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still
   draws without the GPU (white windows, very slow UI) can be added by its process name (as in Activity Monitor):
   `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "UAD Console"`
   (`--deny "Name"` removes one, `--status` shows what reached the driver and what was left out).
+  From kernel 0.1.165 the name alone is not enough: the program must also be a system program, signed by the team of an
+  installed application, or run from an installed application's folder. A program that lives somewhere the service does not
+  scan needs its place as well: `... apps2.py --allow "/path/to/Folder or App.app"` (and `--allow "Name"` for its name).
+  An application that is moved or renamed while it runs is refused until it is started again.
+- Card memory an application is told (from 0.1.7): the card's memory less the part kept for WindowServer. On a 16 GB card an
+  application's GPU list shows about 13.2 GB (seen in DaVinci Resolve; 15.9 GB before). It is the amount the application can
+  really take without stopping the desktop. The boot-arg `navi48-wsreserve=<MiB>` sets the part kept (1024 gives an application
+  about 1 GB more), `navi48-wsreserve=0` switches the rule off; neither value was run on the test Mac.
+  From 0.1.8 (kernel 0.1.167) the figure is about 13.0 GB: another 241 MiB stay for applications that hold
+  little (`navi48-appkeep=0` gives them back to the largest one).
+- Switching the driver off by hand (from 0.1.8, Metal 291): `sudo touch /private/tmp/n48m-off`. A file made without `sudo`
+  is ignored. The same holds for `n48m-metal4`, `n48m-metal4-family`, `n48m-early`, `n48m-crc` and `n48m-hold`.
+  From 0.1.4 the service gives the driver the previous boot's list as soon as it starts (`cached_list_applied` in
+  `/var/log/navi48-apps.log`, 26 s after the start-up on the test Mac with 37 applications); before, an application opened in the
+  first 2.5 minutes was declined and drew without the card (reported with Logic Pro: no playhead). An application opened in those
+  first seconds, or one installed since the last boot, still waits for the full scan. The service asks for 4096 file descriptors and
+  watches at most 1024 folders (0.1.3 could log `Too many open files` on a Mac with many applications; not reproduced on the test Mac).
 - Video decoding needs the card's CPU window (BAR0) at 1 GiB: OpenCore `Booter -> Quirks -> ResizeAppleGpuBars = 10`. With `0`
   macOS gives the card only 256 MiB and AV1 / VP9 / 4K video falls back to software in every browser (a 9060 XT tester: fixed by
   0 -> 10). From rc6b RDNA4 Install sets it to 10 (shown in its plan; RDNA4 Uninstall puts the old value back). Keep

@@ -11,14 +11,17 @@
 SHELL := /bin/bash
 TMP   := $(or $(TMPDIR),/tmp)/rdna4-check
 
-.PHONY: test test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services \
+.PHONY: test test-kernel test-framebuffer test-xlat12 test-metal test-accel test-va test-installer test-services \
         test-translator lint check
 
-test: test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services
+test: test-kernel test-framebuffer test-xlat12 test-metal test-accel test-va test-installer test-services
 	@echo "all host tests passed"
 
 test-kernel:
 	kernel/navi48-bringup/tests/run_tests.sh
+
+test-framebuffer:
+	framebuffer/rdna4fb/tests/run_tests.sh
 
 test-xlat12:
 	$(MAKE) -C kernel/xlat12 test BUILD=$(TMP)/xlat12
@@ -37,8 +40,12 @@ test-installer:
 	@for t in installer/tests/*.sh; do echo "== $$t"; bash "$$t" || exit 1; done
 
 test-services:
+	@mkdir -p $(TMP)
+	clang++ -std=c++17 -Wall -Wextra tools/smcnavi48gpu/temperatures_test.cpp -o $(TMP)/smc-temperatures
+	$(TMP)/smc-temperatures
 	python3 -B services/tests/apps2_test.py
 	bash services/tests/vulkan_game_test.sh
+	python3 -B tools/adobe-amd/test_mklpatch.py
 	python3 -B services/navi48/desktop/test_native_state.py services/navi48/desktop
 
 test-translator:
@@ -58,7 +65,10 @@ lint:
 	  done | xargs shellcheck --severity=error || fail=1; \
 	else echo "shellcheck not installed: skipped"; fi; \
 	python3 tools/dev/list-switches.py --check || fail=1; \
+	python3 tools/dev/list-boot-switches.py --check || fail=1; \
+	python3 tools/dev/check-source-size.py --check || fail=1; \
 	python3 tools/dev/check-metal-state.py || fail=1; \
+	python3 tools/release/check-versions.py || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 
 check: lint test test-translator

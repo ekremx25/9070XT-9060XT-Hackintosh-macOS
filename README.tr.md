@@ -6,17 +6,17 @@
 
 Çekirdek sürücüsü · Ekran · Metal · Video çözme ve kodlama · Tek tıkla kurulum
 
-[![Son sürüm](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=s%C3%BCr%C3%BCm)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
-[![İndirme](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square&label=indirme)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
+[![Son sürüm](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
+[![İndirmeler](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/ekremx25/9070XT-9060XT-Hackintosh-macOS/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/actions/workflows/ci.yml)
-[![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-blue?style=flat-square)](LICENSE)
+[![Lisans](https://img.shields.io/badge/license-MIT%20%2B%20third--party-blue?style=flat-square)](THIRD-PARTY.md)
 
 [English](README.md) · **Türkçe** · [中文](README.zh-CN.md)
 
 </div>
 
-![macOS Tahoe 26.7.3'te RX 9070 XT ile League of Legends (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
-<p align="center"><em>RX 9070 XT ile League of Legends, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).</em></p>
+![macOS Tahoe 26.7.3 üzerinde RX 9070 XT ile League of Legends, 4K, 196 FPS](docs/images/lol-rx9070xt.jpg)
+*RX 9070 XT ile League of Legends, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285). Bu sonuç belirtilen sürüm ve sisteme aittir.*
 
 ## Genel bakış
 
@@ -24,98 +24,109 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 | Kart | Durum |
 |---|---|
-| RX 9070 / RX 9070 XT (Navi 48) | **Destekleniyor**: geliştiricinin bilgisayarında kanıtlandı |
-| RX 9060 XT (Navi 44) | **Destekleniyor**: masaüstü, Metal ve iki monitör çalışıyor; bkz. [Bilinen sorunlar](docs/KNOWN_ISSUES.md) |
+| RX 9070 / RX 9070 XT (Navi 48) | RX 9070 XT geliştiricinin bilgisayarında doğrulandı; kart modeline göre kayıtlar aşağıdadır |
+| RX 9060 XT (Navi 44) | Deneysel; belirli kartlarda masaüstü, Metal, donanımla video ve DisplayPort + HDMI çalıştırıldı. Ekran yönlendirmesi ve yenileme hızı sınırları kart modeline bağlıdır |
 
-> [!IMPORTANT]
-> **Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin.** Kurulum programı OpenCore `config.plist` dosyanızı düzenler.
-> Bir yedek alır ve onu geri yükleyen bir açılış menüsü girdisi ekler, ama en güvenli dönüş yolu kendi yedeğinizdir.
-> Önce DMG'deki `READ FIRST.txt` dosyasını okuyun. Kendi sorumluluğunuzdadır.
+Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-> [!NOTE]
-> **macOS 27.2 (Golden Gate, NullMoth Liberator):** macOS 27'de RX 9070 / 9070 XT sürücüsü (bu deponun 0.1.3 kaynağından
-> derlenen 0.1.4 paketi) ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27).
+## Güncel sürüm — 0.10.0
+
+Sürüm sayfasından **RDNA4-macOS-0.10.0.dmg** ve **SHA256SUMS-0.10.0.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
+
+- Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
+- #17–#23'ten DisplayPort kurtarma, kapanış/DPMS, WebGPU/MSAA, IOSurface okuma, compute bağımlılıkları, bellek ayırma ve video oturumu düzeltmeleri.
+- Shader önbelleğinde atomik yayımlama ve doğrulama. xlat12 ana dosyası 532 satır, en büyük uygulama parçası 771 satır.
+- RX 9070 XT'de 85/85 Metal GPU testi, Safari WebGPU hesaplaması ve PNG piksel okuması geçti. Sürümün kaynak ağacı #25 üzerinden dört CI kontrolünü de geçti.
+
+DMG, denenmiş RADV ikililerini kullanır. #16'nın Navi44 Mesa tanımlama değişikliği kaynakta bulunur ve bu ikililere henüz derlenmemiştir. GPU'nun yazdığı dolaylı dispatch argümanlarında ThreadsDynamic sınırı devam ediyor. Ayrı #15 HDMI-B denemesi 0.10.0'ın kapsamı dışında. RX 9060 XT, uyku/uyanma ve yeni video yolları bu sürümün tam donanım doğrulamasını tamamlamadı. Diğer video ve IRQ bulguları sürüm notlarında açıklanıyor.
+
+Önceki sürümler ve test sonuçları değişiklik günlüğünde kayıtlıdır. [Değişiklik günlüğü](CHANGELOG.md)
 
 ## Gereksinimler
 
-- AMD Radeon RX 9070, RX 9070 XT ya da RX 9060 XT takılı, OpenCore kullanan bir PC
-- macOS 26 Tahoe (macOS 27 için yukarıdaki nota bakın)
-- EFI klasörünüzün USB bellekte bir yedeği
-- Yönetici hesabı (kurulum şifrenizi bir kez ister)
+- AMD Radeon RX 9070, RX 9070 XT ya da RX 9060 XT takılı, OpenCore kullanan bir PC.
+- macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2 ve 26.7.3 kullanır.
+- Yaklaşık 2 GB boş disk alanı, yönetici hesabı ve USB bellekte çalışan EFI klasörünüzün yedeği.
+- OpenCore'da `Misc -> Security -> Vault` için `Optional`, `csr-active-config` için `03000000` değeri.
 
-Kurulumun neleri değiştirdiği ve nasıl geri alınacağı: [docs/INSTALL.md](docs/INSTALL.md).
+AMFI açık kalır. SIP ayarı, güvenilmeyen kext'lere ve korumalı dosya sistemi konumlarına yazmaya izin veren iki korumayı kapatır. Kurmadan önce güvenlik değişikliklerini inceleyin. [Güvenlik ayrıntıları](SECURITY.md)
 
-## Kurulum
+macOS 27 portunun sürümleri ve kurulum talimatları ayrı depoda bulunur. [macOS 27 deposu](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
-1. [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) sayfasından
-   `RDNA4-macOS-<sürüm>.dmg` dosyasını indirin ve `SHA256SUMS.txt` ile doğrulayın.
-2. DMG'deki `READ FIRST.txt` dosyasını okuyun ve EFI klasörünüzü yedekleyin.
-3. **RDNA4 Install** uygulamasını açın (ilk seferde: sağ tık → Aç) ve adımları izleyin.
-4. Yeniden başlatın. **İlk açılıştan sonra uygulamaları açmadan önce yaklaşık 3 dakika bekleyin**
-   (ayrıntılar: [docs/INSTALL.md](docs/INSTALL.md#good-to-know-before-you-start)).
+## Kurulum veya güncelleme
 
-Elle kurmak mı istiyorsunuz? Her adım
-[installer/README-INSTALL.md → Manual install](installer/README-INSTALL.md#manual-install-for-experts) bölümünde yazıyor.
+1. Sürüm sayfasından DMG'yi ve sürüm numaralı sağlama toplamı dosyasını indirin. DMG'nin SHA-256 değerini bu dosyayla karşılaştırın.
+2. DMG'deki `READ FIRST.txt` dosyasını okuyun ve EFI klasörünüzü USB belleğe yedekleyin.
+3. **RDNA4 Install** uygulamasını açın. macOS engellerse kurulum kılavuzundaki adımları izleyin. Mevcut kurulum için **Update** seçin.
+4. Değişiklikleri inceleyin, parolanızı macOS'un penceresine girin ve yeniden başlatın. macOS RDNA4FB için izin isterse **Sistem Ayarları -> Gizlilik ve Güvenlik** bölümünden izin verin.
+5. İlk açılışta uygulamaları açmadan önce yaklaşık üç dakika bekleyin. [İlk açılış ayrıntıları](docs/INSTALL.md#good-to-know-before-you-start)
 
-## Neler çalışıyor
+Kurucu OpenCore `config.plist` dosyanızı düzenler, yedek alır ve açılış menüsüne bir kurtarma girdisi ekler. Kurmadan önce çakışan RDNA4 sürücülerini veya GPU yamalarını devre dışı bırakın. [Kurulum kılavuzu](docs/INSTALL.md) · [Elle kurulum](installer/README-INSTALL.md#manual-install-for-experts)
 
-RX 9070 XT ve macOS Tahoe 26.7 üzerinde kanıtlandı.
+### Geri dönüş
 
-| Alan | Durum |
+macOS açılıyorsa **Applications -> RDNA4 -> RDNA4 Uninstall** sürücüyü kaldırır ve eski OpenCore yapılandırmasını geri getirir. Masaüstü gelmiyorsa OpenCore menüsünden **RDNA4: Remove the driver (restore the pre-install config)** girdisini seçin ya da EFI yedeğinizden açın. [Elle kaldırma](installer/README-INSTALL.md#manual-uninstall)
+
+## Özellikler ve kayıtlı doğrulamalar
+
+Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir. 0.10.0'ın doğrulama kapsamı yukarıda açıklanmıştır.
+
+| Alan | Kayıtlı davranış |
 |---|---|
-| Masaüstü | WindowServer kartta (Metal) çalışır; AMFI ve SIP açık kalır (her Mac kendi Metal paketini imzalar) |
-| Ekranlar | DisplayPort'ta 4K 160 Hz + ikinci monitörde 165 Hz; modlar ve yenileme hızları monitörün EDID'inden; HDMI 2.0'da 165 Hz'e kadar |
-| Sıcak takma | İkinci monitör çalışırken takılabilir, çıkarılabilir ya da taşınabilir, video oynarken de |
-| Metal | Uygulamalar için Metal; OpenGL, Apple'ın GL-on-Metal katmanı üzerinden |
-| WebGL | Edge'de Google Haritalar (vektör harita): 3B dokular ve mipmap'leri, MSAA, tamsayı vertex öznitelikleri |
-| Ölçekli HiDPI | Ölçekli modda 4K (ör. 3008×1692): ekrana sadece bitmiş kareler gelir, cam kenar çubukları titremez |
-| Video çözme | Kartın VCN'inde H.264, HEVC (Main / Main10) ve VP9: Edge, Brave, Firefox, VLC, QuickTime; Safari ve Edge'de AV1 (8/10 bit, 4096×2304'e kadar). Bkz. [AV1 donanım çözme](docs/SETTINGS.md#av1-hardware-decoding-youtube-safari-edge) |
-| Video kodlama | VideoToolbox üzerinden H.264 ve HEVC donanım kodlayıcıları (OBS, ffmpeg `*_videotoolbox`) |
-| Fanlar | Varsayılan olarak kartın kendi eğrisi; RDNA4 Settings'te Sessiz / Serin ön ayarları, "fanlar hep açık" ve beş noktalı özel eğri |
-| Sıcaklıklar | Sıcak nokta ve fan her zaman; video motoru boştayken kenar / bellek / güç; `tools/smcnavi48gpu` ile iStat Menus için SMC anahtarları |
+| Masaüstü ve Metal | WindowServer ve uygulamalar Metal kullanır; OpenGL, Apple'ın GL-on-Metal katmanıyla çalışır |
+| Ekranlar | Referans 4K DisplayPort monitörde 160 Hz, ikinci ekranda 165 Hz; EDID'ye göre modlar ve ekran düzenine bağlı HDMI modları |
+| Çalışırken bağlantı | Video oynatımı sırasında da ikinci ekranı takma, çıkarma ve taşıma testleri; ana ekranı taşıma isteğe bağlıdır |
+| Web grafikleri | WebGL, Safari WebGPU hesaplaması ve PNG okuması; sürüme özel kontroller sürüm notlarında |
+| Ölçekli HiDPI | Referans 4K monitörde ölçekli çizim modları |
+| Video | H.264/HEVC çözme ve kodlama, VP9 ve AV1 yolları; donanım kullanımı codec, çözünürlük, uygulama ve sürüm doğrulamasına bağlıdır |
+| Fanlar | Kartın otomatik eğrisi, Quiet/Cool önayarları, sürekli fan ve özel beş noktalı eğri |
+| Sensörler | Hızlandırıcı istatistikleri ve isteğe bağlı VirtualSMC; RX 9060 XT telemetrisinin ayrı ayarları vardır |
 
-Bir şey çalışmıyor mu? Önce [Bilinen sorunlar](docs/KNOWN_ISSUES.md) sayfasına bakın.
+HDR, VRR, fan, video ve sensör ayarları kılavuzda açıklanır. [Ayarlar](docs/SETTINGS.md)
+
+## Çalıştırıldığı kartlar
+
+| Kart | Model | Kayıtlı kullanım | Bildirilen sürüm |
+|---|---|---|---|
+| RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; yukarıdaki 0.10.0 GPU kontrolleri | 0.1.9, 0.10.0 |
+| RX 9070 XT | Swift dahil XFX | Metal masaüstü ve DisplayPort'ta 2560×1440 144 Hz kullanıcı bildirimleri | rc6c–rc6v, [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) ve [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
+| RX 9060 XT | Sapphire PULSE (1da2:a493) | Masaüstü/Metal, DP + HDMI, yalnız HDMI ve donanımla video bildirimleri; Geekbench Metal sonuçları 89.469 ve 97.573; 16 GB kart ve 2560×1440 DP ekranla 0.1.9 sorunsuz bildirildi | rc4r–rc6x, 0.1.9 |
+| RX 9060 XT | Sapphire Nitro+ 16 GB | DP açıkken HDMI karanlık ve 310 Hz monitörde 240 Hz sınırı bildirildi; ayrı deneme inceleniyor | 0.1.9, [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
 
 ## Belgeler
 
-| Belge | Ne zaman okunur |
+| Belge | Ne zaman okunmalı |
 |---|---|
-| [Kurulum ve ilk açılış](docs/INSTALL.md) | Kurmadan önce: kurulumun değiştirdikleri, ilk açılış, busy boost |
-| [Ayarlar rehberi](docs/SETTINGS.md) | HDR, 10 bit, renkler, döndürme, VRR, fanlar, Safari, AV1, eski davranışa dönüş |
-| [Bilinen sorunlar](docs/KNOWN_ISSUES.md) | Bir şey çalışmadığında |
-| [Sürüm notları](CHANGELOG.md) | Her sürümde ne değişti |
-| [Depo yapısı ve derleme](docs/BUILDING.md) | Geliştiriciler: klasörler, lisanslar, derleme ve test |
-| [Sürümler nasıl hazırlanır ve doğrulanır](docs/RELEASE.md) | DMG'de ne var ve bu kaynakla nasıl doğrulanır |
-| [Katkıda bulunma](CONTRIBUTING.md) | Sorun bildirme, yeni kart test etme, değişiklik gönderme |
-| [Güvenlik](SECURITY.md) | Kurulumun macOS güvenliğinde değiştirdikleri, güvenlik açığı bildirme |
+| [Kurulum ve ilk açılış](docs/INSTALL.md) | Kurmadan veya güncellemeden önce |
+| [Ayarlar](docs/SETTINGS.md) | HDR, renk, döndürme, VRR, fanlar, Safari, AV1 ve anahtarlar |
+| [Bilinen sorunlar](docs/KNOWN_ISSUES.md) | Hata veya ekran düzeni sınırını araştırırken |
+| [Değişiklik günlüğü](CHANGELOG.md) | Sürümler ve önceki test sonuçları için |
+| [Depo yapısı ve derleme](docs/BUILDING.md) | Kaynak kodu derlerken veya incelerken |
+| [Paket doğrulama](docs/RELEASE.md) | Paket dosyalarını kaynakla karşılaştırırken |
+| [Katkıda bulunma](CONTRIBUTING.md) | Sorun bildirirken veya değişiklik gönderirken |
+| [Güvenlik](SECURITY.md) | Kurulumun güvenlik değişikliklerini öğrenirken |
 
 ## Sorun bildirme
 
-Bir [issue](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/new/choose) açın ve **RDNA4 Report**'un
-oluşturduğu zip dosyasını ekleyin (seri numarası, kullanıcı adı ya da başka kayıt içermez). Bkz. [CONTRIBUTING.md](CONTRIBUTING.md).
+Sürümü, kart modelini, macOS sürümünü, monitörleri ve bağlantıları yazarak bir issue açın ve **RDNA4 Report** uygulamasının ZIP dosyasını ekleyin. [Bildirim formu](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/new/choose) · [Katkıda bulunma](CONTRIBUTING.md)
 
-## Teşekkürler
+## Emeği geçenler
 
-Bu çalışma şunların üzerine kuruludur: Navi48 / Cobalt64 başlangıç tabanları, RDNA4FB (Sunneva N. Mariu), Mesa RADV,
-NullMoth Systems'in değişiklikleriyle metal2vulkan (Anees Iqbal), AMD'nin açık Linux amdgpu sürücüsü ve firmware'i, Lilu,
-OpenCore ve AMFIAnchor (acidanthera, b00t0x) ve rcodesign (Gregory Szorc).
+Bu çalışma Navi48 / Cobalt64 temelleri, RDNA4FB (Sunneva N. Mariu), Mesa RADV, NullMoth Systems değişiklikleriyle metal2vulkan (Anees Iqbal), AMD'nin Linux amdgpu kodu ve firmware'i, Lilu, OpenCore, AMFIAnchor (acidanthera, b00t0x) ve rcodesign (Gregory Szorc) üzerine kurulmuştur.
 
-AV1 / VP9 donanım çözme için AV1 ayrıştırıcısı, VideoToolbox eklentisinin yapısı (AV1 ve VP9) ve YouTube betiği
-[wh0ami7/vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) projesinden (**DrogaBox** ve **Izzy**, MIT) alınmıştır.
+AV1/VP9 ayrıştırıcısı, eklenti yapısı ve YouTube betiği DrogaBox ile Izzy'nin çalışmasından yararlanır. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT bildirimi](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-Test ve yardımları için **Roigo** ve **moka6483**'e özel teşekkürler.
+#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16 ve önceki ETS2/sensör katkıları için **moka12579**'a, #4 için **dependabot**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
 
 ## Lisans
 
-Projenin kendi kodu [MIT Lisansı](LICENSE) ile yayımlanmıştır. Başka projelerden gelen bileşenler kendi lisanslarını korur
-(LGPL-3.0-or-later, BSD-3-Clause, MIT, AMD'nin yeniden dağıtılabilir firmware lisansı ve diğerleri): bkz.
-[THIRD-PARTY.md](THIRD-PARTY.md) ve [LICENSES/](LICENSES/). Bu depoda Apple yazılımı yoktur.
+Projenin kendi kodu MIT lisansını kullanır. Diğer projelerden gelen bileşenler LGPL-3.0-or-later, BSD-3-Clause, MIT ve AMD firmware koşulları dahil kendi lisanslarını korur. Bildirimleri ve lisans metinleri depoda bulunur. [Proje lisansı](LICENSE) · [Üçüncü taraf bileşenler](THIRD-PARTY.md) · [Lisans metinleri](LICENSES/)
 
-## Projeye destek
+## Projeyi destekleyin
 
-Bu proje işinize yaradıysa küçük bir bağış benim için çok şey ifade eder: Yılbaşını ailemle geçirmek için bir uçak bileti almak
-istiyorum. Teşekkürler! 🙂
+Bu proje işinize yarıyorsa küçük bir bağış benim için çok anlamlı olur. Yeni yılı ailemle geçirmek için uçak bileti almak istiyorum. Teşekkür ederim! 🙂
 
-- **PayPal:** [5 $](https://paypal.me/EdenEko/5USD) · [10 $](https://paypal.me/EdenEko/10USD) · [15 $](https://paypal.me/EdenEko/15USD) · [20 $](https://paypal.me/EdenEko/20USD) · [istediğiniz miktar](https://paypal.me/EdenEko)
-- **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`
-  (sadece TRC20 ağından gönderin; başka ağdan gönderilen para kaybolabilir)
+- **PayPal:** [$5](https://paypal.me/EdenEko/5USD) · [$10](https://paypal.me/EdenEko/10USD) · [$15](https://paypal.me/EdenEko/15USD) · [$20](https://paypal.me/EdenEko/20USD) · [istediğiniz tutar](https://paypal.me/EdenEko)
+- **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM` (yalnızca TRC20 ağı)
+- **YouTube:** [LinuxLifeX](https://www.youtube.com/@LinuxLifeX)

@@ -31,32 +31,54 @@ CXXFLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -pthre
 
 # Display tests link the planner (navi48_rx4_sources.cpp) and AMD's display model (../dml).
 DISPLAY=(src/dcn/navi48_rx4_sources.cpp "$OUT/libdml.a")
+DCN_CUR=("$OUT/dcn41_dp_cursor.o")
+DP4K=("$OUT/libdcn41dp.a" "$OUT/libdml.a")
 
 # test file | extra sources
 TESTS=(
   "tests/appallow_test.cpp|"
+  "tests/appvis_test.cpp|"
   "tests/boost_test.cpp|"
   "tests/bootarg_cache_test.cpp|"
   "tests/capnotice_test.cpp|"
   "tests/fairq_test.cpp|"
   "tests/copywait_test.cpp|"
   "tests/ext_slots_test.cpp|"
+  "tests/idlex_test.cpp|"
   "tests/kcprofile_test.cpp|"
+  "tests/n44_sensors_test.cpp|"
   "tests/park_test.cpp|"
   "tests/prt_test.cpp|"
   "tests/ptbatch_test.cpp|"
   "tests/quar_test.cpp|"
+  "tests/roleswap/roleswap_test.cpp|"
+  "tests/pipeswap/pipeswap_test.cpp|"
+  "tests/pipeswap/engine_view_test.cpp|"
+  "tests/pipeswap/scanx_pair_test.cpp|"
+  "tests/pipeswap/engine_rows_test.cpp|"
+  "tests/pipeswap/mainmove_test.cpp|"
+  "tests/pipeswap/engine_producer_test.cpp|"
+  "tests/pipeswap/d2cursor_pair_test.cpp|"
+  "tests/pipeswap/extfloor_clock_test.cpp|"
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
+  "tests/vcn_contract_test.cpp|"
   "tests/vcn_foreign_test.cpp|"
   "tests/vcn_hint_test.cpp|"
   "tests/vcn_hint_transport_test.cpp|"
   "tests/vcn_idle_test.cpp|"
+  "tests/vcn_recover_test.cpp|"
   "tests/ws_hifirst_test.cpp|"
+  "tests/xhci_quiesce_test.cpp|"
+  "tests/shadow_token_test.cpp|"
+  "tests/appident_test.cpp|"
+  "tests/wsreserve_test.cpp|"
+  "tests/sysscale_test.cpp|"
   "tests/g1/main_rates_abi_test.cpp|"
   "tests/mainhdmi/mainhdmi_test.cpp|"
   "tests/ports/ports_test.cpp|"
   "tests/s986/sessions986_test.cpp|"
+  "tests/hevc8k/hevc8k_test.cpp|"
   "tests/uni/fan_test.cpp|"
   "tests/uni/fan_generic_test.cpp|"
   "tests/uni/card_profile_test.cpp|src/amd/card_profile.cpp src/amd/fw_table.cpp"
@@ -74,6 +96,13 @@ TESTS=(
   "tests/hp2/hdmi_boot_slot_test.cpp|DISPLAY"
   "tests/hp3/hdmi_rate_test.cpp|DISPLAY"
   "tests/hp3/idle_base_test.cpp|DISPLAY"
+  "tests/dp_cursor_poll_test.cpp|DCN_CUR"
+  "tests/dp4k/dyn_profile_test.cpp|DP4K"
+  "tests/dp4k/dp4k_pure_test.cpp|DISPLAY"
+  "tests/dp4k/vrr_p275mv_test.cpp|"
+  "tests/dp4k/smu_tier2_policy_test.cpp|"
+  "tests/dp4k/dp_mode2_test.cpp|"
+  "tests/dp_want_tick_test.cpp|"
 )
 
 # Tests whose expectations predate later driver releases go here until they are updated
@@ -99,11 +128,29 @@ build_dml() {
   ar rcs "$OUT/libdml.a" "$OUT"/dml/*.o
 }
 
+build_dcn41_cursor() {
+  clang -std=c11 -O1 -Wall -Wextra -I../dcn41 \
+    -c ../dcn41/dcn41_dp_cursor.c -o "$OUT/dcn41_dp_cursor.o"
+}
+
+build_dcn41_dp() {
+  mkdir -p "$OUT/dcn41dp"
+  local f
+  for f in ../dcn41/dcn41_dp_secondary.c ../dcn41/dcn41_dp_profile60.c ../dcn41/dcn41_dp_stream.c \
+           ../dcn41/dcn41_dp_cursor.c ../dcn41/dcn41_dp160_modeset.c ../dcn41/dcn41_dp160_restore60.c; do
+    clang -std=c11 -O1 -Wall -Wextra -I../dcn41 -I../dml \
+      -c "$f" -o "$OUT/dcn41dp/$(basename "$f" .c).o" || return 1
+  done
+  ar rcs "$OUT/libdcn41dp.a" "$OUT"/dcn41dp/*.o
+}
+
 pass=0; fail=0; failed=()
 run_one() {   # $1 = "test|extra"
   local t=${1%%|*} extra=${1#*|} name exe log
   local srcs=()
   if [ "$extra" = DISPLAY ]; then srcs=("${DISPLAY[@]}")
+  elif [ "$extra" = DCN_CUR ]; then srcs=("${DCN_CUR[@]}")
+  elif [ "$extra" = DP4K ]; then srcs=("${DP4K[@]}")
   elif [ -n "$extra" ]; then read -r -a srcs <<< "$extra"; fi
   name=$(echo "${t#tests/}" | tr / _); name=${name%.cpp}
   exe="$OUT/$name"; log="$OUT/$name.log"
@@ -123,17 +170,29 @@ run_one() {   # $1 = "test|extra"
 }
 
 if [ -n "$ONLY" ]; then
-  sel=(); need_dml=0
+  sel=(); need_dml=0; need_dcn_cur=0; need_dcn41=0
   for e in "${TESTS[@]}" ${STALE[@]+"${STALE[@]}"}; do
-    case "${e%%|*}" in *"$ONLY"*) sel+=("$e"); [ "${e#*|}" = DISPLAY ] && need_dml=1 ;; esac
+    case "${e%%|*}" in *"$ONLY"*)
+      sel+=("$e")
+      [ "${e#*|}" = DISPLAY ] && need_dml=1
+      [ "${e#*|}" = DCN_CUR ] && need_dcn_cur=1
+      [ "${e#*|}" = DP4K ] && { need_dml=1; need_dcn41=1; }
+    ;; esac
   done
   [ ${#sel[@]} -gt 0 ] || { echo "no test path contains '$ONLY'" >&2; exit 2; }
   if [ "$need_dml" = 1 ]; then build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }; fi
+  if [ "$need_dcn_cur" = 1 ]; then build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }; fi
+  if [ "$need_dcn41" = 1 ]; then build_dcn41_dp || { echo "could not build ../dcn41 for the dp4k tests" >&2; exit 1; }; fi
   for e in "${sel[@]}"; do run_one "$e"; done
   echo "kernel host tests: $pass passed, $fail failed"
   [ "$fail" = 0 ]; exit
 fi
 build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }
+build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }
+build_dcn41_dp || { echo "could not build ../dcn41 for the dp4k tests" >&2; exit 1; }
+# The generated pipe-exchange table must match the plans it was made from.
+if python3 tools/gen-pipeswap.py --check; then printf 'pass        %s\n' "tools/gen-pipeswap.py --check"; pass=$((pass + 1))
+else printf 'FAIL        %s\n' "tools/gen-pipeswap.py --check"; fail=$((fail + 1)); failed+=("gen-pipeswap"); fi
 for e in "${TESTS[@]}"; do run_one "$e"; done
 if [ "$ALL" = 1 ]; then
   echo "--- stale tests (known failures) ---"

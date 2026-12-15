@@ -135,7 +135,7 @@ static uint64_t rd64(uintptr_t a) { uint64_t v = 0; rd(a, &v, 8); return v; }
 static uint32_t rd32(uintptr_t a) { uint32_t v = 0; rd(a, &v, 4); return v; }
 
 /* ---------------- capability object (static, process lifetime) */
-#define N48_BANDWIDTH UINT64_C(0x43800000) /* 4096 x 2304 x 120 */
+#define N48_BANDWIDTH UINT64_C(0x7F800000) /* 8192 x 4352 x 60 (kernel 0.1.170, HEVC 8K; was 4096 x 2304 x 120, which it exceeds); fits the u32 replies */
 static struct n48_avd_engine_cap eng_vcn, eng_gfx;
 static struct n48_avd_function_cap fn_h264, fn_target, fn_chain, fn_pp, fn_hevc, fn_vp9, fn_chain_hevc, fn_enc264, fn_enc265;
 static const struct n48_avd_engine_cap *engines[2];
@@ -381,7 +381,9 @@ static int create_contexts(void *driver, struct n48_avd_context_create *init) {
         n48b("CreateContexts.function", (uintptr_t)f, 0x40);
         /* Sizes the kernel service cannot decode are refused HERE: a failed creation makes VideoToolbox use its
          * software decoder; a failure at the first picture would only give broken frames (AppleGVA ignores it). */
-        if (f && f->kind == 1 && (f->width < 16 || f->width > 4096 || f->height < 16 || f->height > 2304 ||
+        /* 0.6.x (kernel 0.1.170): HEVC up to 8192x4352; the probe below then needs a kernel that says N48V_FLAG_HUGE. */
+        const uint32_t max_w = f && f->subtype == 0x800 ? 8192u : 4096u, max_h = f && f->subtype == 0x800 ? 4352u : 2304u;
+        if (f && f->kind == 1 && (f->width < 16 || f->width > max_w || f->height < 16 || f->height > max_h ||
                                   ((f->width | f->height) & 1))) {
             n48e("CreateContexts: %ux%u is outside the hardware decoder's range: refusing (software decode)", f->width, f->height);
             for (uint32_t k = 0; k < i; k++) { free(info->contexts[k]); info->contexts[k] = NULL; }
@@ -647,6 +649,13 @@ static void record_h264(struct drv *d, uintptr_t cmd, uint64_t n) {
     }
     if (dep) n48b("h264.dep", dep, 0x40);
 }
+static uint32_t avd_status_from_bridge(int rc) {
+    if (rc == N48_OK) return 0u;
+    if (rc == N48_RESOURCES) return 7u; /* AVD memory / resource exhaustion */
+    if (rc == N48_ARGUMENT) return 5u;
+    if (rc == N48_UNSUPPORTED) return 1u;
+    return 3u;
+}
 /* ---------------- H.264 picture: AppleGVA payload -> parser -> kernel service */
 static uint32_t gu(const uint8_t *p, size_t off) { uint32_t v; memcpy(&v, p + off, 4); return v; }
 static void scaling_from(const uint8_t *p, size_t flag, size_t present, size_t l4, size_t l8, size_t def,
@@ -773,6 +782,7 @@ static uint32_t decode_h264(struct drv *d, uintptr_t cmd, uint64_t n) {
             uint64_t t0 = mach_absolute_time();
             rc = n48_bridge_decode(c->bridge, au, (size_t)total, &view, n, &done);
             uint64_t t1 = mach_absolute_time();
+            if (rc != N48_OK) n48_nv12_clear_neutral(&view, IOSurfaceGetPixelFormat(surface));
             n48_surface_unlock(surface);
             uint64_t call_ns = 0, cp_ns = 0, kernel_us = 0;
             n48_bridge_timing(c->bridge, &call_ns, &cp_ns, &kernel_us);
@@ -780,8 +790,8 @@ static uint32_t decode_h264(struct drv *d, uintptr_t cmd, uint64_t n) {
                  (unsigned long long)n, rc, (unsigned long long)done.fence, done.poc, (unsigned long long)total,
                  (unsigned long long)(t1 - t0) / 1000, (unsigned long long)call_ns / 1000,
                  (unsigned long long)kernel_us, (unsigned long long)cp_ns / 1000);
-            if (rc == N48_OK) status = 0;
-            else why = "decode";
+            status = avd_status_from_bridge(rc);
+            if (rc != N48_OK) why = rc == N48_RESOURCES ? "kernel resources exhausted" : "decode";
         }
     }
     if (!why && changed) {
@@ -860,6 +870,7 @@ static uint32_t decode_vp9(struct drv *d, uintptr_t cmd, uint64_t n) {
             uint64_t t0 = mach_absolute_time();
             rc = n48_bridge_decode_vp9(c->bridge, (const uint8_t *)frame, bytes, &view, &done);
             uint64_t t1 = mach_absolute_time();
+            if (rc != N48_OK) n48_nv12_clear_neutral(&view, IOSurfaceGetPixelFormat(surface));
             n48_surface_unlock(surface);
             uint64_t call_ns = 0, cp_ns = 0, kernel_us = 0;
             n48_bridge_timing(c->bridge, &call_ns, &cp_ns, &kernel_us);
@@ -867,7 +878,7 @@ static uint32_t decode_vp9(struct drv *d, uintptr_t cmd, uint64_t n) {
                  "call_us=%llu kernel_us=%llu copy_us=%llu", (unsigned long long)n, rc, (unsigned long long)done.fence, done.slot,
                  done.decoded, done.show, done.show_existing, done.key, bytes, (unsigned long long)(t1 - t0) / 1000,
                  (unsigned long long)call_ns / 1000, (unsigned long long)kernel_us, (unsigned long long)cp_ns / 1000);
-            if (rc != N48_OK) why = "decode";
+            if (rc != N48_OK) { status = avd_status_from_bridge(rc); why = rc == N48_RESOURCES ? "kernel resources exhausted" : "decode"; }
             else if (done.show_existing) why = "show_existing_frame reached the driver"; /* AppleGVA shows those itself */
             else status = 0;
         }
@@ -1065,6 +1076,7 @@ static uint32_t decode_hevc(struct drv *d, uintptr_t cmd, uint64_t n) {
             uint64_t t0 = mach_absolute_time();
             const int rc = n48_bridge_decode_hevc(c->bridge, in, au, bytes, have_lists ? lists : NULL, &view, &done);
             uint64_t t1 = mach_absolute_time();
+            if (rc != N48_OK) n48_nv12_clear_neutral(&view, IOSurfaceGetPixelFormat(surface));
             n48_surface_unlock(surface);
             uint64_t call_ns = 0, cp_ns = 0, kernel_us = 0;
             n48_bridge_timing(c->bridge, &call_ns, &cp_ns, &kernel_us);
@@ -1072,7 +1084,8 @@ static uint32_t decode_hevc(struct drv *d, uintptr_t cmd, uint64_t n) {
                  "kernel_us=%llu wait_us=%llu copy_us=%llu", (unsigned long long)n, rc, (unsigned long long)done.fence, in->nal_type,
                  in->poc, done.slot, done.missing, bytes, (unsigned long long)(t1 - t0) / 1000, (unsigned long long)call_ns / 1000,
                  (unsigned long long)kernel_us, (unsigned long long)n48_bridge_wait_us(c->bridge), (unsigned long long)cp_ns / 1000);
-            if (rc == N48_OK) status = 0; else why = "decode";
+            status = avd_status_from_bridge(rc);
+            if (rc != N48_OK) why = rc == N48_RESOURCES ? "kernel resources exhausted" : "decode";
         }
     }
     c->pictures++;

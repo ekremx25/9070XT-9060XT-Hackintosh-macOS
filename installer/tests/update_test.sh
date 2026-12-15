@@ -56,6 +56,7 @@ bundle() {   # $1 folder, $2 executable name, $3 version, $4 content
 
 fixture() {   # $1 case name; sets case_dir root efi rel sv P G REAL V VREAL NB
   name=$1
+  test_card=navi48
   case_dir="$AUDIT/$name"; root="$case_dir/root"; efi="$case_dir/efi"; rel="$case_dir/rel"; sv="$case_dir/sysvol"
   P="$rel/payload"; G="$root/Library/GPUBundles/Navi48Metal.bundle"; REAL="$root/Library/GPUBundles/.Navi48Metal.bundle.real"
   V="$root/Library/GPUBundles/Navi48VADriver.bundle"; VREAL="$root/Library/GPUBundles/.Navi48VADriver.bundle.real"
@@ -81,7 +82,7 @@ fixture() {   # $1 case name; sets case_dir root efi rel sv P G REAL V VREAL NB
 }
 
 run() {   # n48-install-root.sh <args> in fake mode; output appended to $case_dir/out
-  N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
+  N48_ROOT="$root" N48_FAKE=1 N48_CARD="$test_card" N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
     N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
 }
 boot_guard() {
@@ -93,7 +94,7 @@ receipt="Library/Application Support/RDNA4/receipt.txt"
 ST="Library/Application Support/RDNA4"
 blesses() { count "(fake) bless" "$case_dir/out"; }
 SM=System/Library/Extensions/Navi48Metal.bundle
-upd() { : > "$case_dir/upd"; N48_LOADED_UUID=${LOADED:-$(head -1 "$efi/EFI/OC/Kexts/Navi48Bringup.kext/Contents/MacOS/Navi48Bringup" 2>/dev/null)} N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
+upd() { : > "$case_dir/upd"; N48_LOADED_UUID=${LOADED:-$(head -1 "$efi/EFI/OC/Kexts/Navi48Bringup.kext/Contents/MacOS/Navi48Bringup" 2>/dev/null)} N48_ROOT="$root" N48_FAKE=1 N48_CARD="$test_card" N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
           N48_EFI="$efi" N48_NVRAM_DIR="$nv" /bin/sh "$SCRIPT" "$@" > "$case_dir/upd" 2>&1; }
 v2() {   # the next release, in place of $rel: new kernel, new Metal, one service file changed
   bundle "$P/EFI-Kexts/Navi48Bringup.kext" Navi48Bringup 0.1.92 bringup-92
@@ -213,6 +214,106 @@ N48_EFI="$efi" N48_EFI2="$other" N48_LOADED_UUID=bringup N48_ROOT="$root" N48_FA
 expect_eq "$(cut -f2 "$case_dir/de")" "$efi" "driver-efi names the EFI with the running kext"
 LOADED=another-kext; upd update-plan "$efi" "$rel" || fail "plan refused"; expect_grep "is NOT the one this Mac started with" "$case_dir/upd"
 LOADED=; upd update-plan "$efi" "$rel" || fail "plan refused"; expect_nogrep "NOT the one" "$case_dir/upd"
+ok
+
+# ---------- 10. an install that stops half way puts config.plist back by itself; Uninstall then clears the rest and Install works ----------
+fixture halfway; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+cfg_before=$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')
+# the services' Python does not run: do_install stops AFTER config.plist was edited
+mkdir -p "$P/python/bin" "$P/python/lib/pkgconfig" "$P/python/share/man/man1"; printf '#!/bin/sh\nexit 1\n' > "$P/python/bin/python3.12"; chmod +x "$P/python/bin/python3.12"
+run install "$efi" "$rel" && fail "an install with a broken Python went through"
+expect_grep "the bundled Python does not run" "$case_dir/out"
+expect_grep "config.plist was put back as it was before" "$case_dir/out"
+expect_grep "run RDNA4 Uninstall" "$case_dir/out"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist is the pre-install one again"
+expect_nogrep "^done	ok" "$root/$receipt"
+expect_absent "$efi/EFI/OC/config.plist.rdna4-restore"
+run uninstall || fail "uninstall after a half install"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist unchanged by the uninstall"
+expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"; expect_absent "$root/$receipt"
+rm -rf "$P/python"
+run install "$efi" "$rel" || fail "install after the clean-up failed"
+expect_grep "^done	ok" "$root/$receipt"
+ok
+
+# ---------- 11. a stop BEFORE config.plist is edited says so and leaves it alone ----------
+fixture early; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+cfg_before=$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')
+: > "$P/GPUBundles/Navi48Metal.bundle/Contents/SIGN-FAIL"
+run install "$efi" "$rel" && fail "an install with a bundle that cannot be signed went through"
+expect_grep "config.plist was not changed yet" "$case_dir/out"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist untouched"
+ok
+
+# ---------- 12. config.plist cannot be copied (EFI read-only or full): nothing is written, no receipt, Install can be run again ----------
+if [ "$(id -u)" != 0 ]; then
+  fixture nocopy; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+  chmod 555 "$efi/EFI/OC"
+  run install "$efi" "$rel" && { chmod 755 "$efi/EFI/OC"; fail "an install without a config copy went through"; }
+  chmod 755 "$efi/EFI/OC"
+  expect_grep "nothing changed" "$case_dir/out"
+  expect_absent "$root/$receipt"; expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"
+  run install "$efi" "$rel" || fail "install after the EFI became writable failed"
+  expect_grep "^done	ok" "$root/$receipt"
+  ok
+fi
+
+# ---------- 13. a kext copy to the EFI that fails leaves the old kext whole under its name ----------
+fixture kextcopy; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+bundle "$efi/EFI/OC/Kexts/Lilu.kext" Lilu 1.6.0 old-lilu
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"
+  run install "$efi" "$rel" && { chmod 644 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"; fail "an install with an unreadable Lilu went through"; }
+  chmod 644 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"
+  expect_eq "$(cat "$efi/EFI/OC/Kexts/Lilu.kext/Contents/MacOS/Lilu")" old-lilu "the EFI's own Lilu is still whole"
+  expect_absent "$efi/EFI/OC/Kexts/Lilu.kext.rdna4-new"
+  ok
+fi
+
+# The sensor package adds one plugin after VirtualSMC and tracks it for uninstall.
+fixture smc; test_card=navi44; nv="$case_dir/nvram"; mkdir -p "$nv"
+cp "$P/defaults/navi48.bootargs" "$P/defaults/navi44.bootargs"
+: > "$P/defaults/navi44.nvram"
+oc="$efi/EFI/OC"; plugin=SMCNavi48GPU.kext
+bundle "$oc/Kexts/VirtualSMC.kext" VirtualSMC 1.3.7 virtualsmc
+$PB -c 'Add :Kernel:Add:0 dict' "$c"
+$PB -c 'Add :Kernel:Add:0:BundlePath string VirtualSMC.kext' "$c"
+$PB -c 'Add :Kernel:Add:0:Enabled bool true' "$c"
+cp "$c" "$case_dir/original.plist"
+run install "$efi" "$rel" || fail 'initial installation'
+bundle "$P/EFI-Kexts/$plugin" SMCNavi48GPU 1.2.0 smc
+cp "$c" "$case_dir/before.plist"
+upd update-plan "$efi" "$rel" || fail 'SMC update plan'
+expect_grep 'SMCNavi48GPU.kext: none -> 1.2.0' "$case_dir/upd"
+cmp "$c" "$case_dir/before.plist" || fail 'update plan changed the config'
+expect_absent "$oc/Kexts/$plugin"
+upd update "$efi" "$rel" || fail 'SMC update'
+expect_dir "$oc/Kexts/$plugin"
+expect_grep "efi-file.*SMCNavi48GPU.kext" "$root/$receipt"
+entries=$($PB -c 'Print :Kernel:Add' "$c" | awk '/BundlePath = / {print $3}')
+expect_eq "$(printf '%s\n' "$entries" | awk '/^VirtualSMC.kext$/ {getline; print}')" "$plugin" 'VirtualSMC dependency order'
+upd update-plan "$efi" "$rel" || fail 'repeat SMC plan'
+expect_grep 'Nothing to update' "$case_dir/upd"
+run uninstall || fail 'uninstall after SMC update'
+expect_absent "$oc/Kexts/$plugin"; expect_dir "$oc/Kexts/VirtualSMC.kext"
+cmp "$c" "$case_dir/original.plist" || fail 'SMC uninstall failed to restore config'
+ok
+
+run install "$efi" "$rel" || fail 'fresh SMC install'
+expect_dir "$oc/Kexts/$plugin"
+expect_grep 'SMCNavi48GPU.kext' "$c"
+run uninstall || fail 'fresh SMC uninstall'
+expect_absent "$oc/Kexts/$plugin"
+bundle "$oc/Kexts/$plugin" SMCNavi48GPU 1.1.2 manual
+run plan "$efi" "$rel" || fail 'existing plugin plan'
+expect_grep 'manually installed SMCNavi48GPU' "$case_dir/out"
+run install "$efi" "$rel" || fail 'install with existing plugin'
+expect_nogrep 'SMCNavi48GPU' "$c"
+run uninstall || fail 'uninstall with existing plugin'
+expect_eq "$(cat "$oc/Kexts/$plugin/Contents/MacOS/SMCNavi48GPU")" manual 'manual plugin kept'
+$PB -c 'Set :Kernel:Add:0:Enabled false' "$c"
+run plan "$efi" "$rel" || fail 'disabled VirtualSMC plan'
+expect_grep 'requires an enabled VirtualSMC' "$case_dir/out"
 ok
 
 echo "update test: $TESTS cases passed"

@@ -2,6 +2,7 @@
 // Navi 48 must name exactly 0.0.969's blobs; Navi 44 its own; an absent Navi 44 blob is size 0 (fail-closed).
 #include "../../src/amd/card_profile.h"
 #include "../../src/fw/fw_table.h"
+#include "../source_text.h"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -26,6 +27,12 @@ int main(int argc, char **argv) {
     ok(card_profile_for_device(0x7550) && card_profile_for_device(0x7550)->kind == CardKind::Navi48, "7550 -> Navi 48");
     ok(card_profile_for_device(0x7551) && card_profile_for_device(0x7551)->kind == CardKind::Navi48, "7551 -> Navi 48");
     ok(card_profile_for_device(0x7590) && card_profile_for_device(0x7590)->kind == CardKind::Navi44, "7590 -> Navi 44");
+    // Mesa's ac_identify_chip reads external_rev even when the PCI ID and marketing name match.
+    const auto radv = n48test::read_file("../../mesa/radv-gfx1200-runtime.patch");
+    const auto copy = radv.find("d = *base;");
+    const auto revision = radv.find("d.dev.external_rev = 0x40 + d.dev.chip_rev;", copy);
+    const auto ready = radv.find("built = true;", copy);
+    ok(ready != std::string::npos && revision < ready, "RADV overrides the copied Navi 48 revision for Navi 44");
     ok(!card_profile_for_device(0x7480) && !card_profile_for_device(0x73bf), "other AMD ids -> none");
     ok(card_profile_for_device(0x7550)->proven && !card_profile_for_device(0x7590)->proven, "only Navi 48 proven");
     const char *n48[][2] = {{"psp_14_0_3_sos","11"},{"psp_14_0_3_ta","12"},{"gc_12_0_1_imu","13"},{"gc_12_0_1_pfp","14"},{"gc_12_0_1_me","15"},

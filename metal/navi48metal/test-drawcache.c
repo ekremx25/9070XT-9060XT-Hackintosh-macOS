@@ -103,6 +103,57 @@ int main(void) {
       k2 = rk(1, 0); k2.a[0].format = 1000 + 7; CHECK("entries still found when full", n48dc_rp_find(c, &k2) == 0x207, "hit");
       free(c); }
 
+    // ---- 6. 16-entry descriptor-set LRU ring ----
+    { n48dc_enc *r = (n48dc_enc *)calloc(1, sizeof *r); n48dc_enc_init(r);
+      n48dc_psig ps; uint64_t got = 0; int ab = -1;
+      // Alternating A -> B -> A hits ring with alreadyBound == 0, then A again hits with alreadyBound == 1
+      n48dc_enc_layout(r, 1);
+      n48dc_psig_begin(&ps, &r->st[1], 1, 10); n48dc_psig_push(&ps, 0xA1);
+      CHECK("ring: A initial miss", !n48dc_stage_lookup_p(&r->st[1], &ps, &got, &ab), "miss");
+      n48dc_stage_store_p(&r->st[1], &ps, 0x1001);
+      n48dc_psig_begin(&ps, &r->st[1], 1, 10); n48dc_psig_push(&ps, 0xB1);
+      CHECK("ring: B initial miss", !n48dc_stage_lookup_p(&r->st[1], &ps, &got, &ab), "miss");
+      n48dc_stage_store_p(&r->st[1], &ps, 0x1002);
+      n48dc_psig_begin(&ps, &r->st[1], 1, 10); n48dc_psig_push(&ps, 0xA1);
+      CHECK("ring: alternating back to A hits ring (rebind, skip alloc/fill)", n48dc_stage_lookup_p(&r->st[1], &ps, &got, &ab) && got == 0x1001 && ab == 0, "got=%#llx ab=%d", (unsigned long long)got, ab);
+      n48dc_psig_begin(&ps, &r->st[1], 1, 10); n48dc_psig_push(&ps, 0xA1);
+      CHECK("ring: repeat A after promotion hits alreadyBound == 1", n48dc_stage_lookup_p(&r->st[1], &ps, &got, &ab) && got == 0x1001 && ab == 1, "got=%#llx ab=%d", (unsigned long long)got, ab);
+      // Survives layout change and pass split (requires rebind, skips alloc/fill)
+      n48dc_enc_layout(r, 2); n48dc_enc_reset_bound(r); n48dc_enc_layout(r, 1);
+      n48dc_psig_begin(&ps, &r->st[1], 1, 10); n48dc_psig_push(&ps, 0xB1);
+      CHECK("ring: survives layout change + pass reset with alreadyBound == 0", n48dc_stage_lookup_p(&r->st[1], &ps, &got, &ab) && got == 0x1002 && ab == 0, "got=%#llx ab=%d", (unsigned long long)got, ab);
+      // LRU eviction at 16 entries: insert 0..15, touch 0 so 1 becomes LRU, insert 16 -> 1 evicted, 0 kept
+      n48dc_enc_init(r);
+      for (uint64_t i = 0; i < N48DC_RING; i++) {
+          n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x500 + i);
+          n48dc_stage_store_p(&r->st[0], &ps, 0x2000 + i);
+      }
+      n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x500);
+      CHECK("ring: touch entry 0 refreshes LRU", n48dc_stage_lookup_p(&r->st[0], &ps, &got, &ab) && got == 0x2000 && ab == 0, "got=%#llx", (unsigned long long)got);
+      n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x500 + N48DC_RING);
+      n48dc_stage_store_p(&r->st[0], &ps, 0x2000 + N48DC_RING);
+      n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x501);
+      CHECK("ring: LRU entry 1 was evicted", !n48dc_stage_lookup_p(&r->st[0], &ps, &got, &ab), "evicted");
+      n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x500);
+      CHECK("ring: touched entry 0 survived eviction", n48dc_stage_lookup_p(&r->st[0], &ps, &got, &ab) && got == 0x2000, "got=%#llx", (unsigned long long)got);
+      free(r); }
+
+    // ---- 7. 8-entry compute descriptor-set LRU ring (n48cdc_ring) ----
+    { n48cdc_ring cr; memset(&cr, 0, sizeof cr);
+      uint64_t s1[5] = { 1, 10, 0xB0, 0, 4096 }, s2[5] = { 1, 10, 0xB0, 256, 4096 };
+      CHECK("cdc: initial miss", n48cdc_find(&cr, s1, 5) == 0 && cr.misses == 1, "misses=%llu", (unsigned long long)cr.misses);
+      n48cdc_put(&cr, s1, 5, 0xC001);
+      CHECK("cdc: exact hit", n48cdc_find(&cr, s1, 5) == 0xC001 && cr.hits == 1, "hits=%llu", (unsigned long long)cr.hits);
+      CHECK("cdc: buffer offset mutation misses", n48cdc_find(&cr, s2, 5) == 0, "miss");
+      n48cdc_put(&cr, s2, 5, 0xC002);
+      CHECK("cdc: alternating back to s1 hits", n48cdc_find(&cr, s1, 5) == 0xC001, "hit");
+      memset(&cr, 0, sizeof cr);
+      for (uint64_t i = 0; i < N48CDC_SLOTS; i++) { uint64_t w[3] = { 1, 20, i }; n48cdc_put(&cr, w, 3, 0xD000 + i); }
+      { uint64_t w0[3] = { 1, 20, 0 }; CHECK("cdc: touch slot 0 refreshes LRU", n48cdc_find(&cr, w0, 3) == 0xD000, "hit"); }
+      { uint64_t w8[3] = { 1, 20, 8 }; n48cdc_put(&cr, w8, 3, 0xD008); }
+      { uint64_t w1[3] = { 1, 20, 1 }, w0[3] = { 1, 20, 0 };
+        CHECK("cdc: LRU slot 1 evicted, slot 0 kept", n48cdc_find(&cr, w1, 3) == 0 && n48cdc_find(&cr, w0, 3) == 0xD000, "ok"); } }
+
     printf("%s: %d failure(s)\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;
 }

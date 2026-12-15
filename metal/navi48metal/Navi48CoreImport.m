@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_shadowtoken.h"
 
 // ---------------------------------------------------------------------------------------------------------------
 // P4 import cache (n48_impcache.h decides, this block does the Vulkan / CF calls). ON by default since build 16 (F2); the kill file /private/tmp/n48m-noimpcache switches it OFF, latched ONCE at device creation;
@@ -119,9 +120,13 @@ VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkMemoryAl
         pthread_mutex_lock(&N48IC.mu); size_t k = n48ic_flush_some(&N48IC.c, st, want); pthread_mutex_unlock(&N48IC.mu);
         if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }   // Synchronous here (the room is needed now)
         if (r != VK_SUCCESS) {
-            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); pthread_mutex_unlock(&N48IC.mu);
+            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); const size_t qn = N48IC.c.nrl; pthread_mutex_unlock(&N48IC.mu);
+            if (qn) {   // Wait up to 200 ms for in-flight fence completions so queued unused imports can be freed before F1 fallback
+                if (N48P.on) { for (int w = 0; w < 200; w++) { uint64_t s2, c2; n48_imp_fence(&s2, &c2); if (c2 >= st) break; usleep(1000); } }
+                k |= qn;
+            }
             if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }
-            N48LOG("P4 impcache: an import of %zu bytes was refused twice (VkResult %d after giving back every unused import)", ialloc, (int)r);
+            N48LOG("P4 impcache: an import of %zu bytes %s after giving back every unused import (VkResult %d)", ialloc, r == VK_SUCCESS ? "recovered" : "was refused twice", (int)r);
         }
     }
     if (r != VK_SUCCESS) { *out = VK_NULL_HANDLE; return r; }
@@ -140,6 +145,17 @@ void n48_imp_put(VkDeviceMemory mem) {
     pthread_mutex_lock(&N48IC.mu); n48ic_unref(&N48IC.c, (void *)mem, n48_now(), st); pthread_mutex_unlock(&N48IC.mu);
     n48_imp_drain();
 }
+static int n48sh_firsttouch_on(void) {   // 1 = kill file /private/tmp/n48m-sh-firsttouch restores first-touch shadow creation (checked at most once/s)
+    static _Atomic uint64_t next; static _Atomic int val;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-sh-firsttouch", F_OK) == 0);
+    return atomic_load(&val);
+}
+static BOOL n48_imp_unproven(uint32_t sid, uint64_t alloc) {
+    if (!N48IC.on) return NO;
+    pthread_mutex_lock(&N48IC.mu); const int u = n48ic_id_unproven(&N48IC.c, sid, alloc); pthread_mutex_unlock(&N48IC.mu);
+    return u ? YES : NO;
+}
 static int n48w273_on(void) {
     if (!n48_is_ws()) return 0;
     static _Atomic uint64_t next; static _Atomic int val = 1;
@@ -147,6 +163,21 @@ static int n48w273_on(void) {
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
         const int v = access("/private/tmp/n48m-nows273", F_OK) != 0;
         if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273: WindowServer shadows from 4 MiB, opt-out only for surfaces changed on most touches (30 s): %s", v ? "ON" : "OFF (/private/tmp/n48m-nows273)");
+    }
+    return atomic_load(&val);
+}
+// Application shared VRAM shadows from 4 MiB (matching WindowServer Metal 273 and kernel kShadowMinBytes = 4 MiB):
+// WebKit/Chromium browser tiles (e.g. 2734x1024 = 10.7 MiB, 2734x672 = 7.0 MiB) previously bypassed shadows (< 16 MiB),
+// rendering heavy blended passes directly over PCIe into uncached GTT (140-340 ms vs 0.25 ms in VRAM) and bumping the
+// IOSurface seed every frame so WindowServer re-uploaded and opted out. Sharing the same 4 MiB VRAM shadow keeps both
+// rendering and compositing in the 15 GiB VRAM-only high pool. Kill file: /private/tmp/n48m-noapp273.
+static int n48a273_on(void) {
+    if (n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noapp273", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273-app: application shared VRAM shadows from 4 MiB: %s", v ? "ON" : "OFF (/private/tmp/n48m-noapp273)");
     }
     return atomic_load(&val);
 }
@@ -179,7 +210,7 @@ void n48p274_pace(int inst) {
     const uint64_t f = atomic_fetch_add(&frames, 1) + 1;
     if (f % 5000 == 0) N48LOG("Metal 274 pacing: %llu present attempts, %llu waited (%.1f ms in all)", (unsigned long long)f, (unsigned long long)atomic_load(&paced), (double)atomic_load(&sleptNs) / 1e6);
 }
-uint64_t n48sh_minb(void) { return n48w273_on() ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
+uint64_t n48sh_minb(void) { return (n48w273_on() || n48a273_on()) ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
 struct N48SH_s N48SH = { .mu = PTHREAD_MUTEX_INITIALIZER, .memType = -1 };
 static int n48sh_kcall(uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t out[4]) {
     uint32_t nout = 4; memset(out, 0, 4 * sizeof(uint64_t));
@@ -198,10 +229,13 @@ void n48sh_latch(void) {
     const int kill = access(N48_SHADOW_KILL, F_OK) == 0;
     N48SH.on = N48SH.call && N48SH.boh && N48SH.memType >= 0 && !kill;
     uint64_t o[4] = {0}; int r = -1;
-    if (N48SH.on && N48SH.ws) { const uint64_t in[3] = { 2, 0, 0 }; r = n48sh_kcall(49u, in, 3, o); if (r) N48SH.on = 0; }   // WindowServer announces; a kernel without the selectors refuses
+    // WindowServer announces; a kernel without the selectors refuses. Metal 289: every process asks (op 2 changes nothing for an application): out[2] = 1 is a
+    // kernel that attaches a shadow only with its token (0.1.164). An older kernel leaves 0 and gets the 7-word call as before.
+    if (N48SH.on) { const uint64_t in[3] = { 2, 0, 0 }; r = n48sh_kcall(49u, in, 3, o); if (r == 0) N48SH.tok = o[2] == 1ull; else if (N48SH.ws) N48SH.on = 0; }
     N48LOG("Metal 132 shadows: %s (RADV call %s, bo handle %s, VRAM-only memory type %d, kill file %s%s%s)%s", N48SH.on ? "ON" : "OFF", N48SH.call ? "yes" : "NO", N48SH.boh ? "yes" : "NO",
            N48SH.memType, N48_SHADOW_KILL, kill ? " PRESENT" : " absent", N48SH.test ? ", TEST creation allowed" : "",
            N48SH.ws ? (r == 0 ? "; WindowServer announced (kernel answered)" : "; WindowServer announce REFUSED by the kernel (older kernel?): off") : "");
+    N48LOG("Metal 289 shadows: %s", N48SH.tok ? "a shadow is shared only with the token stored on its IOSurface (kernel 0.1.164 or later)" : "the kernel does not use tokens (before 0.1.164): shadows are found by surface number, as before");
 }
 static BOOL n48sh_killed(void) {
     const uint64_t now = n48_now();
@@ -222,7 +256,7 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
 }
 void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
-    const int ws273 = n48w273_on();
+    const int ws273 = n48w273_on() || n48a273_on();
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
@@ -276,11 +310,20 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     }
     pthread_mutex_lock(&N48SH.mu);
     for (n48sh_e *e = N48SH.list; e; e = e->next)
-        if (e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
+        if (!e->split && e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
     pthread_mutex_unlock(&N48SH.mu);
     if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // A display surface is never opted out
         atomic_fetch_add(&N48SH.early, 1);
         static _Atomic int ol; if (atomic_fetch_add(&ol, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s", sid, w, h, N48SH.killed ? "kill file present" : "opted out in this process");
+        return NULL;
+    }
+    // Metal 294: do not allocate a 16+ MiB VRAM shadow BO on an unproven (first-time) non-display IOSurface unless another holder
+    // already published a shadow token on it (or N48SH.test / n48m-sh-firsttouch is active). Stops Chromium's 71 fps transient
+    // 20 MiB per-frame IOSurfaces from churning 1.4+ GiB/s of hi-VRAM shadows and filling gShadows[256].
+    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
+    if (!disp && !N48SH.test && !tok && !n48sh_firsttouch_on() && n48_imp_unproven(sid, alloc)) {
+        atomic_fetch_add(&N48SH.early, 1);
+        static _Atomic int ul; if (atomic_fetch_add(&ul, 1) < 12) N48LOG("Metal 294 shadows: IOSurface %u %ux%u (%llu KiB): deferred until proven reuse (unproven import, no token yet)", sid, w, h, (unsigned long long)(alloc >> 10));
         return NULL;
     }
     n48sh_drain(1);
@@ -289,8 +332,15 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     if (vkAllocateMemory(N48R.dev, &ma, NULL, &mem) != VK_SUCCESS) { atomic_fetch_add(&N48SH.failed, 1); return NULL; }
     uint32_t bo = 0;
     if (N48SH.boh(N48R.dev, mem, &bo) != 0 || !bo) { vkFreeMemory(N48R.dev, mem, NULL); atomic_fetch_add(&N48SH.failed, 1); return NULL; }
-    const uint64_t in[7] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
-    uint64_t o[4]; const int r = n48sh_kcall(48u, in, 7, o);
+    // Metal 289: the token this process reads ON the surface is its proof that it holds the surface (0 = none there: the kernel creates a new record).
+    uint64_t in[N48SH_BIND_WORDS] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
+    if (N48SH.tok) { in[6] |= N48SH_FLAG_TOKEN; n48sh_pack_token(tok, &in[3], &in[4]); }
+    uint64_t o[4]; const int r = n48sh_kcall(48u, in, N48SH_BIND_WORDS, o);
+    if (r == 0 && o[0] == 1 && N48SH.tok) {   // created: fetch the new record's token and store it on the surface at once, so the next holder attaches to THIS record
+        const uint64_t tin[3] = { 4, bo, 0 }; uint64_t to[4];
+        tok = n48sh_kcall(49u, tin, 3, to) == 0 ? to[0] : 0ull;
+        n48sh_publish_token(s, tok);
+    }
     if (r != 0 || o[0] > 1) {
         vkFreeMemory(N48R.dev, mem, NULL);
         if (r == 0 && o[0] == 2) atomic_fetch_add(&N48SH.none, 1); else atomic_fetch_add(r ? &N48SH.failed : &N48SH.refused, 1);
@@ -306,7 +356,7 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     n48sh_e *e = calloc(1, sizeof *e);
     if (!e) { vkDestroyBuffer(N48R.dev, buf, NULL); vkFreeMemory(N48R.dev, mem, NULL); return NULL; }
     e->sid = sid; e->w = w; e->h = h; e->bpr = bpr; e->pf = pf; e->alloc = alloc; e->mem = mem; e->buf = buf; e->bo = bo; e->rid = (uint32_t)o[1];
-    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp;
+    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp; e->token = tok;
     if (disp) { const uint64_t k = atomic_fetch_add(&n48d272_made, 1) + 1; if (k <= 12 || k % 500 == 0) N48LOG("Metal 272: display surface %u %ux%u (%llu KiB) is drawn in VRAM (shadow %u, #%llu)", sid, w, h, (unsigned long long)(alloc >> 10), (unsigned)o[1], (unsigned long long)k); }
     pthread_mutex_lock(&N48SH.mu); e->next = N48SH.list; N48SH.list = e; pthread_mutex_unlock(&N48SH.mu);
     atomic_fetch_add(&N48SH.live, 1); atomic_fetch_add(o[0] == 1 ? &N48SH.created : &N48SH.attached, 1);
@@ -326,7 +376,10 @@ BOOL n48sh_current(n48sh_e *e, uint32_t *seedOut) {
     const uint64_t in[3] = { 0, e->bo, 0 }; uint64_t o[4];
     if (n48sh_kcall(49u, in, 3, o) != 0) return NO;
     e->knownSeed = (uint32_t)o[0]; e->knownValid = (int)o[1];
-    return o[1] && (uint32_t)o[0] == cur;
+    const BOOL ok = o[1] && (uint32_t)o[0] == cur;
+    // Metal 289, only on the slow path (an upload follows): if the surface now carries another token, this entry's record is not the one other holders share.
+    if (!ok && e->token && !e->split) { const uint64_t t = n48sh_surface_token(e->owner); if (t && t != e->token) { e->split = 1; static _Atomic int sl; if (atomic_fetch_add(&sl, 1) < 8) N48LOG("Metal 289 shadows: IOSurface %u carries another shadow's token: new textures of it bind again (shadow %u stays for the textures that have it)", e->sid, e->rid); } }
+    return ok;
 }
 void n48sh_set_seed(n48sh_e *e, uint32_t seed) {
     if (e->knownValid && e->knownSeed == seed) return;
@@ -368,14 +421,24 @@ BOOL n48_adobe_media_app(void) {
         !strncmp(pn, "Adobe Photoshop", 15) || !strncmp(pn, "Adobe After Effects", 19))) ? 1 : 0; }
     return v == 1;
 }
+static BOOL n48_webkit_gpu(void) {
+    static int v = -1;
+    if (v < 0) { const char *pn = getprogname(); v = (pn && !n48_is_ws() && (!strcmp(pn, "com.apple.WebKit.GPU") || !strncmp(pn, "com.apple.WebKit.GPU.", 21))) ? 1 : 0; }
+    return v == 1;
+}
 // An IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
 // takes path (b): an optimal VRAM image, uploaded at its first use in a command buffer and written back at the end, instead of path (a), a
 // LINEAR image on the surface's system-memory pages. Premiere's export writes each 1080p frame for the hardware encoder into the NV12
 // planes of a CVPixelBuffer (R8 / RG8 storage writes over PCIe): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u took 20 ms
 // a frame (76 % of the GPU; 17 min of 4K60 -> 37 min estimated). Kill file /private/tmp/n48m-nob199 (read once per process).
+// WebKit GPU writable IOSurfaces >= 512 KiB without a shadow (e.g. 2734x48 = 524 KiB strips, < 4 MiB resized tiles, or shadow-table fallback)
+// also take path (b) in VRAM instead of uncached GTT (kill file /private/tmp/n48m-nowkb199); < 512 KiB stays on path (a) + linopt.
 BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nob199", F_OK) == 0 ? 1 : 0;
-    return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
+    if (off || !(usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) || alloc >= N48SH_MIN_BYTES) return NO;
+    if (n48_adobe_media_app()) return YES;
+    static int wkOff = -1; if (wkOff < 0) wkOff = access("/private/tmp/n48m-nowkb199", F_OK) == 0 ? 1 : 0;
+    return !wkOff && n48_webkit_gpu() && alloc >= (512ull << 10);
 }
 static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= n48sh_minb(); }
 // THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
@@ -448,17 +511,41 @@ void n48_led_touch(id t, int delta) {   // +1: a command buffer touched it for t
     if (delta > 0) n48l_touch(&N48LED.L, (uintptr_t)(__bridge void *)t); else n48l_untouch(&N48LED.L, (uintptr_t)(__bridge void *)t);
     pthread_mutex_unlock(&N48LED.mu);
 }
-// This process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
-static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
-static void n48_uco_add(void *s, int d) {
-    pthread_mutex_lock(&N48UCO.mu); int freeI = -1;
-    for (int i = 0; i < 64; i++) { if (N48UCO.e[i].s == s) { N48UCO.e[i].n += d; if (N48UCO.e[i].n <= 0) { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; } pthread_mutex_unlock(&N48UCO.mu); return; } if (freeI < 0 && !N48UCO.e[i].s) freeI = i; }
-    if (d > 0 && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = d; }
+// This process's own in-flight use counts per surface: coalesces overlapping command buffers so only
+// 0 -> 1 and 1 -> 0 transitions invoke kernel IOSurfaceIncrementUseCount / IOSurfaceDecrementUseCount.
+// Overflow beyond 256 simultaneous distinct surfaces falls back to direct kernel inc/dec without losing balance.
+#define N48UCO_CAP 256
+static struct { pthread_mutex_t mu; struct { void *s; int n; } e[N48UCO_CAP]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < N48UCO_CAP; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
+void n48_uc_inc(void *s, void *c) {
+    (void)c; CFRetain(s);
+    pthread_mutex_lock(&N48UCO.mu);
+    int freeI = -1, needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) { N48UCO.e[i].n++; needKernel = 0; break; }
+        if (freeI < 0 && !N48UCO.e[i].s) freeI = i;
+    }
+    if (needKernel && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = 1; }
+    if (needKernel) IOSurfaceIncrementUseCount((IOSurfaceRef)s);
     pthread_mutex_unlock(&N48UCO.mu);
+    atomic_fetch_add(&N48LED.ucTake, 1);
 }
-static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < 64; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
-void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); n48_uco_add(s, 1); atomic_fetch_add(&N48LED.ucTake, 1); }
-void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
+void n48_uc_dec(void *s, void *c) {
+    (void)c;
+    pthread_mutex_lock(&N48UCO.mu);
+    int needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) {
+            if (--N48UCO.e[i].n > 0) needKernel = 0;
+            else { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; }
+            break;
+        }
+    }
+    if (needKernel) IOSurfaceDecrementUseCount((IOSurfaceRef)s);
+    pthread_mutex_unlock(&N48UCO.mu);
+    CFRelease(s);
+    atomic_fetch_add(&N48LED.ucRelease, 1);
+}
 static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
 BOOL n48pw_writer_on(void) {
     int v = atomic_load(&N48PW.state);
@@ -475,7 +562,17 @@ void n48pw_add(IOSurfaceRef s, int d) {   // +1: a committed command buffer writ
     if (d > 0) { int64_t ts = (int64_t)n48_now(); CFNumberRef v = CFNumberCreate(NULL, kCFNumberSInt64Type, &ts); if (v) { IOSurfaceSetValue(s, N48PW_KEY, v); CFRelease(v); atomic_fetch_add(&N48PW.sets, 1); } }
     else if (n == 0) IOSurfaceRemoveValue(s, N48PW_KEY);
 }
-static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off; } N48RW;
+static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off, latched, on; } N48RW;
+void n48rw_poll_tick(void) {
+    const int on = access("/private/var/tmp/n48m-readwait", F_OK) == 0 ? 1 : 0;
+    atomic_store_explicit(&N48RW.on, on, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.off, on ? 0 : 1, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.latched, 1, memory_order_release);
+}
+BOOL n48rw_active(void) {
+    if (!atomic_load_explicit(&N48RW.latched, memory_order_acquire)) n48rw_poll_tick();
+    return atomic_load_explicit(&N48RW.on, memory_order_relaxed) == 1;
+}
 // WindowServer: returns the microseconds waited (the caller charges them to its command buffer's budget). leftUs: what the command buffer may still wait.
 uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
     if (!s || !leftUs) return 0;
@@ -619,9 +716,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = N48R.opool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
     pthread_mutex_lock(&n48os_mu);
-    n48_qlock();
     r = vkAllocateCommandBuffers(N48R.dev, &ai, &c);
-    pthread_mutex_unlock(&N48R.qlock);
     if (r != VK_SUCCESS) { pthread_mutex_unlock(&n48os_mu); if (err) *err = n48_err(60, [NSString stringWithFormat:@"one-shot vkAllocateCommandBuffers = %d", r]); return NO; }
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     r = vkBeginCommandBuffer(c, &bi);
@@ -644,7 +739,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
             while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
             if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
             vkDestroyFence(N48R.dev, ff, NULL);
-            pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+            pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&n48os_mu);
             (void)keep;   // the staging buffer and the texture were alive until here
             atomic_fetch_sub(&n48os_pending, 1);
         });
@@ -656,7 +751,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
     vkDestroyFence(N48R.dev, f, NULL);
-    pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+    pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&n48os_mu);
     return YES;
 }
 BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { return n48_oneshot_x(err, nil, NO, rec); }
