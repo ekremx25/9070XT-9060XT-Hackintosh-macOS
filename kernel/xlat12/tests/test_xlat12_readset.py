@@ -85,6 +85,8 @@ class GeneratedHeaderRegeneration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for f in self.FILES:
                 (Path(d) / f).write_text((x / f).read_text())
+            for part in x.glob("xlat12_ib_*.inc"):
+                (Path(d) / part.name).write_text(part.read_text())
             (Path(d) / "xlat12_readset.h").write_text(wrong)
             p = self._check(d)
         self.assertEqual(p.returncode, 1)

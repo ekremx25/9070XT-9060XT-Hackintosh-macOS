@@ -18,7 +18,6 @@ FOLDERS = ("kernel/navi48-bringup/src/", "kernel/xlat12/", "kernel/dcn41/", "fra
 SRC = re.compile(r"\.(c|cc|cpp|h|hpp|inc|m|mm|py|sh)$")
 SKIP = re.compile(r"/(tests?|vendor|fw|build)/")
 KNOWN = {                                                        # file: the most lines it may have
-    "kernel/xlat12/xlat12_ib.c": 5600,
     "kernel/navi48-bringup/src/apple/ahh_armed_path.inc": 4800,
     "kernel/navi48-bringup/src/amd/native_s1c.cpp": 4600,
     "framebuffer/rdna4fb/src/framebuffer.cpp": 4200,

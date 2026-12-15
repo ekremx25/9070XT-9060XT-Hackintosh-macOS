@@ -10,6 +10,7 @@ WARN    := -Wall -Wextra -Werror -Wshadow -Wcast-align -Wstrict-prototypes -Wmis
 SAN     := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 CSTD    := -std=c11
 LIBSRC  := xlat12.c
+IBSRC   := xlat12_ib.c xlat12_ib.h $(wildcard xlat12_ib_*.inc)
 HDRS    := xlat12.h xlat12_tables.h xlat12_reused.h xlat12_repack.h xlat12_provenance.h xlat12_shader_desc.h xlat12_abi_ptrs.h xlat12_readset.h xlat12_shader_ids.h xlat12_shader_ids_candidates.h xlat12_desc.h xlat12_scissor.h \
            xlat12_dtable_rows.inc
 # build 0.0.513: xlat12_dtable_rows.inc is kDTableAbi's GENERATED body (tools/auto-ws/emit_ws.py --policy adopt).
@@ -38,24 +39,24 @@ $(BUILD)/fuzz_xlat12: tests/fuzz_xlat12.c $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) $(SAN) -I. tests/fuzz_xlat12.c $(LIBSRC) -o $@
 
 #: the IB-level driver (census / blank / translate / pad), tested against Apple's real blit IB.
-$(BUILD)/test_xlat12_ib: tests/test_xlat12_ib.c $(TEST_IB_FIXTURES) xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS) | $(BUILD)
+$(BUILD)/test_xlat12_ib: tests/test_xlat12_ib.c $(TEST_IB_FIXTURES) $(IBSRC) $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) $(SAN) -I. tests/test_xlat12_ib.c xlat12_ib.c $(LIBSRC) -o $@
 
 #: the headless-pass recogniser - OFFLINE ONLY (xlat12_headless.c is not in the kext's build), its negative controls
 # over captured compositor, tri and SecurityAgent IBs, and its planted-defect suite. Reviewer item 6: also depends on
 # r30/r44 (xlat12_ib.c's own #includes of them - test_headless.c links xlat12_ib.c, so a change to either fixture must
 # rebuild this binary too).
-$(BUILD)/test_headless: tests/test_headless.c tests/fixture_wsgc1_headless.h tests/fixture_r30_blit_ib.h tests/fixture_r44_drawinj.h xlat12_headless.c xlat12_headless.h xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS) | $(BUILD)
+$(BUILD)/test_headless: tests/test_headless.c tests/fixture_wsgc1_headless.h tests/fixture_r30_blit_ib.h tests/fixture_r44_drawinj.h xlat12_headless.c xlat12_headless.h $(IBSRC) $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) $(SAN) -I. tests/test_headless.c xlat12_headless.c xlat12_ib.c $(LIBSRC) -o $@
 
 # build 0.0.471 item 3 (the B7b test) — a SEPARATE binary, compiled WITH -DXLAT12_TEST_EXTRA_TBL_ROW so
 # xlat12_ib.c's kDTableAbi carries the one test-only class-10 row this test drives. The kext's own build never
 # defines this macro (see src/navi48-bringup's Makefile), so this flag never reaches the kext.
-$(BUILD)/test_xlat12_b7b: tests/test_xlat12_b7b.c xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS) | $(BUILD)
+$(BUILD)/test_xlat12_b7b: tests/test_xlat12_b7b.c $(IBSRC) $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) $(SAN) -DXLAT12_TEST_EXTRA_TBL_ROW -I. tests/test_xlat12_b7b.c xlat12_ib.c $(LIBSRC) -o $@
 
 #: host census + translation check over a dumped Apple PM4 stream (tri --dump *.bin).
-$(BUILD)/ibtool: tests/ibtool.c xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS) | $(BUILD)
+$(BUILD)/ibtool: tests/ibtool.c $(IBSRC) $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) -I. tests/ibtool.c xlat12_ib.c $(LIBSRC) -o $@
 
 ibtool: $(BUILD)/ibtool
@@ -63,7 +64,7 @@ ibtool: $(BUILD)/ibtool
 # build 0.0.499: the capture test for the gfx12 inclusive scissor rule - every draw of a run's captured
 # frames through the draw policy, coverage checked against its colour target. Needs a run's capdec/ (outside the tree):
 #   make scissorcap && python3 tests/scissorcap.py [--all] <run dir> ...
-$(BUILD)/scissorcap: tests/scissorcap.c xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS) | $(BUILD)
+$(BUILD)/scissorcap: tests/scissorcap.c $(IBSRC) $(LIBSRC) $(HDRS) | $(BUILD)
 	$(CC) $(CSTD) -O1 -g $(WARN) $(SAN) -I. tests/scissorcap.c xlat12_ib.c $(LIBSRC) -o $@
 
 scissorcap: $(BUILD)/scissorcap
