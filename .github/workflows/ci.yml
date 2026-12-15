@@ -21,6 +21,9 @@ jobs:
       ARCH: arm64          # va-bridge builds its tests for the runner's own architecture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      # test-xlate's reverify checks (T5.3, T6.2) run the real spirv-val; without it they fail.
+      - name: Install SPIR-V tools
+        run: brew install spirv-tools
       - name: make test
         run: make test
 
