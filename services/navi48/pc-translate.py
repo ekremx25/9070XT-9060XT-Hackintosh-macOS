@@ -121,7 +121,9 @@ def sandbox_command(args, cmd):
 
 def publish(args, sha, data):
     start = time.monotonic()
-    deadline = start + 20
+    # Complex shaders can exceed 20 seconds; share this budget across translation,
+    # validation and publication while retaining the worker memory limit.
+    deadline = start + 120
     if data[:4] not in (b'BC\xc0\xde', b'\xde\xc0\x17\x0b'):
         raise RuntimeError('not LLVM bitcode')
     with tempfile.TemporaryDirectory(prefix='job-', dir=args.state) as tmp:
