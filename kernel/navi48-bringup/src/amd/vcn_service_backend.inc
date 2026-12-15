@@ -6,8 +6,10 @@ static Sessions sessions{};
 static amdgpu::VRAMAllocation arena[kDecodeSlots][6]{};
 // One entry per native session slot (kNativeSlots, vcn_service.h).
 static uint64_t closedOwner[kNativeSlots]={};
-static uint64_t allocatedBytes=0;
+static uint64_t allocatedBytes=0,totalOf[kDecodeSlots]={};
 static uint64_t allocatedVisible=0,visibleOf[kDecodeSlots]={};   // CPU-visible pool bytes, all sessions / per session slot
+static uint32_t sessionOutMask[kDecodeSlots]={};                 // 0.1.179: confirmed output contract per live session slot
+static_assert(uint32_t(n48vcnrt::Code::Resources)==N48V_REASON_RESOURCES,"ABI Code::Resources");
 static uint32_t scratch[1024]={},wptr=0,sequence=0;
 // 0.1.91 AV1: the kernel's copy of the caller's AV1 frame record and of its segment / film-grain buffer (also the staging buffer of
 // the default frame contexts at CREATE). Every service call is serialized, so one of each.
@@ -76,7 +78,7 @@ static bool bsBind(amdgpu::BringupContext&ctx,unsigned idx){
  if(bsTried[idx])return false;
  bsTried[idx]=true;
  uint64_t off=0;
- if(sysmem_alloc_pages(bsMem[idx],InBytes,sysPages,2048)!=KERN_SUCCESS||!bsMem[idx].md||!bsMem[idx].cpu)return false;
+ if(sysmem_alloc_pages(bsMem[idx],InBytes,sysPages,2048)!=KERN_SUCCESS||!bsMem[idx].md||!bsMem[idx].cpu){sysmem_free(bsMem[idx]);return false;}
  if(n48vcnrt::gartReserve(ctx,InBytes,&off)!=n48vcnrt::Code::Ok){sysmem_free(bsMem[idx]);bsTried[idx]=false;return false;}
  for(unsigned i=0;i<2048;++i){
   const uint64_t pte=(sysPages[i]&~0xFFFull)|PTEFlags::SYSMEM_RW;
@@ -98,7 +100,7 @@ static bool sysBind(amdgpu::BringupContext&ctx,unsigned idx){
  if(sysTried[idx])return false;   // one attempt per slot and boot: a failed one never bumps the GART twice
  sysTried[idx]=true;
  uint64_t off=0;
- if(sysmem_alloc_pages(sysMem[idx],SysBytes+InBytes,sysPages,10240)!=KERN_SUCCESS||!sysMem[idx].md||!sysMem[idx].cpu)return false;   // REVIEW 940: + the caller's bitstream tail
+ if(sysmem_alloc_pages(sysMem[idx],SysBytes+InBytes,sysPages,10240)!=KERN_SUCCESS||!sysMem[idx].md||!sysMem[idx].cpu){sysmem_free(sysMem[idx]);return false;}   // REVIEW 940: + the caller's bitstream tail
  if(n48vcnrt::gartReserve(ctx,SysBytes,&off)!=n48vcnrt::Code::Ok){sysmem_free(sysMem[idx]);sysTried[idx]=false;return false;}
  for(unsigned i=0;i<unsigned(SysBytes/4096ull);++i){
   const uint64_t pte=(sysPages[i]&~0xFFFull)|PTEFlags::SYSMEM_RW;
@@ -268,6 +270,47 @@ static void decReport(){
   decDiag.status[0],decDiag.status[1],decDiag.status[2],decDiag.status[3],decDiag.wptr,decStop==1u?"proven":decStop==2u?"NOT proven":"not tried");
  decStop=0;
 }
+// 0.1.174: the fence wait of a decoder / encoder job (was: HDP flush + IODelay(100) for up to 1 s, a CPU core busy the whole time).
+// Stage 1: kFenceSpinPolls polls 10 us apart (100 us) reading the fence word only (BAR0 reads need no HDP flush). Stage 2: 250 us timed
+// naps on a lock of its own (nobody wakes it: a nap ends at its deadline; the core is free meanwhile), each followed by an HDP flush
+// and a read. At the 1 s deadline: one more HDP flush and read before giving up. The caller holds only mutexes (native session, turn,
+// runtime busy, PSP), so blocking here is no new context: the service turn queue already naps on the same path.
+static const uint32_t kFenceSpinPolls=10u,kFenceSpinUs=10u,kFenceWaitUs=1000000u;
+static const uint64_t kFenceNapNs=250000ull;
+static IOLock*fenceLock=nullptr;   // made on the first stage-2 nap, never freed
+static uint32_t fenceEvent=0;
+static void fenceNap(){
+ IOLock*l=__atomic_load_n(&fenceLock,__ATOMIC_ACQUIRE);
+ if(!l){
+  IOLock*made=IOLockAlloc();IOLock*seen=nullptr;
+  if(made&&!__atomic_compare_exchange_n(&fenceLock,&seen,made,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){IOLockFree(made);made=seen;}
+  l=made;
+ }
+ if(!l){IODelay(unsigned(kFenceNapNs/1000ull));return;}   // no lock (allocation failed): the old busy wait
+ uint64_t now=0,nap=0;clock_get_uptime(&now);nanoseconds_to_absolutetime(kFenceNapNs,&nap);
+ IOLockLock(l);(void)IOLockSleepDeadline(l,&fenceEvent,now+nap,THREAD_UNINT);IOLockUnlock(l);
+}
+// fenceAt = the fence word's BAR0 offset. True once it reads seq; false on a foreign value, a lost owner, an emergency stop or the deadline.
+static bool fenceWait(n48vcnrt::Backend&b,uint64_t fenceAt,uint32_t seq,uint32_t&seen,uint32_t&waited){
+ using namespace n48vcnrt;
+ const uint64_t submittedUs=time46(nullptr);
+ for(uint32_t polls=0;;++polls){
+  if(polls<kFenceSpinPolls?!current(&b):!flush(&b))return false;
+  uint32_t value=amdgpu::RBAR0_32(b.dev,fenceAt);
+  seen=value;waited=uint32_t(time46(nullptr)-submittedUs);
+  if(value==seq)return true;
+// VCN50-BEGIN
+  if(n48vcn50::fenceExpired())return false;
+// VCN50-END
+  if(value)return false;
+  if(waited>=kFenceWaitUs){
+   if(!flush(&b))return false;
+   value=amdgpu::RBAR0_32(b.dev,fenceAt);seen=value;
+   return value==seq;
+  }
+  if(polls<kFenceSpinPolls)delay(nullptr,kFenceSpinUs);else fenceNap();
+ }
+}
 static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
  using namespace n48vcnrt;
  Backend b{*ctx.dev,ctx.psp,r};auto&dev=b.dev;const auto l=layout(s.config);
@@ -397,8 +440,8 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
  // 0.1.170: a huge picture goes into a mapped surface or a caller BO that holds it; never into the view nor the private target + copy
  if(kind==1&&hugeS&&!sys&&!direct){o.reason=uint32_t(Code::Argument);return false;}
  if(bsSys){rr.bitstream=bsMc[idx];amdgpu::sysmem_wmb();}   // REVIEW 940: the decoder reads the snapshot through GART
- // REVIEW 943: the CPU copy out of the private target needs that target inside BAR0 (see allocate()).
- if(kind==1&&!sys&&!direct&&(rr.output<dev.vramMcBase||!span(rr.output-dev.vramMcBase,l.output,dev.bar0Size))){o.reason=uint32_t(Code::Argument);return false;}
+ // REVIEW 943 / 0.1.179: the CPU copy out of the private target requires both confirmed OUT_CPU contract and BAR0 residency.
+ if(kind==1&&!sys&&!direct&&(!(sessionOutMask[idx]&N48V_OPENED_OUT_CPU)||rr.output<dev.vramMcBase||!span(rr.output-dev.vramMcBase,l.output,dev.bar0Size))){o.reason=uint32_t(Code::Argument);return false;}
  if(sys)rr.output=(surf&&surfMc)?surfMc+surfAddr/* 0.1.2: its own range */:sysMc[idx]+(surf?surfAddr:0u);   // 0.1.0
  else if(direct)rr.output=t.outputMc+d->output_offset;
  lastOutputFlags=(sys?48u:direct?16u:0u)|(surf&&sys?N48V_FLAG_SURFACE:0u);   // 0.0.999
@@ -421,17 +464,9 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
 // VCN50-BEGIN
  // VCN50 flight is armed below before WPTR; its destructor retires the CPU poll.
 // VCN50-END
- const uint64_t submittedUs=time46(nullptr);uint32_t waited=0;
- for(;;){
-  if(!flush(&b))return false;value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);
-  decDiag.seen=value;decDiag.waited=uint32_t(time46(nullptr)-submittedUs);
-  if(value==seq)break;
-// VCN50-BEGIN
-  if(n48vcn50::fenceExpired())return false;
-// VCN50-END
-  if(value||waited>=1000000||time46(nullptr)-submittedUs>2000000)return false;
-  delay(nullptr,100);waited+=100;
- }
+ uint32_t waited=0;
+ if(!fenceWait(b,rr.control-dev.vramMcBase+0x800,seq,decDiag.seen,waited)){decDiag.waited=waited;return false;}   // 0.1.174
+ decDiag.waited=waited;
  decDiag.stage=6;
 // VCN50-BEGIN
  n48vcn50::flightEnd();
@@ -525,17 +560,9 @@ static bool encJobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind
 // VCN50-END
  if(!n48vcn::registerAddress(resource.bases[regUVD_RB_WPTR_BASE_IDX],regUVD_RB_WPTR,resource.mmioBytes,reg)||!write(&b,reg,wptr))return false;
  encDiag.stage=5;
- const uint64_t submittedUs=time46(nullptr);uint32_t waited=0;
- for(;;){
-  if(!flush(&b))return false;value=amdgpu::RBAR0_32(dev,control.gpu_va-dev.vramMcBase+0x800);
-  encDiag.seen=value;encDiag.waited=uint32_t(time46(nullptr)-submittedUs);
-  if(value==seq)break;
-// VCN50-BEGIN
-  if(n48vcn50::fenceExpired())return false;
-// VCN50-END
-  if(value||waited>=1000000||time46(nullptr)-submittedUs>2000000)return false;
-  delay(nullptr,100);waited+=100;
- }
+ uint32_t waited=0;
+ if(!fenceWait(b,control.gpu_va-dev.vramMcBase+0x800,seq,encDiag.seen,waited)){encDiag.waited=waited;return false;}   // 0.1.174
+ encDiag.waited=waited;
  encDiag.stage=6;
 // VCN50-BEGIN
  n48vcn50::flightEnd();
@@ -598,9 +625,11 @@ void slotsFull(const n48v_create&c){
  AMDGPU_LOG("vcnrt","create refused (all %u session slots live): codec %u %ux%u; %s",kDecodeSlots,unsigned(c.codec),unsigned(c.width),unsigned(c.height),gTable);
 }
 static void freeSession(amdgpu::BringupContext&ctx,unsigned idx){
- const auto l=layout(sessions.s[idx].config);
  sysUnmap(idx);   // REVIEW 936
- release(ctx,arena[idx]);allocatedBytes-=bytes(l);allocatedVisible-=visibleOf[idx];visibleOf[idx]=0;sessions.s[idx]={};
+ release(ctx,arena[idx]);
+ allocatedBytes=allocatedBytes>=totalOf[idx]?allocatedBytes-totalOf[idx]:0ull;
+ allocatedVisible=allocatedVisible>=visibleOf[idx]?allocatedVisible-visibleOf[idx]:0ull;
+ totalOf[idx]=0;visibleOf[idx]=0;sessionOutMask[idx]=0;sessions.s[idx]={};
  replay[idx]=false;lost[idx]=false;   // VCNYIELD
  tableSay();   // 0.1.171
 }
@@ -671,18 +700,11 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(op==N48V_CREATE){
   const auto&c=*static_cast<const n48v_create*>(in);const auto l=layout(c);
   if(!createValid(c))return Code::Argument;
-  if(!admits(active(),allocatedBytes,allocatedVisible,l)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // Two budgets (vcn_service_pure.h)
+  if(!admits(active(),allocatedBytes,allocatedVisible,l,false)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // deterministic pre-slot budget check
   s=sessions.claim(owner,c);if(!s){refusedSay("no free session slot",c,l,~0u);return Code::Resources;}const unsigned idx=unsigned(s-sessions.s);
-  auto rc=allocate(ctx,l,arena[idx]);
-  if(rc!=Code::Ok){release(ctx,arena[idx]);*s={};return rc;}
-  // What this session really took from the CPU-visible pool (the references too when the device-only pool had no
-  // room); over the visible budget = refused, nothing kept.
-  {uint64_t vis=0;for(unsigned a=0;a<6;++a){const auto&m=arena[idx][a];
-    if(m.size&&m.gpu_va>=ctx.dev->vramMcBase&&span(m.gpu_va-ctx.dev->vramMcBase,m.size,ctx.dev->bar0Size))vis+=m.size;}
-   if(vis>VisibleBudget||allocatedVisible>VisibleBudget-vis){refusedSay("visible budget after allocation",c,l,idx);release(ctx,arena[idx]);*s={};return Code::Resources;}
-   visibleOf[idx]=vis;allocatedVisible+=vis;}
-  allocatedBytes+=bytes(l);
-  sysOpen(ctx,idx,l);   // REVIEW 936: optional; without it the caller keeps the BO output
+  totalOf[idx]=0;visibleOf[idx]=0;sessionOutMask[idx]=0;
+  // 0.1.179: bind/map the slot's system-memory view BEFORE allocate() so arena 4 only uses high VRAM when system/direct output is verified.
+  sysOpen(ctx,idx,l);
   if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // Once; needs the slot's own windows bound first (they come out of the same bump GART)
   // REVIEW 955: an encoder has no other path: the picture comes from the view and the frame goes to the GART bitstream buffer.
   if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("encoder: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
@@ -690,6 +712,25 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){refusedSay("AV1: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   // 0.1.171: nor a huge decoder (its bitstream tail is in the view); without one it would get a session the caller then refuses.
   if(huge(c)&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("over 4096x2304: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
+  const bool sysViewReady=l.enc?(sysMap[idx]&&sysMc[idx]&&bsMc[idx]&&sysMem[idx].cpu):
+   (sysMap[idx]&&sysMc[idx]&&sysMem[idx].cpu&&!sysBroken[idx]&&(uint64_t(l.output)<=SysBytes||huge(c)));
+  const bool reqVis4=requireVisibleArena4(c,l,sysViewReady);
+  if(!admits(active()-1u,allocatedBytes,allocatedVisible,l,reqVis4)){refusedSay("visible budget",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
+  int badArena=kArenaPlaced;
+  auto rc=allocate(ctx,l,reqVis4,arena[idx],&badArena);
+  if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
+  // What this session really took from the CPU-visible pool (the references too when the device-only pool had no
+  // room); over the visible budget = refused, nothing kept.
+  bool arena4Vis=false;
+  {uint64_t vis=0;for(unsigned a=0;a<6;++a){const auto&m=arena[idx][a];
+    const bool inBar=m.size&&m.gpu_va>=ctx.dev->vramMcBase&&span(m.gpu_va-ctx.dev->vramMcBase,m.size,ctx.dev->bar0Size);
+    if(inBar){vis+=m.size;if(a==4u)arena4Vis=true;}}
+   if(vis>VisibleBudget||allocatedVisible>VisibleBudget-vis){refusedSay("visible budget after allocation",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
+   const uint64_t tot=bytes(l);
+   visibleOf[idx]=vis;allocatedVisible+=vis;
+   totalOf[idx]=tot;allocatedBytes+=tot;}
+  sessionOutMask[idx]=openedOutMask(c,l,arena4Vis,sysViewReady);
+  if(!(sessionOutMask[idx]&N48V_OPENED_OUT_MASK)){refusedSay("no confirmed output path",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   rc=resources(ctx,r);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
   if(!n48psp::acquire(true)){freeSession(ctx,idx);return Code::PspBusy;}
@@ -746,8 +787,10 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    }
    s->uncertain=true;uncertain=true;
   }
-  lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|N48V_FLAG_SURFACE_ANY/* 0.1.0 */|N48V_FLAG_SURFACE_CACHE/* 0.1.1 */|(huge(s->config)?N48V_FLAG_HUGE/* 0.1.170 */:0u)|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
-  if(rc==Code::Ok&&l.enc)lastOutputFlags=N48V_FLAG_SYSTEM_INPUT|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u);   // REVIEW 955   // REVIEW 940: CREATE reply: the view takes the bitstream; REVIEW 942: and where
+  if(rc==Code::Ok){
+   if(l.enc)lastOutputFlags=N48V_FLAG_SYSTEM_INPUT|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)|sessionOutMask[idx];
+   else lastOutputFlags=(sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|N48V_FLAG_SURFACE_ANY/* 0.1.0 */|N48V_FLAG_SURFACE_CACHE/* 0.1.1 */|(huge(s->config)?N48V_FLAG_HUGE/* 0.1.170 */:0u)|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u)|sessionOutMask[idx];
+  }else lastOutputFlags=0u;
   n48psp::release();fill(s,o);if(l.enc)encReport();else decReport();   // REVIEW 956; 10 Dec: the decoder's failure line
   tableSay();   // 0.1.171
   return rc;
