@@ -215,7 +215,7 @@ int main(void) {
         n48p_destroy(&p);
     }
 
-    // ---- 1b. timeout close (never permanently pin completed) --------------------------------------------------------------------
+    // ---- 7b. timeout close (T1-02: never permanently pin completed) + 16-bucket O(1) slab indexing ----------------------------
     {
         n48p_init(&p, 1);
         uint64_t tsid = fill_slab(&p, 11, 0, off);
@@ -229,6 +229,19 @@ int main(void) {
         n48p_timeout_close(&p, a);
         CHECK("timeout: n48p_timeout_close is idempotent", p.completed == 3 && p.timeoutCloses == 1, "timeoutCloses %llu", (unsigned long long)p.timeoutCloses);
         CHECK("timeout: deferred sub-allocation and handle FIFO resume immediately", n48p_alloc(&p, 11, 256 * KIB, 256, 20, &r) == N48P_R_SUB && r.off == off[2] && n48p_h_pop(&p) == 0x555, "reused off %llu", (unsigned long long)r.off);
+        n48p_destroy(&p);
+
+        n48p_init(&p, 1);
+        int bktOk = 1;
+        for (uint32_t k_ = 0; k_ < N48P_BUCKETS; k_++) {
+            uint64_t id_ = n48p_add_slab(&p, k_, N48P_SLAB_SIZE, (void *)(uintptr_t)(0x8000 + k_), NULL, 0);
+            if (!p.bhead[k_] || p.bhead[k_]->id != id_ || p.bhead[k_]->bnext != NULL) bktOk = 0;
+            if (n48p_alloc(&p, k_, 4096, 256, 0, &r) != N48P_R_SUB || r.slab != id_) bktOk = 0;
+        }
+        CHECK("buckets: 16 O(1) buckets isolate keys 0..15 (mt * 2 + map)", bktOk && p.nsl == N48P_BUCKETS, "nsl=%zu", p.nsl);
+        n48p_free_sub(&p, p.bhead[5]->id, 0, 4096, 1 * SEC);
+        n48p_trim(&p, 4 * SEC);
+        CHECK("buckets: trimming empty bucket unlinks cleanly", p.bhead[5] == NULL && p.btail[5] == NULL && p.nsl == N48P_BUCKETS - 1, "nsl=%zu", p.nsl);
         n48p_destroy(&p);
     }
 

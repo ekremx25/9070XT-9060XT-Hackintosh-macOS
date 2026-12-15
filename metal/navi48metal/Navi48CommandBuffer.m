@@ -64,7 +64,8 @@ static void n48cl221_spin(VkFence f) {
 @implementation N48FenceBox
 - (void)dealloc {
     if (N48R.ok && f) {
-        if (!timedOut || vkGetFenceStatus(N48R.dev, f) != VK_NOT_READY) vkDestroyFence(N48R.dev, f, NULL);
+        if (gpuDone && !timedOut) n48_fence_give(f);
+        else if (!timedOut || vkGetFenceStatus(N48R.dev, f) != VK_NOT_READY) vkDestroyFence(N48R.dev, f, NULL);
     }
 }
 @end
@@ -93,8 +94,7 @@ void n48b_flush_locked(int why) {
     for (N48CommandBuffer *cb in cbs) v[k++] = [cb vk];
     NSError *err = nil; BOOL ok = YES;
     N48FenceBox *box = [[N48FenceBox alloc] init];
-    VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &box->f);
+    VkResult r = n48_fence_take(&box->f);
     if (r != VK_SUCCESS) { box->f = VK_NULL_HANDLE; err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
     if (ok) {
         for (N48CommandBuffer *cb in cbs) [cb n48SetFenceBox:box fence:box->f];
@@ -134,6 +134,7 @@ void n48b_flush_locked(int why) {
             if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
         }
         NSError *werr = wr == VK_SUCCESS ? nil : n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", wr, wr == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : wr == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
+        if (wr == VK_SUCCESS) box->gpuDone = YES;
         n48t_add(&T1.gpu, n48_now() - t1);
         for (N48CommandBuffer *keep in cbs) {
             n48ctr_keep_uncertain(keep, wr);
@@ -257,28 +258,29 @@ N48_DNR(N48CommandQueue)
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
         VkFence fence = VK_NULL_HANDLE;
         if (ok) {
-            VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-            VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &fence);
+            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE display admission",(__bridge void *)cb);
+            if (![cb n48DispAdmit]) {
+                err = n48_err(53, @"vkQueueSubmit = -13 (DP writer admission refused)");
+                ok = NO;
+            }
+        }
+        if (ok) {
+            VkResult r = n48_fence_take(&fence);
             if (r != VK_SUCCESS) { err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
         }
         if (ok) {
             [cb setFence:fence];
             VkCommandBuffer vcb = [cb vk];
             VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &vcb };
-            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE display admission",(__bridge void *)cb);
-            const BOOL dpAdmitted = [cb n48DispAdmit];
-            VkResult r = VK_ERROR_UNKNOWN;
-            if (dpAdmitted) {
-                if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE queue lock",(__bridge void *)cb);
-                n48_qlock();
-                [cb n48DispTakeSeq];   // lock-free atomic sequence number in GPU submission order
-                [cb n48CBSubmit:t0];   // Stage 0b
-                if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit",(__bridge void *)cb);
-                r = vkQueueSubmit(N48R.q, 1, &si, fence);
-                if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
-                pthread_mutex_unlock(&N48R.qlock);
-                if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // outside N48R.qlock, before completion dispatch
-            }
+            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE queue lock",(__bridge void *)cb);
+            n48_qlock();
+            [cb n48DispTakeSeq];   // lock-free atomic sequence number in GPU submission order
+            [cb n48CBSubmit:t0];   // Stage 0b
+            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit",(__bridge void *)cb);
+            VkResult r = vkQueueSubmit(N48R.q, 1, &si, fence);
+            if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
+            pthread_mutex_unlock(&N48R.qlock);
+            if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // outside N48R.qlock, before completion dispatch
             N48LOGR("vkQueueSubmit = %d", r);
             if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
         }
@@ -424,7 +426,7 @@ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, 
     if (d.upload) {
         BOOL copy = YES; uint32_t seed = 0;
         if (!d.reupload && n48sh_current(e, &seed)) { copy = NO; atomic_fetch_add(&N48SH.skips, 1); }
-        else if (!d.reupload && (e->knownValid || e->ups > 0)) { changed = 1; if (e->disp) { static _Atomic uint64_t pc272; const uint64_t k = atomic_fetch_add(&pc272, 1) + 1; if (k <= 8 || k % 1000 == 0) N48LOG("Metal 272: the pages of display surface %u changed under its VRAM shadow (#%llu%s): refreshed from the pages", e->sid, (unsigned long long)k, e->dirty ? ", the shadow had frames not yet written back" : ""); } }   // the pages changed under the shadow (CPU); Metal 136: also any refresh after this process's first one
+        else if (!d.reupload && (atomic_load_explicit(&e->knownValid, memory_order_acquire) || e->ups > 0)) { changed = 1; if (e->disp) { static _Atomic uint64_t pc272; const uint64_t k = atomic_fetch_add(&pc272, 1) + 1; if (k <= 8 || k % 1000 == 0) N48LOG("Metal 272: the pages of display surface %u changed under its VRAM shadow (#%llu%s): refreshed from the pages", e->sid, (unsigned long long)k, e->dirty ? ", the shadow had frames not yet written back" : ""); } }   // the pages changed under the shadow (CPU); Metal 136: also any refresh after this process's first one
         if (copy && !d.reupload) e->ups++;
         if (copy) {
             if (endPass && !ended) endPass();

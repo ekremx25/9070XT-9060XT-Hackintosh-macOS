@@ -136,10 +136,11 @@
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
 - (void)n48WB210Flush;
+- (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
 #define N48B_MAX 32
 #define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
-@interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut; }
+@interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut, gpuDone; }
 @end
 N48_SHARED void n48_tq_drain(void);
 enum { N48B_FULL, N48B_OTHER, N48B_WAIT, N48B_TIMER, N48B_QUEUE };
@@ -295,8 +296,11 @@ N48_SHARED BOOL n48cl219_mode(MTLComputePipelineDescriptor *d);
 N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r);
 @interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
     MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;
-    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219; }   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219;   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+    N48ComputeHazardTracker _ch; BOOL _sinGpu;   // write-hazard tracking between dispatches (n48_computehazard.h); a stage-in GPU gather ran for this dispatch
+    n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+- (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
 @end
 // ---- defined in Navi48ComputeBlit.m
 N48_SHARED extern const char n48_m101_descriptor_key;
