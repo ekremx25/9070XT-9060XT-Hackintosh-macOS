@@ -496,7 +496,7 @@ N48_DNR(N48Texture)
     if (tryA) {
         VkExternalMemoryImageCreateInfo emi = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT };
         VkImageCreateInfo ic = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &emi, .flags = iosMut, .imageType = VK_IMAGE_TYPE_2D, .format = _fmt->vk, .extent = { (uint32_t)_w, (uint32_t)_h, 1 },
-            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = use, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED };
         VkImage li = VK_NULL_HANDLE; r = vkCreateImage(N48R.dev, &ic, NULL, &li);
         if (r != VK_SUCCESS) N48LOGR("newTexture(iosurface): path (a) unavailable: linear vkCreateImage = %d", r);
         else {
@@ -537,7 +537,7 @@ N48_DNR(N48Texture)
                 fits = NO; static _Atomic int l199; if (atomic_fetch_add(&l199, 1) < 8) N48LOG("Metal 199: IOSurface %u plane %lu %lux%lu pf %lu (written, %zu KiB): path (b) in VRAM instead of the system-memory pages", IOSurfaceGetID(s), (unsigned long)plane, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (size_t)(ialloc >> 10));
             }
             if (fits && !shadowed) { r = vkBindImageMemory(N48R.dev, li, _imem, poff); if (r != VK_SUCCESS) { N48LOGR("newTexture(iosurface): path (a) unavailable: vkBindImageMemory = %d", r); fits = NO; } }
-            if (fits || shadowed) { _img = li; _iosLinear = YES; } else vkDestroyImage(N48R.dev, li, NULL);
+            if (fits || shadowed) { _img = li; _iosLinear = YES; if (fits && !shadowed) _layout = VK_IMAGE_LAYOUT_PREINITIALIZED; } else vkDestroyImage(N48R.dev, li, NULL);
         }
     }
     if (!_iosLinear && !_shWhy) _shWhy = 8;   // Path (b) (no usable LINEAR image for this descriptor)
@@ -547,7 +547,10 @@ N48_DNR(N48Texture)
         r = vkCreateImage(N48R.dev, &ic, NULL, &_img);
         if (r != VK_SUCCESS) { _img = VK_NULL_HANDLE; IOSFAIL(85, @"vkCreateImage(optimal) = %d", r); }
         VkMemoryRequirements mr; vkGetImageMemoryRequirements(N48R.dev, _img, &mr);
-        int mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        int mt = -1;
+        for (uint32_t i = 0; i < N48R.mp.memoryTypeCount; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (N48R.mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { mt = (int)i; break; }
+        if (mt < 0) mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mt < 0) IOSFAIL(86, @"no device-local memory type");
         VkMemoryAllocateInfo m2 = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
         if (N48P.on) {   // P1 (the optimal device-local image of path (b); the import stays as it was)
@@ -699,26 +702,27 @@ N48_DNR(N48Texture)
 - (BOOL)n48IsDisp { return _disp; }
 - (const uint8_t *)n48IBase { return _ibase; }
 - (BOOL)n48OwnMemory { return _root ? [_root n48OwnMemory] : (_ios == NULL && _hostBuf == nil); }
-- (IOSurfaceRef)n48IOSRef { return _iosNoBase ? NULL : _ios; }   // P4: a base-less texture is not an IOSurface-coherent texture (sid tracking, CRC)
+- (IOSurfaceRef)n48IOSRef { return _root ? [_root n48IOSRef] : (_iosNoBase ? NULL : _ios); }   // P4: a base-less texture is not an IOSurface-coherent texture (sid tracking, CRC)
 - (VkBuffer)n48DispBuf { struct n48sh_e *e_ = [self n48Shadow]; if (e_ && e_->disp && e_->buf) return e_->buf;   // The frame is in the VRAM shadow
     return _ibuf ? _ibuf : _dbuf; }
 - (BOOL)n48DispImgOnly { return _disp && _iosNoBase && !_ibuf && !_dbuf; }
 - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
 - (uint32_t)n48DispPF { return (_disp && _ios) ? (uint32_t)IOSurfaceGetPixelFormat(_ios) : 0u; }
-- (BOOL)n48IsIOS { return (_ios != NULL && !_iosNoBase) || _hostBuf != nil; }
+- (BOOL)n48IsIOS { return _root ? [_root n48IsIOS] : ((_ios != NULL && !_iosNoBase) || _hostBuf != nil); }
 - (N48Buffer *)n48HostBuf { return _root ? [_root n48HostBuf] : _hostBuf; }   // host-backed: IOSurface memory or a buffer's memory
-- (NSUInteger)n48IOSOffset { return _hostBuf ? _hoff : _ioff; }
-- (IOSurfaceRef)n48UCSurface { return _ios; }
+- (NSUInteger)n48IOSOffset { return _root ? [_root n48IOSOffset] : (_hostBuf ? _hoff : _ioff); }
+- (IOSurfaceRef)n48UCSurface { return _root ? [_root n48UCSurface] : _ios; }
 - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off {
+    if (_root) { [_root n48AliasKey:sid off:off]; return; }
     if (_hostBuf) { *sid = 0; *off = (uint64_t)(uintptr_t)[_hostBuf contents] + (uint64_t)_hoff; }
     else { *sid = _ios ? (uint32_t)IOSurfaceGetID(_ios) : 0; *off = (uint64_t)_ioff; }
 }
-- (BOOL)n48IOSLinear { return _iosLinear; }
+- (BOOL)n48IOSLinear { return _root ? [_root n48IOSLinear] : _iosLinear; }
 - (struct n48sh_e *)n48Shadow { return _root ? [_root n48Shadow] : _shadow; }
 - (uint8_t)n48ShWhy { return _root ? [_root n48ShWhy] : _shWhy; }
 - (N48Texture *)n48Base { return _root ? _root : self; }
-- (VkBuffer)n48IOSBuffer { return _hostBuf ? [_hostBuf vkBuffer] : _ibuf; }
-- (size_t)n48IOSBytesPerRow { return _ibpr; }
+- (VkBuffer)n48IOSBuffer { return _root ? [_root n48IOSBuffer] : (_hostBuf ? [_hostBuf vkBuffer] : _ibuf); }
+- (size_t)n48IOSBytesPerRow { return _root ? [_root n48IOSBytesPerRow] : _ibpr; }
 // 11e CPU access. Shared and Managed textures accept replaceRegion:/getBytes: (Managed has no separate CPU copy here: both are the one
 // DEVICE_LOCAL image reached through a host-visible staging buffer + a one-shot copy that is WAITED, so the data is in place when the call
 // returns). Private textures are REFUSED (Metal does not allow CPU access to them): there is no NSError channel in these selectors, so the
@@ -757,7 +761,7 @@ N48_DNR(N48Texture)
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice withBytes:(const void *)bytes bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi {
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:(void *)bytes row:bpr image:bpi upload:YES]; return; }
     if (!bytes) { N48LOG("replaceRegion: NULL bytes; refused"); return; }
-    if ([self n48IsIOS]) {   // 11h.6: the IOSurface (or no-copy buffer) memory IS the CPU copy; the GPU copy (path b) is re-uploaded at the first use in each command buffer
+    if (!_root && [self n48IsIOS]) {   // 11h.6: the IOSurface (or no-copy buffer) memory IS the CPU copy; the GPU copy (path b) is re-uploaded at the first use in each command buffer
         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
@@ -796,12 +800,22 @@ N48_DNR(N48Texture)
 - (void)getBytes:(void *)dst bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice {
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:dst row:bpr image:bpi upload:NO]; return; }
     if (!dst) { N48LOG("getBytes: NULL destination; refused"); return; }
-    if ([self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
+    if (!_root && [self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("getBytes: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
-        if (_hostBuf && [_hostBuf n48Twin]) {   // The CPU copy is brought up to date first (waited for), as synchronizeTexture: would
-            N48Buffer *hb = _hostBuf; NSError *se = nil;
-            if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) { [hb n48TwinToHost:cmd]; })) N48LOG("Metal 200: getBytes synchronize failed: %s", se.localizedDescription.UTF8String);
+        n48b_flush(N48B_WAIT);
+        {   // Drain any in-flight GPU writes / end-of-CB writebacks to this IOSurface (plus twin buffer or dirty display shadow) before CPU memcpy.
+            N48Buffer *hb = (_hostBuf && [_hostBuf n48Twin]) ? _hostBuf : nil;
+            struct n48sh_e *sh = _shadow;
+            const BOOL needShWb = (sh && sh->disp && sh->dirty);
+            NSError *se = nil;
+            if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) {
+                if (hb) [hb n48TwinToHost:cmd];
+                if (needShWb) n48sh_writeback(cmd, self);
+                VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+            })) N48LOG("getBytes: IOSurface GPU sync failed: %s", se.localizedDescription.UTF8String ?: "?");
+            else if (needShWb) { sh->dirty = 0; if (sh->owner) n48sh_set_seed(sh, IOSurfaceGetSeed(sh->owner)); }
         }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy((uint8_t *)dst + y * bpr, _ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, rb);
         return;
@@ -883,8 +897,8 @@ N48_DNR(N48Texture)
 - (id)buffer { return _gl94Buffer ?: _hostBuf; }
 - (NSUInteger)bufferOffset { return _hoff; }
 - (NSUInteger)bufferBytesPerRow { return _hostBuf ? _ibpr : 0; }
-- (IOSurfaceRef)iosurface { return _ios; }
-- (NSUInteger)iosurfacePlane { return _iosPlane; }
+- (IOSurfaceRef)iosurface { return _root ? [_root iosurface] : _ios; }
+- (NSUInteger)iosurfacePlane { return _root ? [_root iosurfacePlane] : _iosPlane; }
 - (NSUInteger)allocatedSize { return _hpHeap ? _hpSize : (_root ? [_root allocatedSize] : _size); }
 - (NSUInteger)resourceOptions { return _opts; }
 - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> 4) & 0xF); }
@@ -906,7 +920,7 @@ N48_RESOURCE_SPI
 - (uint32_t)swizzleKey { return 0; }
 - (NSUInteger)numFaces { return 1; }
 - (NSUInteger)resourceIndex { return 0; }
-- (void *)virtualAddress { return [self n48IsIOS] ? (void *)_ibase : NULL; }
+- (void *)virtualAddress { return (!_root && [self n48IsIOS]) ? (void *)_ibase : NULL; }
 // Views. A 2D view of ONE mip level of a 2D texture: a level range {L,1}, a slice range {0,1}, an optional swizzle, optionally another pixel format of the same size.
 // L may be any level of the root (until Metal 47 only level 0: WindowServer's material / glass effects build their blur pyramid with a compute pass
 // per level through such views, got nil, ran with an unbound texture, and the System Information sidebar stayed empty: 2026-11-11 13:11, "levels 3+1").
@@ -926,7 +940,7 @@ N48_RESOURCE_SPI
         if (v) v->_vparent=self; return v;
     }
     N48Texture *root = _root ? _root : self;
-    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D;   // 3D views for every client (Edge's Maps)
+    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS;   // 3D (Edge Maps) and 2DMultisample -> 2DMultisample (WebGPU Dawn / WebKit) views for every client
     const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
     if (why != N48VT_OK) {
         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
@@ -943,7 +957,7 @@ N48_RESOURCE_SPI
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf {
     // Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
     // which is still exactly what a one-level 2D texture gets)
-    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
+    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
                  swizzle:(MTLTextureSwizzleChannels){ MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha }];
 }
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf textureType:(MTLTextureType)tt levels:(NSRange)lv slices:(NSRange)sl {
@@ -963,7 +977,7 @@ N48_RESOURCE_SPI
     // Edge's WebGL canvas (a small surface whose rows are padded: path (b)) asks for exactly such identity views (Metal 40 log: 6980).
     n48vt_t gl94vt = {0};
     const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
-    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1);   // A 3D root takes the GL view rules (3D -> 3D, slice 0, a level range)
+    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1) || (root->_tdk == N48TD_K_2DMS && root->_samples > 1 && kind == N48TD_K_2DMS);   // 3D->3D and 2DMS->2DMS views take the identity-type view rules
     if (glv) {
         int why = n48gl94_view(root->_tdk, n48gl94_slices(root->_tdk,(unsigned)root->_layers), root->_levels ?: 1,
             root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);
@@ -1011,7 +1025,7 @@ N48_RESOURCE_SPI
         .components = vcm, .subresourceRange = { n48gl108_stencil_view(gl94,root->_pf,pf) ? VK_IMAGE_ASPECT_STENCIL_BIT : root->_aspects ? n48dp_view_aspect(root->_aspects) : VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)nlev, (uint32_t)slice, (uint32_t)nsl } };
     VkResult r = vkCreateImageView(N48R.dev, &vc, NULL, &_view);
     if (r != VK_SUCCESS) VFAIL(98, @"vkCreateImageView = %d", r);
-    N48LOG("N48Texture view %p of %p: pf %lu -> %lu (vk format %d -> %d), swizzle %u%u%u%u", (__bridge void *)self, (__bridge void *)root, (unsigned long)root->_pf, (unsigned long)pf, root->_fmt->vk, f->vk,
+    N48LOGR("N48Texture view %p of %p: pf %lu -> %lu (vk format %d -> %d), swizzle %u%u%u%u", (__bridge void *)self, (__bridge void *)root, (unsigned long)root->_pf, (unsigned long)pf, root->_fmt->vk, f->vk,
            swz.red, swz.green, swz.blue, swz.alpha);
     #undef VFAIL
     return self;

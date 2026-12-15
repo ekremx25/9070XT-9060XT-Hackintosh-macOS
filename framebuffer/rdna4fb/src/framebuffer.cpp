@@ -14,6 +14,7 @@
 #include "labelhz.hpp"
 #include "edidmonitor.hpp"
 #include "modelist.hpp"   // 0.0.7 (B1)   // 0.0.5
+#include "Navi48DpCoord.h"
 #include <kern/clock.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
@@ -1821,6 +1822,142 @@ void RDNA4FB::setDisplayPower(bool on, bool allowAux) {
 	displayPowerOn = on;
 }
 
+IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents, bool *handled) {
+	if (handled) *handled = false;
+	if (!dpProtocolLock) {
+		if (handled) *handled = true;
+		return kIOReturnBusy;
+	}
+	IOService *sib = nullptr;
+	{
+		IOLockLock(dpProtocolLock);
+		if (!rdna4dpms::held_power_claims_request(dpWriters.held(), dpWriters.closing())) {
+			IOLockUnlock(dpProtocolLock);
+			return kIOReturnNotReady; // Return60 released dpWriters -> fall through to 60 Hz Admission
+		}
+		if (rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160) &&
+		    dpSibling && !dpSibling->isInactive()) {
+			sib = dpSibling;
+			sib->retain();
+		}
+		IOLockUnlock(dpProtocolLock);
+	}
+	if (!sib) {
+		if (handled) *handled = true;
+		return kIOReturnBusy;
+	}
+
+	// Global lock order: Navi48Bringup gDpLtBusy -> RDNA4FB dpProtocolLock.
+	n48dpcoord::Message acqReq{}, acqRep{};
+	acqReq.op = n48dpcoord::OpDpmsAcquire;
+	const IOReturn acqRc = sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, this, &acqReq, &acqRep, nullptr);
+	if (acqRc != kIOReturnSuccess || !n48dpcoord::valid_reply(acqRep) ||
+	    acqRep.status != n48dpcoord::StatusOk || acqRep.token == 0ull) {
+		sib->release();
+		bool stillClaimed = true;
+		IOLockLock(dpProtocolLock);
+		stillClaimed = rdna4dpms::held_power_claims_request(dpWriters.held(), dpWriters.closing());
+		IOLockUnlock(dpProtocolLock);
+		if (!stillClaimed) return kIOReturnNotReady; // Return60 finished concurrently -> fall through to 60 Hz Admission
+		if (handled) *handled = true;
+		return kIOReturnBusy;
+	}
+	if (handled) *handled = true;
+	struct ReleaseCoord {
+		RDNA4FB *self;
+		IOService *sib;
+		uint64_t token;
+		void releaseNow() {
+			if (!sib) return;
+			if (token) {
+				n48dpcoord::Message relReq{}, relRep{};
+				relReq.op = n48dpcoord::OpDpmsRelease;
+				relReq.token = token;
+				(void)sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, self, &relReq, &relRep, nullptr);
+				token = 0ull;
+			}
+			sib->release();
+			sib = nullptr;
+		}
+		~ReleaseCoord() { releaseNow(); }
+	} coordGuard{ this, sib, acqRep.token };
+
+	if (!on && notifyEvents) {
+		bool ok = false;
+		IOLockLock(dpProtocolLock);
+		ok = rdna4dpms::held_power_confirmed(dpWriters.held(), dpWriters.closing(),
+		                                     dpMode.phase() == n48dpmode2::Live160, true);
+		IOLockUnlock(dpProtocolLock);
+		if (!ok) return kIOReturnBusy;
+		handleEvent(kIOFBNotifyWillPowerOff);
+	}
+	{
+		I2cPowerGuard powerGuard(dpProtocolLock, i2cPowerChanging, i2cPowerEpoch);
+		if (!rdna4dpms::held_power_confirmed(dpWriters.held(), dpWriters.closing(),
+		                                     dpMode.phase() == n48dpmode2::Live160, true)) {
+			return kIOReturnBusy;
+		}
+		if (displaySleepEnabled && on != displayPowerOn && ipDiscovery.isValid() && rmmio) {
+			uint32_t streamReg = (on && displayPowerStreamReg) ? displayPowerStreamReg : 0u;
+			if (!streamReg) {
+				uint32_t beEn[rdna4dpms::kDpConnectors], beCntl[rdna4dpms::kDpConnectors];
+				for (uint32_t i = 0; i < rdna4dpms::kDpConnectors; ++i) {
+					beEn[i] = regReadDmu(2, rdna4dpms::kDigBeEn0 + i * rdna4dpms::kEncStride);
+					beCntl[i] = regReadDmu(2, rdna4dpms::kDigBeCntl0 + i * rdna4dpms::kEncStride);
+				}
+				streamReg = rdna4dpms::resolve_vid_stream_cntl(sinkAuxInst, sinkAuxValid, beEn, beCntl);
+			}
+			const uint32_t v = regReadDmu(2, streamReg);
+			if (v == 0xFFFFFFFFu) {
+				FBLOG("power: held stream register 0x%04x unreadable, leaving display alone", streamReg);
+			} else if (on) {
+				regWriteDmu(2, streamReg, v | rdna4dpms::kVidStreamEnable);
+				displayPowerStreamReg = 0;
+				displayPowerOn = true;
+				FBLOG("power: held display on (reg 0x%04x, sink D0 skipped, stream 0x%08x -> 0x%08x)",
+				      streamReg, v, regReadDmu(2, streamReg));
+			} else {
+				regWriteDmu(2, streamReg, v & ~rdna4dpms::kVidStreamEnable);
+				displayPowerStreamReg = streamReg;
+				displayPowerOn = false;
+				FBLOG("power: held display off (reg 0x%04x, stream 0x%08x -> 0x%08x, sink D3 skipped)",
+				      streamReg, v, regReadDmu(2, streamReg));
+			}
+		}
+	}
+	coordGuard.releaseNow();
+	if (on && notifyEvents) handleEvent(kIOFBNotifyDidPowerOn);
+	return kIOReturnSuccess;
+}
+
+void RDNA4FB::notifyDpWantWake() {
+	IOService *sib = nullptr;
+	if (dpProtocolLock) {
+		IOLockLock(dpProtocolLock);
+		if (dpSibling && !dpSibling->isInactive()) { sib = dpSibling; sib->retain(); }
+		IOLockUnlock(dpProtocolLock);
+	}
+	if (!sib && pciDevice) {
+		unsigned found = 0;
+		if (auto *it = pciDevice->getClientIterator()) {
+			while (auto *obj = it->getNextObject()) {
+				auto *s = OSDynamicCast(IOService, obj);
+				if (s && s->metaCast("Navi48Bringup") && !s->isInactive()) {
+					++found;
+					if (!sib) { sib = s; sib->retain(); }
+				}
+			}
+			it->release();
+		}
+		if (found != 1u && sib) { sib->release(); sib = nullptr; }
+	}
+	if (!sib) return;
+	n48dpcoord::Message req{}, rep{};
+	req.op = n48dpcoord::OpWantWake;
+	(void)sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, this, &req, &rep, nullptr);
+	sib->release();
+}
+
 // ---------------------------------------------------------------------------
 // Emulated VBL interrupt
 // ---------------------------------------------------------------------------
@@ -1829,7 +1966,34 @@ void RDNA4FB::fireVBL(IOTimerEventSource *sender) {
 	if (vblProc && vblEnabled)
 		vblProc(vblTarget, vblRef);
 	if (sender && vblEnabled)
-		sender->setTimeoutUS(__atomic_load_n(&vblPeriodUS, __ATOMIC_ACQUIRE));
+		armVBL(sender, false);
+}
+
+// 0.0.65: the tick runs on an absolute schedule. It used to re-arm setTimeoutUS(period) AFTER vblProc returned, so every tick
+// came late by the callback's run time plus the truncation of the period to whole microseconds, and the heartbeat drifted
+// against the panel. Now the next deadline is the previous one plus the exact period in Mach time; a deadline already in the
+// past (a stalled workloop, an idle throttle) starts a fresh schedule from now instead of firing a burst to catch up.
+void RDNA4FB::armVBL(IOTimerEventSource *t, bool restart) {
+	if (!t) return;
+	uint64_t periodAbs = 0, nowAbs = 0;
+	nanoseconds_to_absolutetime(static_cast<uint64_t>(__atomic_load_n(&vblPeriodNs, __ATOMIC_ACQUIRE)), &periodAbs);
+	if (!periodAbs) periodAbs = 1;
+	clock_get_uptime(&nowAbs);
+	uint64_t next = __atomic_load_n(&vblNextAbs, __ATOMIC_ACQUIRE);
+	if (restart || !next) next = nowAbs + periodAbs;
+	else {
+		next += periodAbs;
+		if (next <= nowAbs) next = nowAbs + periodAbs;
+	}
+	__atomic_store_n(&vblNextAbs, next, __ATOMIC_RELEASE);
+	t->wakeAtTime(static_cast<AbsoluteTime>(next));
+}
+
+void RDNA4FB::setVblMilliHz(uint32_t mhz) {
+	if (mhz < 30000u || mhz > 360000u) return;
+	__atomic_store_n(&vblPeriodUS, 1000000000u / mhz, __ATOMIC_RELEASE);
+	__atomic_store_n(&vblPeriodNs, static_cast<uint32_t>(1000000000000ull / mhz), __ATOMIC_RELEASE);
+	__atomic_store_n(&vblNextAbs, 0ull, __ATOMIC_RELEASE);
 }
 
 static uint32_t rdna4_nvram_decimal(const char *name);   // Used by the diagnosis timer
@@ -1861,12 +2025,20 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 		return super::registerForInterruptType(interruptType, proc, target,
 		                                       ref, interruptRef);
 
-	// Refine the tick period from the sink's EDID (59.996 Hz on the boot
-	// display reads as 16668 us; default stays 60 Hz).
-	Edid::DetailedTiming t {};
-	if (edidLen && Edid::preferredTiming(edidData, edidLen, t) &&
-	    t.refreshMilliHz() >= 30000 && t.refreshMilliHz() <= 240000)
-		vblPeriodUS = 1000000000u / t.refreshMilliHz();
+	// Refine the tick period from the active scanout rate if the sibling kext
+	// already published one (OpTable / OpNow / DP pair), else from the sink's
+	// EDID preferred timing (59.996 Hz reads as 16667 us / 16667777 ns).
+	const uint32_t liveMhz = __atomic_load_n(&mainNowMilliHz, __ATOMIC_ACQUIRE);
+	const uint32_t pubMhz = __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE);
+	if (liveMhz >= 30000u && liveMhz <= 360000u) {
+		setVblMilliHz(liveMhz);
+	} else if (pubMhz != 60000u && pubMhz >= 30000u && pubMhz <= 360000u) {
+		setVblMilliHz(pubMhz);
+	} else {
+		Edid::DetailedTiming t {};
+		if (edidLen && Edid::preferredTiming(edidData, edidLen, t))
+			setVblMilliHz(t.refreshMilliHz());
+	}
 
 	vblProc = proc;
 	vblTarget = target;
@@ -1888,8 +2060,8 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 	}
 
 	vblEnabled = true;
-	vblTimer->setTimeoutUS(vblPeriodUS);
-	FBLOG("vbl: emulated VBL armed, period %u us", vblPeriodUS);
+	armVBL(vblTimer, true);
+	FBLOG("vbl: emulated VBL armed, period %u us (%u ns, absolute schedule)", vblPeriodUS, vblPeriodNs);
 	if (!shmDbgTimer && rdna4_nvram_decimal("rdna4-curdiag") == 1u && getWorkLoop()) {   // 0.0.51 diagnosis; 0.0.52: own switch NVRAM rdna4-curdiag=1
 		shmDbgTimer = IOTimerEventSource::timerEventSource(this,
 		    OSMemberFunctionCast(IOTimerEventSource::Action, this, &RDNA4FB::fireShmDbg));
@@ -1920,7 +2092,7 @@ IOReturn RDNA4FB::setInterruptState(void *interruptRef, UInt32 state) {
 	// on demand; honoring the state keeps the timer from ticking pointlessly.
 	bool enable = (state == kEnabledInterruptState);
 	if (enable && !vblEnabled && vblTimer)
-		vblTimer->setTimeoutUS(vblPeriodUS);
+		armVBL(vblTimer, true);
 	if (!enable && vblTimer)
 		vblTimer->cancelTimeout();
 	vblEnabled = enable;
@@ -3426,6 +3598,7 @@ void RDNA4FB::hdrNote(char kind, IOSelect selector, uintptr_t value) {
 		FBLOG("hdr: macOS sent the HDR metadata attribute 'hdrm' (%c) value 0x%llx", kind, (unsigned long long)value);
 		char text[40]; snprintf(text, sizeof(text), "%c 0x%llx", kind, (unsigned long long)value);
 		setProperty("RDNA4,HDRMetaDataCall", text);
+		notifyDpWantWake();
 	}
 	const uint32_t n = __atomic_load_n(&hdrSeenCount, __ATOMIC_ACQUIRE);
 	for (uint32_t i = 0; i < n && i < 32u; ++i) if (hdrSeen[i] == selector && hdrSeenKind[i] == kind) return;
@@ -3934,6 +4107,9 @@ IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) 
 			FBLOG("hdr: macOS %s HDR (mode 0x%x); %s", twin ? "turned ON" : "turned off", (unsigned)id,
 			      signal ? "the bring-up kext sends / stops the HDR packet at its next look" : "recorded only (no HDR signal: switch bit 32 off or no packet)");
 			setProperty("RDNA4,HDRWanted", twin ? "on" : "off");
+			notifyDpWantWake();
+		} else if (dwas != d) {
+			notifyDpWantWake();
 		}
 	}
 	return result;
@@ -3974,6 +4150,7 @@ IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth)
 					FBLOG("mode: drawing size is now %s (the panel stays %u x %u)", text, (unsigned)fbWidth, (unsigned)fbHeight);
 			}
 			setProperty("RDNA4,ModeChanges", static_cast<unsigned long long>(changes), 32);
+			notifyDpWantWake();
 		} else if (sets <= 8u) {
 			FBLOG("mode: macOS set the current mode %u again (set call %u)", (unsigned)displayMode, (unsigned)sets);
 		}
@@ -3987,194 +4164,4 @@ IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth)
 	return kIOReturnSuccess;
 }
 
-// ---------------------------------------------------------------------------
-// IOFramebuffer — attributes / connection
-// ---------------------------------------------------------------------------
-
-IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
-	switch (attribute) {
-		case kIOHardwareCursorAttribute:
-			// Report the DCN cursor plane when armed; otherwise force the
-			// software cursor.
-			cursorAutoOffer();   // 0.0.52b
-			if (value) *value = (hwCursorReady && hwCursorOffered) ? 1 : 0;   // Armed but not offered with one display
-			return kIOReturnSuccess;
-		default: {
-			const IOReturn r = super::getAttribute(attribute, value);
-			if (r != kIOReturnSuccess) hdrNote('g', attribute, 0);
-			return r;
-		}
-	}
-}
-
-IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
-	// (S3 resume) in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
-	// no hardware here: the kernel driver saves the card before the sleep and re-creates the display after it (this path's AUX and stream
-	// writes would run on a card that is not set up yet, next to that driver's own link training). IOFramebuffer still gets its events:
-	// without kIOFBNotifyDidPowerOn its paging state stays false after a system sleep and every WindowServer call into this frame buffer
-	// waits forever (IOFramebuffer::_extEntry). No writer admission either: nothing is written. Display sleep (doze, 1 <-> 2) is unchanged.
-	// IOFramebuffer sends the request as kIOPowerStateAttribute ('pwrs'; its own setAttribute turns that into kIOPowerAttribute and
-	// calls back). 0.0.39 looked only at kIOPowerAttribute, AFTER the first call had already met the writer admission below - which is
-	// refused while the kernel driver owns the display (live 160 Hz pair): the request ended there as Busy, no event was reported, and
-	// WindowServer waited in IOFramebuffer::_extEntry again (28 Nov 03:54, watchdog after 120 s). Both forms are answered here now.
-	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) && s3ResumeBoot && (value == 0 || s3WasAsleep)) {
-		if (value == 0) {
-			if (!s3WasAsleep) handleEvent(kIOFBNotifyWillPowerOff);
-			s3WasAsleep = true;
-			FBLOG("power: S3 RESUME boot: system sleep request: no hardware action here");
-		} else if (value >= 2) {
-			s3WasAsleep = false;
-			displayPowerOn = true; displayPowerStreamReg = 0;
-			handleEvent(kIOFBNotifyDidPowerOn);
-			FBLOG("power: S3 RESUME boot: power-on after the system sleep: no hardware action here (the kernel driver lit the display); frame buffer marked powered");
-		}
-		return kIOReturnSuccess;
-	}
-	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) &&
-	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
-		if (attribute == kIOPowerStateAttribute) return super::setAttribute(attribute, value);
-		if (value >= 2) { setDisplayPower(true, false); handleEvent(kIOFBNotifyDidPowerOn); }
-		else { handleEvent(kIOFBNotifyWillPowerOff); setDisplayPower(false, false); }
-		return kIOReturnSuccess;
-	}
-	n48fbw::Admission admission(dpWriters);
-	if (!admission) return kIOReturnBusy;
-	switch (attribute) {
-		case kIOPowerAttribute:
-			// IOFramebuffer asks the subclass to carry out its power state
-			// change here: 0 = off, 1 = doze, 2 = on. Doze and off both mean
-			// "stop showing pixels"; the framebuffer contents survive either
-			// way since we never power gate anything.
-			if (value >= 2) {
-				setDisplayPower(true);
-				handleEvent(kIOFBNotifyDidPowerOn);
-			} else {
-				handleEvent(kIOFBNotifyWillPowerOff);
-				setDisplayPower(false);
-			}
-			return kIOReturnSuccess;
-		default: {
-			const IOReturn r = super::setAttribute(attribute, value);
-			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('s', attribute, value);
-			return r;
-		}
-	}
-}
-
-IOItemCount RDNA4FB::getConnectionCount() {
-	return 1;
-}
-
-IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
-                                               uintptr_t *value) {
-	switch (attribute) {
-		case kConnectionEnable:
-			if (value) *value = 1;
-			return kIOReturnSuccess;
-		case kConnectionCheckEnable:
-			if (value) *value = 1;
-			return kIOReturnSuccess;
-		case kConnectionFlags:
-			if (value) *value = 0;
-			return kIOReturnSuccess;
-		case kConnectionSupportsHLDDCSense:
-			// Success (no value) tells IODisplay it may call hasDDCConnect()
-			// and getDDCBlock() for the real EDID.
-			return edidLen ? kIOReturnSuccess : kIOReturnUnsupported;
-		// (HDR stage 1, switch bit kSwConnect) the colour depths and modes of the connection. The framebuffer is still 8 bpc.
-		case kConnectionColorDepthsSupported:
-		case kConnectionControllerDepthsSupported:
-			if (!hdrOn(rdna4hdr::kSwConnect)) break;
-			if (value) *value = kIODisplayRGBColorComponentBits8 | kIODisplayRGBColorComponentBits10;
-			return kIOReturnSuccess;
-		case kConnectionControllerColorDepth:
-			if (!hdrOn(rdna4hdr::kSwConnect)) break;
-			if (value) *value = __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE) ? kIODisplayRGBColorComponentBits10 : kIODisplayRGBColorComponentBits8;
-			return kIOReturnSuccess;
-		case kConnectionColorModesSupported:
-		case kConnectionColorMode:
-			if (!hdrOn(rdna4hdr::kSwConnect)) break;
-			if (value) *value = 0x00000001;   // kIODisplayColorModeRGB
-			return kIOReturnSuccess;
-		default:
-			break;
-	}
-	{
-		const IOReturn r = super::getAttributeForConnection(connectIndex, attribute, value);
-		if (r != kIOReturnSuccess) hdrNote('c', attribute, 0);
-		return r;
-	}
-}
-
-IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
-                                               uintptr_t value) {
-	if (attribute == kConnectionPower && s3ResumeBoot && s3WasAsleep) return kIOReturnSuccess;
-	if (attribute == kConnectionPower &&
-	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
-		setDisplayPower(value != 0, false);
-		return kIOReturnSuccess;
-	}
-	n48fbw::Admission admission(dpWriters);
-	if (!admission) return kIOReturnBusy;
-	switch (attribute) {
-		case kConnectionPower:
-			// Display-off path used by IODisplay (Energy Saver display
-			// sleep): 0 = off, nonzero = on.
-			setDisplayPower(value != 0);
-			return kIOReturnSuccess;
-		default: {
-			const IOReturn r = super::setAttributeForConnection(connectIndex, attribute, value);
-			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('t', attribute, value);
-			return r;
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// IOFramebuffer — DDC/EDID
-// ---------------------------------------------------------------------------
-
-bool RDNA4FB::hasDDCConnect(IOIndex connectIndex) {
-	return connectIndex == 0 && edidLen != 0;
-}
-
-IOReturn RDNA4FB::getDDCBlock(IOIndex connectIndex, UInt32 blockNumber,
-                                 IOSelect blockType, IOOptionBits options,
-                                 UInt8 *data, IOByteCount *length) {
-	if (connectIndex != 0 || blockType != kIODDCBlockTypeEDID || !data || !length)
-		return kIOReturnUnsupported;
-
-	// One-based block number: divide the validated cache before multiplying.
-	size_t offset=0, n=0;
-	// macOS sees the base block alone (no extension blocks exist for it). Built here, from the cache as it is NOW.
-	// (HDR stage 1, switch bit kSwEdid) a monitor with the ST 2084 HDR block gets base + one CTA block that holds only the
-	// colorimetry and HDR static metadata blocks (hdrcaps.hpp edid_view). Not before the EDID cache is complete.
-	if (!edidFull && edidLen >= 128 && (hdrSwitch & rdna4hdr::kSwEdid) && hdrDecide(false) == 3u) {
-		static uint32_t logged = 0;
-		if (!__atomic_exchange_n(&logged, 1u, __ATOMIC_ACQ_REL))
-			FBLOG("edid: macOS gets the base block + the HDR block view (256 bytes; cached %u bytes)", (unsigned)edidLen);
-		if (!EdidAux::cachedBlockRange(blockNumber, sizeof(hdrEdid), *length, offset, n))
-			return kIOReturnNotFound;
-		memcpy(data, hdrEdid + offset, n);
-		*length = n;
-		return kIOReturnSuccess;
-	}
-	uint8_t monitor[128];
-	if (!edidFull && edidLen >= 128 && rdna4_edid_base_only(edidData, edidLen, monitor)) {
-		if (!edidMonitorLogged) {
-			edidMonitorLogged = true;
-			FBLOG("edid: macOS gets the base block only (cached %u bytes, %u extension block(s) withheld; physical size %u x %u cm)",
-			      (unsigned)edidLen, (unsigned)edidData[126], (unsigned)edidData[21], (unsigned)edidData[22]);
-		}
-		if (!EdidAux::cachedBlockRange(blockNumber, sizeof(monitor), *length, offset, n))
-			return kIOReturnNotFound;
-		memcpy(data, monitor + offset, n);
-		*length = n;
-		return kIOReturnSuccess;
-	}
-	if (!EdidAux::cachedBlockRange(blockNumber, edidLen, *length, offset, n))
-		return kIOReturnNotFound;
-	memcpy(data, edidData + offset, n);
-	*length = n;
-	return kIOReturnSuccess;
-}
+#include "framebuffer_attributes.inc"

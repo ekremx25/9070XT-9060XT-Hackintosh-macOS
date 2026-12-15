@@ -37,6 +37,7 @@ DP4K=("$OUT/libdcn41dp.a" "$OUT/libdml.a")
 # test file | extra sources
 TESTS=(
   "tests/appallow_test.cpp|"
+  "tests/appvis_test.cpp|"
   "tests/boost_test.cpp|"
   "tests/bootarg_cache_test.cpp|"
   "tests/capnotice_test.cpp|"
@@ -61,6 +62,7 @@ TESTS=(
   "tests/pipeswap/extfloor_clock_test.cpp|"
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
+  "tests/vcn_contract_test.cpp|"
   "tests/vcn_foreign_test.cpp|"
   "tests/vcn_hint_test.cpp|"
   "tests/vcn_hint_transport_test.cpp|"
@@ -100,6 +102,7 @@ TESTS=(
   "tests/dp4k/vrr_p275mv_test.cpp|"
   "tests/dp4k/smu_tier2_policy_test.cpp|"
   "tests/dp4k/dp_mode2_test.cpp|"
+  "tests/dp_want_tick_test.cpp|"
 )
 
 # Tests whose expectations predate later driver releases go here until they are updated

@@ -31,7 +31,7 @@ struct SurfEntry{uint64_t owner;uint32_t handle;task_t task;uint64_t va,bytes;IO
  // cleared by surfaceRetire. retire = released by its claimant but still mapped: the service context unmaps, then frees.
  uint64_t gartMc;uint32_t gartFirst,gartGran;uint32_t retire;
 };
-constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfCacheBytes=1024ull<<20,kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
+constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
 static SurfEntry gSurf[kSurfCache]={};
 static uint64_t gSurfBytes=0,gSurfHits=0,gSurfKept=0,gSurfStale=0,gSurfDropped=0,gSurfCondemnedN=0,gSurfCondemnedBytes=0;
 static thread_call_t gSurfCall=nullptr;static uint32_t gSurfArmed=0,gSurfStopping=0;
@@ -49,15 +49,22 @@ static void surfFree(SurfEntry&e){   // the caller won the claim and inUse was 0
  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
 }
 // Abandon a condemned entry after winning its claim (inUse == 0): keep e.md prepared/retained
-// for DMA safety, but free the unused page-list array and reclaim gSurfBytes and the cache slot.
+// for DMA safety, free the unused page-list array and reclaim the cache slot, while keeping
+// e.bytes permanently charged in gSurfBytes so cached + condemned wired RAM never exceeds 1 GiB.
 static void surfAbandonCondemned(SurfEntry&e){
  if(e.pages)IOFree(e.pages,size_t(e.n)*sizeof(uint64_t));
- __atomic_fetch_add(&gSurfCondemnedBytes,e.bytes,__ATOMIC_RELAXED);
- __atomic_fetch_sub(&gSurfBytes,e.bytes,__ATOMIC_ACQ_REL);
+ __atomic_fetch_add(&gSurfCondemnedBytes,e.bytes,__ATOMIC_ACQ_REL);
  e.md=nullptr;e.pages=nullptr;e.n=0;e.va=0;e.bytes=0;e.handle=0;e.task=nullptr;__atomic_store_n(&e.used,0ull,__ATOMIC_RELAXED);
  e.gartMc=0;e.gartFirst=0;e.gartGran=0;__atomic_store_n(&e.retire,0u,__ATOMIC_RELAXED);
  __atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);
  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
+}
+static bool surfReserveBytes(uint64_t bytes){
+ uint64_t cur=__atomic_load_n(&gSurfBytes,__ATOMIC_ACQUIRE);
+ for(;;){
+  if(!surf_budget_admits(cur,bytes,kSurfCacheBytes))return false;
+  if(__atomic_compare_exchange_n(&gSurfBytes,&cur,cur+bytes,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return true;
+ }
 }
 static bool surfTryRelease(SurfEntry&e,uint64_t key){
  if(!key||key>=kSurfClaimed)return false;
@@ -171,12 +178,12 @@ static SurfEntry*surfFind(uint64_t owner,uint32_t handle,uint64_t base,uint64_t 
  }
  return nullptr;
 }
-static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t bytes,IOMemoryDescriptor*md,uint64_t*pages,uint32_t n,uint64_t now){
+static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t bytes,IOMemoryDescriptor*md,uint64_t*pages,uint32_t n,uint64_t now,bool alreadyReserved=false){
  if(!owner||owner>=kSurfClaimed||!md||!pages||!n||uint64_t(n)*4096ull!=bytes||__atomic_load_n(&gSurfStopping,__ATOMIC_ACQUIRE))return nullptr;
  if(!gSurfCall){thread_call_t c=thread_call_allocate(surfTick,nullptr);thread_call_t none=nullptr;
   if(c&&!__atomic_compare_exchange_n(&gSurfCall,&none,c,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))thread_call_free(c);}
  if(!gSurfCall)return nullptr;   // no timer, no cache: the 0.1.0 path
- if(__atomic_add_fetch(&gSurfBytes,bytes,__ATOMIC_ACQ_REL)>kSurfCacheBytes){__atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);return nullptr;}
+ if(!alreadyReserved&&!surfReserveBytes(bytes))return nullptr;
  for(auto&e:gSurf){
   uint64_t free=0;
   if(!__atomic_compare_exchange_n(&e.owner,&free,kSurfClaimed,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))continue;
@@ -187,7 +194,8 @@ static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t 
    n,kSurfCache,(unsigned long long)(kSurfCacheBytes>>20),(unsigned long long)(kSurfIdleNs/1000000ull));
   return &e;
  }
- __atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);return nullptr;
+ if(!alreadyReserved)__atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);
+ return nullptr;
 }
 // The client's native session lock is held (native() at DESTROY, n1c_close): none of its decodes is running. handle 0 = every session.
 // An entry the timer has claimed at this moment is released by the timer.
@@ -230,8 +238,15 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
  // session's GART window at them for this decode and back at the view before the call returns. Any failure here = no surface: the
  // picture goes to the view and the caller copies it as before. Device pages (a BAR, above DRAM) are never taken.
  SurfaceOut so{};
- struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint32_t n=0;bool leak=false;
-  ~Wired(){if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));if(md&&!leak){md->complete();md->release();}}}wired;
+ struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint64_t reservedBytes=0;uint32_t n=0;bool leak=false;
+  ~Wired(){
+   if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));
+   if(md&&!leak){md->complete();md->release();}
+   if(reservedBytes){
+    if(leak&&md){cnt(gSurfCondemnedN);__atomic_fetch_add(&gSurfCondemnedBytes,reservedBytes,__ATOMIC_ACQ_REL);}
+    else __atomic_fetch_sub(&gSurfBytes,reservedBytes,__ATOMIC_ACQ_REL);
+   }
+  }}wired;
  SurfEntry*cached=nullptr;   // The request's pages are a cache entry's (stay wired after the call)
  struct InUse{SurfEntry*&e;~InUse(){if(e)surfDone(e);}}inUse{cached};   // review 0.1.1 M1: the entry is free to go when native() returns
  const uint64_t surfOwner=(uint64_t(ref.slot)<<32)|ref.id;
@@ -247,21 +262,26 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
     cached=surfFind(surfOwner,d.handle,base,bytes);
     if(cached){so={cached->pages,cached->n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
     else{
-     IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(base),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
-     if(md&&md->prepare()==kIOReturnSuccess){
-      wired.md=md;wired.n=uint32_t(bytes/4096ull);
-      wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
-      DescSeg seg{md};
-      if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
-       const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
-       if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n){
-        so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
-        // keep it for the session's next pictures in this surface (the entry takes the descriptor and the page list)
-        cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns());
-        if(cached){wired.md=nullptr;wired.pages=nullptr;wired.n=0;so.pages=cached->pages;so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+     bool reserved=surfReserveBytes(bytes);
+     if(!reserved){(void)surfSweepAll(now_ns());reserved=surfReserveBytes(bytes);}
+     if(reserved){
+      wired.reservedBytes=bytes;
+      IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(base),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
+      if(md&&md->prepare()==kIOReturnSuccess){
+       wired.md=md;wired.n=uint32_t(bytes/4096ull);
+       wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
+       DescSeg seg{md};
+       if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
+        const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
+        if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n){
+         so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
+         // keep it for the session's next pictures in this surface (the entry takes the descriptor, page list, and reserved byte charge)
+         cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns(),true);
+         if(cached){wired.md=nullptr;wired.pages=nullptr;wired.reservedBytes=0;wired.n=0;so.pages=cached->pages;so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+        }
        }
-      }
-     }else if(md)md->release();
+      }else if(md)md->release();
+     }
     }
    }
    if(!so.pages){static uint32_t said=0;if(said++<4)N1C_LOG("vcn: surface output: the caller's range %#llx (+%llu KiB) could not be wired for writing: this decoder uses the view",
@@ -287,8 +307,9 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
  if((wired.leak||(cached&&so.unsafe))&&so.pages){static uint32_t said=0;if(said++<8)N1C_LOG("vcn: surface output: a decode did not end cleanly: the caller's %u surface pages stay wired (never reused)",so.n);}
  return rc;
 }
-n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){
+n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,bool requireVisArena4,amdgpu::VRAMAllocation*a,int*outBadArena){
  using namespace amdgpu;using n48vcnrt::Code;
+ if(outBadArena)*outBadArena=kArenaPlaced;
  if(!n48vcnrt::enabled()||!native_s1b_latched()||!ctx.dev||!ctx.gmc.vram_alloc.is_inited())return Code::Resources;
 // REVIEW 935-BEGIN
  if(!n48psp::allowOuter(n48psp::Outer::Allocator)||!n48vcn_pool_trylock())return Code::Owner;
@@ -298,39 +319,37 @@ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAl
 // REVIEW 935-BEGIN
 #endif
 // REVIEW 935-END
- // REVIEW 955: an encoder session: arena 0 = its IB (16 KiB), no VRAM bitstream arena and no private picture (one page each),
- // arena 2 = the firmware session buffer, arena 3 = two reconstructed pictures.
- const uint64_t sizes[]={l.enc?uint64_t(EncIbBytes):l.msg?uint64_t(l.msg)/* 0.1.91: AV1 message + segment / film-grain buffer */:4096ull,l.enc?4096ull:uint64_t(N48V_MAX_BITSTREAM),l.context,align(l.dpb,4096),l.enc?4096ull:uint64_t(l.output),4096};bool ok=true;
- // 0.1.165 (native_reserve_pure.h): a video session is an application's memory too. Its arenas are not placed when that would take what
- // is kept free for WindowServer (arenas 3 and 4 may come from the device-only pool, the others are CPU-visible); the caller then
- // gets the same answer as for full pools and the picture is decoded in software.
- {uint64_t total=0;for(uint64_t z:sizes)total+=z;if(!reserve_video_ok(total,total-sizes[3]-sizes[4])){IOLockUnlock(gCliLock);return Code::Resources;}}
- // REVIEW 940 (card 16 Nov: a 3840x2160 VP9 session needs 113 MB of reference storage in one piece and the CPU-visible pool did
- // not have it): the reference storage (arena 3) is written and read by the decoder only, so it comes from the device-only pool
- // when that has room; the CPU-visible pool stays the fall-back. The other arenas are written through BAR0 and stay visible.
- // 0.1.170: a huge (8K) session's private target (~100 MiB) is never read by the CPU (job() refuses the copy path for it): device-only first.
- const bool hugeOut=!l.enc&&uint64_t(l.output)>kViewPictureBytes;
- for(unsigned i=0;i<6&&ok;++i){
-  if((i==3||(i==4&&hugeOut))&&ctx.gmc.vram_alloc_hi.is_inited()&&ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]))continue;
-  ok=ctx.gmc.vram_alloc.alloc(sizes[i],4096,&a[i])&&a[i].gpu_va>=ctx.dev->vramMcBase&&
-   span(a[i].gpu_va-ctx.dev->vramMcBase,a[i].size,ctx.dev->bar0Size);
-  // REVIEW 943 (card 16 Nov: a 3840x2160 Main10 session was refused: its 24 MiB private picture target did not fit the
-  // CPU-visible pool in one piece): the private target (arena 4) is only read by the CPU when the caller uses neither the
-  // system-memory picture nor a direct BO; when the visible pool has no room it comes from the device-only pool and that
-  // copy path is refused per picture instead (job()).
-  if(!ok&&i==4&&ctx.gmc.vram_alloc_hi.is_inited()){
-   if(a[i].size){ctx.gmc.vram_alloc.free(a[i]);a[i]={};}
-   ok=ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]);
-  }
- }
- // 0.1.92 (2 Dec 2026, a 9060 XT with a 256 MiB BAR: every AV1 CREATE came back "resources-retained-failure" and nothing said
- // which arena): name the arena that did not fit and both pools' state. First 24 refusals of a boot.
- if(!ok){static uint32_t said=0;if(said++<24){unsigned bad=0;while(bad<5&&a[bad].size)++bad;
-  const auto&v=ctx.gmc.vram_alloc;const auto&h=ctx.gmc.vram_alloc_hi;
-  N1C_LOG("vcn: create refused: arena %u (%llu KiB) did not fit: visible pool free %llu KiB (largest %llu KiB of %llu), device-only pool %s free %llu KiB (largest %llu KiB), BAR0 %llu MiB; arenas KiB %llu/%llu/%llu/%llu/%llu",
-   bad,(unsigned long long)(bad<6?sizes[bad]>>10:0),(unsigned long long)(v.bytes_free()>>10),(unsigned long long)(v.largest_free()>>10),(unsigned long long)(v.size()>>10),
+ uint64_t sz[6];arenaSizes(l,sz);
+ auto&v=ctx.gmc.vram_alloc;auto&h=ctx.gmc.vram_alloc_hi;
+ auto(&arr)[6]=*reinterpret_cast<VRAMAllocation(*)[6]>(a);
+ int bad=kArenaPlaced;
+ const bool ok=placeArenas(
+  l,requireVisArena4,arr,
+  [&](uint64_t tot,uint64_t minVis){return reserve_video_ok(tot,minVis);},
+  [&](uint64_t extra){
+   const bool multi=multi_on();
+   return !multi||n48native::reserve::vis_ok(multi,false,v.bytes_free(),extra,n48native::reserve::vis_keep(v.size(),wsreserve_floor()));
+  },
+  [&](uint64_t bytes,VRAMAllocation*out){
+   if(!v.alloc(bytes,16384,out))return false;
+   if(out->gpu_va>=ctx.dev->vramMcBase&&span(out->gpu_va-ctx.dev->vramMcBase,out->size,ctx.dev->bar0Size))return true;
+   v.free(*out);*out={};return false;
+  },
+  [&](const VRAMAllocation&m){v.free(m);},
+  [&](){return v.bytes_free();},
+  [&](){return h.is_inited();},
+  [&](uint64_t bytes,VRAMAllocation*out){return h.alloc(bytes,16384,out);},
+  [&](const VRAMAllocation&m){return h.is_inited()&&m.gpu_va>=h.base()&&m.gpu_va-h.base()<h.size();},
+  [&](const VRAMAllocation&m){h.free(m);},
+  &bad,nullptr);
+ if(outBadArena)*outBadArena=bad;
+ // 0.1.92 / 0.1.179: log actual arena placement failures (bad >= 0), kept distinct from reserve-check rejections (bad == -2).
+ if(!ok&&bad>=0){static uint32_t said=0;if(said++<24){
+  N1C_LOG("vcn: create refused: arena %d (%llu KiB) did not fit (reqVis4=%u): visible pool free %llu KiB (largest %llu KiB of %llu), device-only pool %s free %llu KiB (largest %llu KiB), BAR0 %llu MiB; arenas KiB %llu/%llu/%llu/%llu/%llu/%llu",
+   bad,(unsigned long long)(unsigned(bad)<6u?sz[bad]>>10:0),(unsigned)requireVisArena4,
+   (unsigned long long)(v.bytes_free()>>10),(unsigned long long)(v.largest_free()>>10),(unsigned long long)(v.size()>>10),
    h.is_inited()?"on":"off",(unsigned long long)(h.is_inited()?h.bytes_free()>>10:0),(unsigned long long)(h.is_inited()?h.largest_free()>>10:0),(unsigned long long)(ctx.dev->bar0Size>>20),
-   (unsigned long long)(sizes[0]>>10),(unsigned long long)(sizes[1]>>10),(unsigned long long)(sizes[2]>>10),(unsigned long long)(sizes[3]>>10),(unsigned long long)(sizes[4]>>10));}}
+   (unsigned long long)(sz[0]>>10),(unsigned long long)(sz[1]>>10),(unsigned long long)(sz[2]>>10),(unsigned long long)(sz[3]>>10),(unsigned long long)(sz[4]>>10),(unsigned long long)(sz[5]>>10));}}
  IOLockUnlock(gCliLock);return ok?Code::Ok:Code::Resources;
 }
 void release(amdgpu::BringupContext&ctx,amdgpu::VRAMAllocation*a){

@@ -120,9 +120,13 @@ VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkMemoryAl
         pthread_mutex_lock(&N48IC.mu); size_t k = n48ic_flush_some(&N48IC.c, st, want); pthread_mutex_unlock(&N48IC.mu);
         if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }   // Synchronous here (the room is needed now)
         if (r != VK_SUCCESS) {
-            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); pthread_mutex_unlock(&N48IC.mu);
+            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); const size_t qn = N48IC.c.nrl; pthread_mutex_unlock(&N48IC.mu);
+            if (qn) {   // Wait up to 200 ms for in-flight fence completions so queued unused imports can be freed before F1 fallback
+                if (N48P.on) { for (int w = 0; w < 200; w++) { uint64_t s2, c2; n48_imp_fence(&s2, &c2); if (c2 >= st) break; usleep(1000); } }
+                k |= qn;
+            }
             if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }
-            N48LOG("P4 impcache: an import of %zu bytes was refused twice (VkResult %d after giving back every unused import)", ialloc, (int)r);
+            N48LOG("P4 impcache: an import of %zu bytes %s after giving back every unused import (VkResult %d)", ialloc, r == VK_SUCCESS ? "recovered" : "was refused twice", (int)r);
         }
     }
     if (r != VK_SUCCESS) { *out = VK_NULL_HANDLE; return r; }
@@ -141,6 +145,17 @@ void n48_imp_put(VkDeviceMemory mem) {
     pthread_mutex_lock(&N48IC.mu); n48ic_unref(&N48IC.c, (void *)mem, n48_now(), st); pthread_mutex_unlock(&N48IC.mu);
     n48_imp_drain();
 }
+static int n48sh_firsttouch_on(void) {   // 1 = kill file /private/tmp/n48m-sh-firsttouch restores first-touch shadow creation (checked at most once/s)
+    static _Atomic uint64_t next; static _Atomic int val;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-sh-firsttouch", F_OK) == 0);
+    return atomic_load(&val);
+}
+static BOOL n48_imp_unproven(uint32_t sid, uint64_t alloc) {
+    if (!N48IC.on) return NO;
+    pthread_mutex_lock(&N48IC.mu); const int u = n48ic_id_unproven(&N48IC.c, sid, alloc); pthread_mutex_unlock(&N48IC.mu);
+    return u ? YES : NO;
+}
 static int n48w273_on(void) {
     if (!n48_is_ws()) return 0;
     static _Atomic uint64_t next; static _Atomic int val = 1;
@@ -148,6 +163,21 @@ static int n48w273_on(void) {
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
         const int v = access("/private/tmp/n48m-nows273", F_OK) != 0;
         if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273: WindowServer shadows from 4 MiB, opt-out only for surfaces changed on most touches (30 s): %s", v ? "ON" : "OFF (/private/tmp/n48m-nows273)");
+    }
+    return atomic_load(&val);
+}
+// Application shared VRAM shadows from 4 MiB (matching WindowServer Metal 273 and kernel kShadowMinBytes = 4 MiB):
+// WebKit/Chromium browser tiles (e.g. 2734x1024 = 10.7 MiB, 2734x672 = 7.0 MiB) previously bypassed shadows (< 16 MiB),
+// rendering heavy blended passes directly over PCIe into uncached GTT (140-340 ms vs 0.25 ms in VRAM) and bumping the
+// IOSurface seed every frame so WindowServer re-uploaded and opted out. Sharing the same 4 MiB VRAM shadow keeps both
+// rendering and compositing in the 15 GiB VRAM-only high pool. Kill file: /private/tmp/n48m-noapp273.
+static int n48a273_on(void) {
+    if (n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noapp273", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273-app: application shared VRAM shadows from 4 MiB: %s", v ? "ON" : "OFF (/private/tmp/n48m-noapp273)");
     }
     return atomic_load(&val);
 }
@@ -180,7 +210,7 @@ void n48p274_pace(int inst) {
     const uint64_t f = atomic_fetch_add(&frames, 1) + 1;
     if (f % 5000 == 0) N48LOG("Metal 274 pacing: %llu present attempts, %llu waited (%.1f ms in all)", (unsigned long long)f, (unsigned long long)atomic_load(&paced), (double)atomic_load(&sleptNs) / 1e6);
 }
-uint64_t n48sh_minb(void) { return n48w273_on() ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
+uint64_t n48sh_minb(void) { return (n48w273_on() || n48a273_on()) ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
 struct N48SH_s N48SH = { .mu = PTHREAD_MUTEX_INITIALIZER, .memType = -1 };
 static int n48sh_kcall(uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t out[4]) {
     uint32_t nout = 4; memset(out, 0, 4 * sizeof(uint64_t));
@@ -226,7 +256,7 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
 }
 void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
-    const int ws273 = n48w273_on();
+    const int ws273 = n48w273_on() || n48a273_on();
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
@@ -287,6 +317,15 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
         static _Atomic int ol; if (atomic_fetch_add(&ol, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s", sid, w, h, N48SH.killed ? "kill file present" : "opted out in this process");
         return NULL;
     }
+    // Metal 294: do not allocate a 16+ MiB VRAM shadow BO on an unproven (first-time) non-display IOSurface unless another holder
+    // already published a shadow token on it (or N48SH.test / n48m-sh-firsttouch is active). Stops Chromium's 71 fps transient
+    // 20 MiB per-frame IOSurfaces from churning 1.4+ GiB/s of hi-VRAM shadows and filling gShadows[256].
+    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
+    if (!disp && !N48SH.test && !tok && !n48sh_firsttouch_on() && n48_imp_unproven(sid, alloc)) {
+        atomic_fetch_add(&N48SH.early, 1);
+        static _Atomic int ul; if (atomic_fetch_add(&ul, 1) < 12) N48LOG("Metal 294 shadows: IOSurface %u %ux%u (%llu KiB): deferred until proven reuse (unproven import, no token yet)", sid, w, h, (unsigned long long)(alloc >> 10));
+        return NULL;
+    }
     n48sh_drain(1);
     VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = alloc, .memoryTypeIndex = (uint32_t)N48SH.memType };
     VkDeviceMemory mem = VK_NULL_HANDLE;
@@ -294,7 +333,6 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     uint32_t bo = 0;
     if (N48SH.boh(N48R.dev, mem, &bo) != 0 || !bo) { vkFreeMemory(N48R.dev, mem, NULL); atomic_fetch_add(&N48SH.failed, 1); return NULL; }
     // Metal 289: the token this process reads ON the surface is its proof that it holds the surface (0 = none there: the kernel creates a new record).
-    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
     uint64_t in[N48SH_BIND_WORDS] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
     if (N48SH.tok) { in[6] |= N48SH_FLAG_TOKEN; n48sh_pack_token(tok, &in[3], &in[4]); }
     uint64_t o[4]; const int r = n48sh_kcall(48u, in, N48SH_BIND_WORDS, o);
@@ -383,14 +421,24 @@ BOOL n48_adobe_media_app(void) {
         !strncmp(pn, "Adobe Photoshop", 15) || !strncmp(pn, "Adobe After Effects", 19))) ? 1 : 0; }
     return v == 1;
 }
+static BOOL n48_webkit_gpu(void) {
+    static int v = -1;
+    if (v < 0) { const char *pn = getprogname(); v = (pn && !n48_is_ws() && (!strcmp(pn, "com.apple.WebKit.GPU") || !strncmp(pn, "com.apple.WebKit.GPU.", 21))) ? 1 : 0; }
+    return v == 1;
+}
 // An IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
 // takes path (b): an optimal VRAM image, uploaded at its first use in a command buffer and written back at the end, instead of path (a), a
 // LINEAR image on the surface's system-memory pages. Premiere's export writes each 1080p frame for the hardware encoder into the NV12
 // planes of a CVPixelBuffer (R8 / RG8 storage writes over PCIe): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u took 20 ms
 // a frame (76 % of the GPU; 17 min of 4K60 -> 37 min estimated). Kill file /private/tmp/n48m-nob199 (read once per process).
+// WebKit GPU writable IOSurfaces >= 512 KiB without a shadow (e.g. 2734x48 = 524 KiB strips, < 4 MiB resized tiles, or shadow-table fallback)
+// also take path (b) in VRAM instead of uncached GTT (kill file /private/tmp/n48m-nowkb199); < 512 KiB stays on path (a) + linopt.
 BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nob199", F_OK) == 0 ? 1 : 0;
-    return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
+    if (off || !(usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) || alloc >= N48SH_MIN_BYTES) return NO;
+    if (n48_adobe_media_app()) return YES;
+    static int wkOff = -1; if (wkOff < 0) wkOff = access("/private/tmp/n48m-nowkb199", F_OK) == 0 ? 1 : 0;
+    return !wkOff && n48_webkit_gpu() && alloc >= (512ull << 10);
 }
 static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= n48sh_minb(); }
 // THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
@@ -668,9 +716,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = N48R.opool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
     pthread_mutex_lock(&n48os_mu);
-    n48_qlock();
     r = vkAllocateCommandBuffers(N48R.dev, &ai, &c);
-    pthread_mutex_unlock(&N48R.qlock);
     if (r != VK_SUCCESS) { pthread_mutex_unlock(&n48os_mu); if (err) *err = n48_err(60, [NSString stringWithFormat:@"one-shot vkAllocateCommandBuffers = %d", r]); return NO; }
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     r = vkBeginCommandBuffer(c, &bi);
@@ -693,7 +739,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
             while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
             if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
             vkDestroyFence(N48R.dev, ff, NULL);
-            pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+            pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&n48os_mu);
             (void)keep;   // the staging buffer and the texture were alive until here
             atomic_fetch_sub(&n48os_pending, 1);
         });
@@ -705,7 +751,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
     vkDestroyFence(N48R.dev, f, NULL);
-    pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+    pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&n48os_mu);
     return YES;
 }
 BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { return n48_oneshot_x(err, nil, NO, rec); }

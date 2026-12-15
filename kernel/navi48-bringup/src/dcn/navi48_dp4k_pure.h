@@ -264,6 +264,7 @@ public:
         if (dead) return;
         redo = true; notReady = 0; gaveUp = false; nextAt = 0;
     }
+    bool retraining() const { return redo; }
     void resetWake() {
         if (dead) return;
         notReady = 0; gaveUp = false; nextAt = 0;
@@ -296,6 +297,13 @@ public:
     bool dropped() const { return gaveUp; }
     uint32_t attempts() const { return runs; }
     uint32_t refusals() const { return notReady; }
+    bool pending(uint32_t wantId, LinkState link, uint32_t liveId) const {
+        if (dead || gaveUp || wantId == 0u || wantId > kMaxModes) return false;
+        if (link == LinkState::Busy) return true;
+        if (link == LinkState::LiveHigh && (wantId != liveId || redo)) return true;
+        if (link == LinkState::Returned60 && wantId >= 2u) return true;
+        return false;
+    }
 };
 
 } // namespace n48dp4k
