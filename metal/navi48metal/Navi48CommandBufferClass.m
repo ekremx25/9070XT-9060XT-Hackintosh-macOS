@@ -1047,6 +1047,7 @@ void n48_tq_drain(void) {
 // A module without the decoration (older cache) is treated as written, as before. Kill file /private/tmp/n48m-nowr280 (read once).
 static BOOL n48wr280_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowr280", F_OK) == 0 ? 1 : 0; return v == 1; }
 static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowb210", F_OK) == 0 ? 1 : 0; return v == 1; }
+- (NSUInteger)n48WB210Count { return _wb210.count; }
 - (void)n48WB210Flush {
     if (!_wb210.count) return;
     for (NSArray *e in _wb210) {
