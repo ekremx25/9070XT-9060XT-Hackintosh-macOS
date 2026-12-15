@@ -830,7 +830,6 @@ uint64_t n48_fence_open(void) {
     return s;
 }
 void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_done(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
-void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
 // Per-device 64-slot recycled VkFence pool: signaled fences are reset via vkResetFences outside N48FP.mu before reuse.
 // Off: /private/tmp/n48m-nofencepool (latched once).
 #define N48FP_CAP 64u
