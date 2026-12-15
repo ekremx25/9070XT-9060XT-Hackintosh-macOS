@@ -267,6 +267,7 @@ N48_DNR(N48CommandQueue)
             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit admitted=%d",(__bridge void *)cb,dpAdmitted);
             VkResult r = dpAdmitted ? vkQueueSubmit(N48R.q, 1, &si, fence) : VK_ERROR_UNKNOWN;
             if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
+            if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // pure in-memory supersede bookkeeping in exact vkQueueSubmit order (n48DispAdmit ran outside N48R.qlock)
             pthread_mutex_unlock(&N48R.qlock);
             N48LOGR("vkQueueSubmit = %d", r);
             if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
@@ -527,6 +528,7 @@ void n48s_record_scaled(VkCommandBuffer cmd, N48Texture *t, VkImage si, const n4
 // Returns YES when commands were recorded. The caller guarantees [t n48IsIOS].
 static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
 BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
+    t = [t n48Base];
     if (write && !n48_is_ws() && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // The first write of this command buffer to the surface
     if (!write && need && n48_is_ws() && n48rw_active() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // WindowServer reads a surface only when no write to it is pending
     struct n48sh_e *se_ = [t n48Shadow];
