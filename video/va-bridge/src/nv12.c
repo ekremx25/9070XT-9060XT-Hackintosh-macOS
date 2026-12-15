@@ -1,10 +1,13 @@
 #include "bridge.h"
 #include <stdint.h>
 #include <string.h>
+#if defined(__x86_64__)
 #include <immintrin.h>
+#endif
 #include <dispatch/dispatch.h>
 #include <unistd.h>
 
+#if defined(__x86_64__)
 /* Reviewer (16 Nov, card run x-h2160: 690 ms per 4K picture): the decoded picture is read from a
  * write-combined VRAM mapping, where ordinary loads are very slow. Streaming loads (MOVNTDQA) read a
  * whole 64-byte line through the fill buffers. Used only when the source line is 64-byte aligned and
@@ -59,6 +62,16 @@ static void row_copy(uint8_t *dst, const uint8_t *src, size_t n, const uint8_t *
     } else memcpy(dst, src, n);
 }
 
+#else
+/* The ARM host tests exercise the same row validation and copy using ordinary memory. */
+static void row_copy(uint8_t *dst, const uint8_t *src, size_t n, const uint8_t *src_end, int stream, int nt) {
+    (void)src_end;
+    (void)stream;
+    (void)nt;
+    memcpy(dst, src, n);
+}
+#endif
+
 static int plane_end(size_t offset, size_t pitch, uint32_t rows,
                      uint32_t width, size_t cap, size_t *end) {
     if (!rows || pitch < width || offset > cap) return 0;
@@ -88,12 +101,18 @@ int n48_nv12_copy(const struct n48_nv12_view *dst, const struct n48_nv12_view *s
     /* BO output and caller surface must not alias. Validate everything before
      * the first write; an error leaves the destination unchanged. */
     if (d < s + src->bytes && s < d + dst->bytes) return 0;
+#if defined(__x86_64__)
     const int stream = __builtin_cpu_supports("sse4.1");
+#else
+    const int stream = 0;
+#endif
     /* 0.4.7: non-temporal stores only for pictures of a megabyte and more (measured: 1080p .. 2160p take 52 - 58 % of the time,
      * 720p 72 %, but a 480p picture, which stays in the cache, takes 2.5 times as long). */
     const int nt = stream && (size_t)dst->width * dst->height * 3u / 2u >= ((size_t)1 << 20);
     const uint8_t *src_end = src->base + src->bytes;
+#if defined(__x86_64__)
     if (stream) _mm_mfence();
+#endif
     /* 0.5.6 (22 Nov 2026, Premiere export of a 4K60 clip: the decoder thread is busy 93 %, 0.85 ms of each 6.25 ms picture is this copy):
      * a picture of 6 MB and more is copied as N48_COPY_PARTS bands of rows in parallel (the Y rows, then the UV rows, split evenly).
      * Each band ends with its own store fence. /private/tmp/n48va-copy1 keeps the single-threaded copy. */
@@ -112,7 +131,9 @@ int n48_nv12_copy(const struct n48_nv12_view *dst, const struct n48_nv12_view *s
             row_copy(dv->base + (plane ? dv->uv_offset : dv->y_offset) + y * dp, sv->base + (plane ? sv->uv_offset : sv->y_offset) + y * sp,
                      dv->width, src_end, stream, nt);
         }
+#if defined(__x86_64__)
         if (stream) _mm_sfence();   /* 0.4.7: the non-temporal stores are complete before the picture is handed on */
+#endif
     };
     if (parts > 1) dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), band);
     else band(0);
