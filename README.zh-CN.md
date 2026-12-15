@@ -29,10 +29,12 @@
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.0
+## 当前版本 — 0.10.1
 
-从版本页面下载 **RDNA4-macOS-0.10.0.dmg** 和 **SHA256SUMS-0.10.0.txt**。
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.0)
+从版本页面下载 **RDNA4-macOS-0.10.1.dmg** 和 **SHA256SUMS-0.10.1.txt**。
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.1)
+
+0.10.1 增加 Macintosh 动态壁纸 GPU 访问权限，并将着色器任务时限提高到 120 秒。保留 0.10.0 驱动二进制文件；下方验证范围对应该基础版本。
 
 - 内核 0.1.174、RDNA4FB 0.0.65、Metal 297、视频桥接 0.5.14、AV1/VP9 插件 0.2.3。
 - #17–#23 带来的 DisplayPort 恢复、关机/DPMS、WebGPU/MSAA、IOSurface 回读、计算依赖、内存分配和视频会话修复。

@@ -3,6 +3,14 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.1 (2026-12-16)
+
+- Allow the Macintosh dynamic wallpaper system extension to use the GPU; confirmed on the developer's RX 9070 XT.
+- Increase the shader translation/validation/publication deadline from 20 to 120 seconds, retaining the memory limit.
+- Package only the three changed service files over 0.10.0; driver binaries are unchanged.
+- 45 allow-list host tests and simulated shader deadline checks passed. Xcode/iPhone Simulator Liquid Glass remains untested;
+  first-use shader placeholders and the other 0.10.0 limitations remain. The separate issue #15 trial is not included.
+
 ## 0.10.0 (2026-12-15)
 
 Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
