@@ -5,7 +5,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Not in a release yet
 
-Kernel 0.1.176 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
+Kernel 0.1.177 and Metal driver 298 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
 
 - **RX 9060 XT, HDMI monitor on the first HDMI port (PHY B) beside a DisplayPort monitor (#15).** The Sapphire RX 9060 XT has
   DisplayPort on PHY A and HDMI on PHY B and PHY C; only the PHY C port could be the second display. The PHY B port is now driven
@@ -24,6 +24,13 @@ Kernel 0.1.176 (trial builds for issues #15 and #27; results via RDNA4 Report, p
   mode. `sudo nvram navi48-noforeignhdmi=1` = as before.
 - **One-block EDIDs (#27).** A monitor whose EDID has no extension block (an EDID 1.3 DVI monitor on an HDMI-to-DVI cable) was
   refused when its display was handed to macOS: the check wanted a valid second block. Such an EDID is now taken as one block.
+- **Second monitor showing the main desktop in turns (#27, Metal 298).** Beside a 2560x1440 main display the 1080p HDMI monitor
+  alternated between its own desktop and the main desktop, downsized. The Metal driver's size rule let a surface larger than the
+  monitor (same shape, up to twice the width) into its picture; for an HDMI-class monitor it now takes only the HiDPI drawing
+  sizes the kernel publishes for that monitor (none below 2560 wide). The surfaces each monitor shows are logged every 10 s, and
+  a refused one with its size. Not run on a card yet.
+- Diagnostics (#27): why the display clock step beside a non-reference main display stops (`DP-THERMAL-WHY`), and the first 64
+  changes of the surface table per boot.
 - The main display's rate list logs every timing of its size it did not list, and why (`Navi48,MainRatesUnlisted`).
 - Weather and its widgets are on the seeded Metal allow-list (MapKit draws their maps with Metal).
 

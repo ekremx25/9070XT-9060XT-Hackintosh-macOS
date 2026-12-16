@@ -214,7 +214,8 @@ struct KernelEnv {
         const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on());   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
         if (n48m6::learn_counted(r)) __atomic_add_fetch(&gD.m6Learned, 1ull, __ATOMIC_RELAXED);
         if (n48m6::learn_changed(r)) {
-            if (!n48m6flip_latched_on() || n48m6::log_admit(gD.m6LogNs, now_ns())) {   // (S-2) with navi48-m6flip the per-change line is rate-limited (1/s); OFF: every change logs, as 0.0.660
+            static uint32_t firstChanges = 0;      // (issue #27 diagnostics) the first 64 changes of a boot always log: which IDs each display owns from the start
+            if (!n48m6flip_latched_on() || __atomic_add_fetch(&firstChanges, 1u, __ATOMIC_RELAXED) <= 64u || n48m6::log_admit(gD.m6LogNs, now_ns())) {   // (S-2) with navi48-m6flip the per-change line is rate-limited (1/s); OFF: every change logs, as 0.0.660
             DLOG("m6: surface %u %s on instance %u (table now %u IDs: DP %u, monitor A %u, monitor B %u; %u ambiguous)", id, r == n48m6::kLNew ? "learned" : r == n48m6::kLReplaced ? "RE-LEARNED (its old owner went stale)" : r == n48m6::kLEvicted ? "learned, EVICTING the least recently seen entry" : "SEEN ON TWO PIPES -> AMBIGUOUS", inst, (unsigned)gD.m6Surf.n,
                  n48m6::count_for_inst(gD.m6Surf, 0), n48m6::count_for_inst(gD.m6Surf, 1), n48m6::count_for_inst(gD.m6Surf, 2), n48m6::count_ambiguous(gD.m6Surf)); }
             m6_publish();

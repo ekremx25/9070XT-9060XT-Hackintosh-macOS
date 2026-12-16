@@ -1230,6 +1230,26 @@ bool dal_dp_thermal_owned(const DeviceContext&dev,uint32_t token){
   gDpMemory.phase!=n48dpmem::Phase::Failed && dp_memory_capabilities_current() &&
   native_gate_ok() && dal_gated_level()==1 && !gDal.latch.stopped;
 }
+// (issue #27 diagnostics) the first term of dal_dp_thermal_owned that is false, in its own order; 0 = all hold.
+uint32_t dal_dp_thermal_owned_why(const DeviceContext&dev,uint32_t token){
+ if(!token)return 1;
+ if(gDpMemoryDev!=&dev)return 2;
+ if(gDpMemory.token!=token)return 3;
+ if(!gDpMemory.ppsmc)return 4;
+ if(!gDpMemory.capabilityEpoch)return 5;
+ if(smu_boot_uclk_floor_mhz()!=1258u)return 6;
+ if(__atomic_load_n(&gDpClockOperation,__ATOMIC_ACQUIRE)!=kDpClockWriter)return 7;
+ if(__atomic_load_n(&gDpClockSendingToken,__ATOMIC_ACQUIRE)!=token)return 8;
+ if(__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)!=token)return 9;
+ if(!dal_hdmi_owned(token))return 10;
+ if(gDpMemory.first!=n48dpmem::Fault::None)return 11;
+ if(gDpMemory.phase==n48dpmem::Phase::Empty||gDpMemory.phase==n48dpmem::Phase::Failed)return 12;
+ if(!dp_memory_capabilities_current())return 13;
+ if(!native_gate_ok())return 14;
+ if(dal_gated_level()!=1)return 15;
+ if(gDal.latch.stopped)return 16;
+ return 0;
+}
 uint32_t dal_dp_thermal_token(const DeviceContext&dev){
  const auto token=__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);
  return dal_dp_thermal_owned(dev,token)?token:0;

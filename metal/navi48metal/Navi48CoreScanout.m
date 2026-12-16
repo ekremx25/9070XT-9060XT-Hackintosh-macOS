@@ -122,7 +122,7 @@ static uint32_t n48x_miss_ask_locked(void) {
         const uint64_t r0 = X->revokes;
         n48x_revoke_begin_locked(i, "a surface of no known display size");
         if (X->revokes != r0) { m |= 1u << i; found++;
-            if (found <= 16u || !(found & 63u)) N48LOG("scanout (instance %d): the size change was noticed at a surface of no known display size, not at the next tick (Metal 251; #%llu of %llu asks)", i, (unsigned long long)found, (unsigned long long)asked); }
+            if (found <= 16u || !(found & 63u)) N48LOG("scanout (instance %d): the size change was noticed at a surface of no known display size, not at the next tick (Metal 298; #%llu of %llu asks)", i, (unsigned long long)found, (unsigned long long)asked); }
     }
     return m;
 }
@@ -216,6 +216,30 @@ static void n48s_class_summary_locked(void) {
 }
 // native #12 P1/P2 + D1: called from -n48Finish for the command buffer's chosen display write. Counts its class and its extents, logs the first 20 with the pipeline names and the
 // first 30 extent samples, and returns whether it may take a slot.
+// Metal 298 (issue #27, diagnostics): per HDMI-class instance, the surfaces planned for it (id, size, last write class) and how often, logged with the 10 s summary.
+// A surface of another display's size in this list is a frame of that display on this monitor. Mutex held.
+typedef struct { uint32_t sid, w, h, cls; uint64_t n; } n48x_sdiag_t;
+static n48x_sdiag_t n48x_sdiag[3][8];
+static uint64_t n48x_sdiag_other[3];
+static void n48x_diag_plan_locked(int pi, uint32_t sid, uint32_t w, uint32_t h, int cls) {
+    if (pi < 1 || pi > 2) return;
+    n48x_sdiag_t *const t = n48x_sdiag[pi];
+    for (int i = 0; i < 8; i++) if (t[i].n && t[i].sid == sid) { t[i].n++; t[i].w = w; t[i].h = h; t[i].cls = (uint32_t)cls; return; }
+    for (int i = 0; i < 8; i++) if (!t[i].n) { t[i] = (n48x_sdiag_t){ sid, w, h, (uint32_t)cls, 1u }; return; }
+    n48x_sdiag_other[pi]++;
+}
+static void n48x_diag_dump_locked(int xi) {
+    if (xi < 1 || xi > 2) return;
+    char l[700]; size_t o = 0; n48x_sdiag_t *const t = n48x_sdiag[xi];
+    for (int i = 0; i < 8; i++) if (t[i].n) {
+        const n48m6_ent_t *e = n48m6_find(&N48S.m6, t[i].sid);
+        o += (size_t)snprintf(l + o, sizeof l - o, " [surface %u %ux%u %s x%llu, table: %s]", t[i].sid, t[i].w, t[i].h, t[i].cls < N48DF_NCLS ? n48df_cls_name[t[i].cls] : "?", (unsigned long long)t[i].n,
+                              !e ? "absent" : (e->flags & N48M6_ENT_AMBIGUOUS) ? "ambiguous" : e->inst == 0u ? "DP" : e->inst == 1u ? "monitor A" : e->inst == 2u ? "monitor B" : "?");
+        if (o >= sizeof l - 80) break;
+    }
+    N48LOG("scanout (instance %d, %s): surfaces planned in the last 10 s (Metal 298):%s%s", xi, n48x_desc((uint32_t)xi)->name, o ? l : " (none)", n48x_sdiag_other[xi] ? " (+ more, not listed)" : "");
+    memset(n48x_sdiag[xi], 0, sizeof n48x_sdiag[xi]); n48x_sdiag_other[xi] = 0;
+}
 BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cbno, const n48df_wr_t *wr, int *pinst, int *ptent, uint32_t *pgen) {
     const int hdr_ = n48s_hdr_wanted();   // Read before the lock
     const int fr235 = n48s_finalrule235();   // The same rule in SDR
@@ -230,7 +254,14 @@ BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cb
             // bundle 15 / 17 (R-B1): THE SIZE GATE. A surface planned for an instance (a TENTATIVE DP plan included) whose size is not that instance's geometry takes no slot (the copy rectangle and the slot are the descriptor's).
             uint32_t gw = 0, gh = 0, gb = 0; int have = 0;
             for (unsigned k = 0; k < 64u; k++) if (N48S.sg[k].sid == sid && sid != 0u) { gw = N48S.sg[k].w; gh = N48S.sg[k].h; gb = N48S.sg[k].bpr; have = 1; break; }
-            if (!have || !n48x_plan_geom_ok_s(N48S.scaleOn, pi, gw, gh, gb, N48S.pw, N48S.ph, N48S.pitch)) { N48XI(pi).xs.inst_geom_mismatch++; pthread_mutex_unlock(&N48S.mu); return NO; }
+            if (!have || !n48x_plan_geom_ok_s(N48S.scaleOn, pi, gw, gh, gb, N48S.pw, N48S.ph, N48S.pitch)) { N48XI(pi).xs.inst_geom_mismatch++;
+                // Metal 298 (issue #27): which surface was refused, at which size, for which instance
+                { static int gl; if (gl < 24) { gl++; const n48x_desc_t *gd = n48x_desc((uint32_t)pi);
+                    N48LOG("scanout: size gate REFUSED #%d: surface %u %ux%u (bpr %u, size %s) planned for instance %d (%ux%u)%s", gl, sid, gw, gh, gb, have ? "known" : "unknown",
+                           pi, gd ? gd->w : N48S.pw, gd ? gd->h : N48S.ph, tent ? " (tentative)" : ""); } }
+                pthread_mutex_unlock(&N48S.mu); return NO;
+            }
+            if (pi != N48X_PLAN_DP) n48x_diag_plan_locked(pi, sid, gw, gh, n48df_class(mask));   // Metal 298: the 10 s list of the surfaces this instance shows
             if (pi == N48X_PLAN_DP && gw != N48S.pw) wr = NULL;   // A scaled frame's draw rectangles are in the drawing size, not the plane's: no damage accounting (it is always a full copy)
             if (pi != N48X_PLAN_DP && n48x_desc((uint32_t)pi) && gw != n48x_desc((uint32_t)pi)->w) wr = NULL;   // The same for a scaled frame of an HDMI-class instance
             if (pi != N48X_PLAN_DP) N48XI(pi).plan_count++;
@@ -307,6 +338,7 @@ static void n48x_rubber_summary_locked(int xi) {
     N48LOG("scanout (instance %d, %s): display writes by class (10 s):%s; tables: scan flags %d/%d nonscan %d/%d superseded-marked slots %d/%d; scan_full_refused %llu surf_untracked %llu",
            xi, n48x_desc((uint32_t)xi)->name, o ? l : " (none)", X->sm.nscan, N48DF_MAX_SURF, n48df_nonscan_used(&X->sm), N48DF_MAX_SURF, n48df_marked_count(&X->sm), N48DF_MAX_SLOTS,
            (unsigned long long)X->sm.scan_full_refused, (unsigned long long)X->sm.surf_untracked);
+    n48x_diag_dump_locked(xi);   // Metal 298
 }
 // bundle 13 (review R3, bundle half): a TENTATIVE frame (unknown surface, planned to instance 0) whose completion says the surface is the MONB's was dropped; its damage must not be lost. The surface was noted
 // (n48x_recopy_note); here, at the next 1 s keep-alive tick, the surface's CURRENT content (the IOSurface memory: the bundle writes every GPU frame back into it before the completion) is copied to a free slot of THAT instance and presented
@@ -543,7 +575,7 @@ static int n48x_op_register(void *c, int i) {
 }
 static void n48x_op_off(void *c, int reason, const char *why) {
     n48x_acq_t *a = c; n48xi_t *const X = &N48XI(a->inst);
-    // The plane is still changing size: ask again shortly (no OFF). Metal 251: also when this process has not seen a revoke yet (the first acquire of a display can
+    // The plane is still changing size: ask again shortly (no OFF). Metal 298: also when this process has not seen a revoke yet (the first acquire of a display can
     // fall into a size change just as well; nothing was taken, so asking again costs nothing), and the line is not written 5 times a second for ever.
     if (a->rc == -EBUSY && (X->revokes || n48x_missask251()) && X->sm.state == N48DF_UNBOUND && !X->sm.acquired) {
         X->retry_ns = n48_now() + 200ull * 1000000ull; X->revoke_busy++;
@@ -557,7 +589,7 @@ static void n48x_op_off(void *c, int reason, const char *why) {
             const int pa = X->sm.presentall;
             n48df_init(&X->sm, 0); X->sm.presentall = pa;
             X->retry_ns = n48_now() + 200ull * 1000000ull; X->revokes++;
-            N48LOG("scanout (instance %d): a size change overtook the acquire (%s): nothing is kept, the next frame acquires again (Metal 251; revoke #%llu)", a->inst, a->why[0] ? a->why : why, (unsigned long long)X->revokes);
+            N48LOG("scanout (instance %d): a size change overtook the acquire (%s): nothing is kept, the next frame acquires again (Metal 298; revoke #%llu)", a->inst, a->why[0] ? a->why : why, (unsigned long long)X->revokes);
             return; }
     }
     n48x_off_locked(a->inst, reason, a->why[0] ? a->why : why); }

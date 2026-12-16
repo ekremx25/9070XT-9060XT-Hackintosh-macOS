@@ -46,6 +46,26 @@ struct DpThermalCapture {
             offset<=dev.vramLimit&&kSMUDriverTableSize<=dev.vramLimit-offset&&
             offset<=dev.vramSizeBytes&&kSMUDriverTableSize<=dev.vramSizeBytes-offset;
     }
+    // (issue #27 diagnostics) the first term of owns() that is false, 0 = all hold. The terms in owns()'s own order.
+    uint32_t why() const {
+        if(probe_now_us()>=end)return 1;
+        if(__atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread()||!gSmuDepth)return 2;
+        if(!dal_dp_thermal_owned(dev,token))return 3;
+        if(!smu_boot_dpm_current(dev,epoch))return 4;
+        if(__atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)!=generation)return 5;
+        if(dev.smuMetrics.activeGeneration!=generation)return 6;
+        if(!dev.smuOnline)return 7;
+        if(!smu_boot_clock_policy_known(dev))return 8;
+        if(smu_query_probe_owned())return 9;
+        if(!gDriverTableBootAddress.acknowledged||gDriverTableBootAddress.dev!=&dev)return 10;
+        if(gDriverTableBootAddress.bar0!=dev.bar0||gDriverTableBootAddress.offset!=offset)return 11;
+        if(!dev.vramMcBase||dev.vramMcBase>UINT64_MAX-offset||gDriverTableBootAddress.mc!=dev.vramMcBase+offset)return 12;
+        if(!dev.bar0||!navi48_bar0_write_combined()||(offset&0xffffu))return 13;
+        if(offset>dev.bar0Size||kSMUDriverTableSize>dev.bar0Size-offset)return 14;
+        if(offset>dev.vramLimit||kSMUDriverTableSize>dev.vramLimit-offset)return 15;
+        if(offset>dev.vramSizeBytes||kSMUDriverTableSize>dev.vramSizeBytes-offset)return 16;
+        return 0;
+    }
     bool owns() const {
         return probe_now_us()<end &&
             __atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)==current_thread() && gSmuDepth &&
@@ -179,6 +199,12 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
         if(attempted && RREG32(dev,n48dal::kPpsmcResp)!=1)
             __atomic_store_n(&gLiveMetricsFault,1u,__ATOMIC_RELEASE);
         smu_dp_thermal_trace_failure(capture);
+        // (issue #27 diagnostics) ONE short line: the stage, the first false term of the capture's ownership (owns(): 1 time, 2 sequence owner, 3 the DP owner
+        // (dal_dp_thermal_owned_why below it), 4 DPM tables, 5/6 metrics generation, 7 SMU offline, 8 clock policy, 9 probe owner, 10-16 the driver-table slot),
+        // the last message's rc / sent and the traffic serial against the trace's start.
+        SMU_LOG("DP-THERMAL-WHY seq=%u stage=%u owns_why=%u dal_why=%u msg=0x%x rc=0x%x sent=%u serial=%llu start=%llu left_us=%lld",
+            trace.sequence,static_cast<uint32_t>(trace.stage),capture.why(),dal_dp_thermal_owned_why(dev,token),trace.requestedMsg,trace.rc,trace.sent,
+            (unsigned long long)smu_traffic_serial(),(unsigned long long)trace.serialStart,(long long)capture.end-(long long)probe_now_us());
         // E3: only for the metrics export itself, and only after it was sent.
         if(trace.stage==n48smutrace::Stage::Export&&trace.exportSent&&RREG32(dev,n48dal::kPpsmcResp)==0)
             smu_dp_thermal_watch_late(capture,static_cast<uint8_t>(trace.poison&0xffu),trace.requestUs);

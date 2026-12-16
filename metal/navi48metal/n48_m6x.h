@@ -163,7 +163,30 @@ static inline int n48x_dp_scaled_ok(uint32_t dp_w, uint32_t dp_h, uint32_t w, ui
 }
 /* Metal 50 (roadmap-4k160, 12 Nov 2026): THE SAME for an HDMI-class instance. Navi48Framebuffer 0.0.11 can publish drawing sizes larger than the instance's plane (the second display's HiDPI steps); the plane,
  * the slots and the kernel stay as they are and the frame is downsized into the instance's slot. The rule is the DP's, against the instance's own geometry (the kernel's table since Metal 49). */
-static inline int n48x_inst_scaled_ok(uint32_t inst, uint32_t w, uint32_t h, uint32_t bpr) { const n48x_desc_t *d = n48x_desc(inst); return d && n48x_dp_scaled_ok(d->w, d->h, w, h, bpr); }
+/* Metal 298 (issue #27, an RX 9070 XT: a 2560x1440 main display beside a 1080p HDMI monitor B): the monitor B alternated between its own desktop and the MAIN desktop,
+ * downsized into its slot. The DP's rule (larger, same aspect, at most 2x) let a 2560x1440 surface pass the size gate of a 1920x1080 instance: any surface of the main display
+ * that reached the instance's plan was scaled into its slot. An HDMI-class instance's larger surfaces are only the DRAWING SIZES the kernel publishes for its plane
+ * (dcn/navi48_dp2_modes_pure.h draw_size: x 4/3, x 47/30, x 7/4 of a plane at least 2560 wide, even, at most 7680x4320 and 2x the width, 128 MiB): exactly those pass now.
+ * A plane below 2560 has none, so a 1920x1080 instance takes only its own size (and Metal 247's smaller sizes). The DP keeps its rule. */
+#define N48X_DRAW_MIN_PLANE_W 2560u
+static inline int n48x_draw_size_ok(uint32_t pw, uint32_t ph, uint32_t w, uint32_t h) {
+    static const uint32_t num[3] = { 4u, 47u, 7u }, den[3] = { 3u, 30u, 4u };
+    if (pw < N48X_DRAW_MIN_PLANE_W || ph == 0u) return 0;
+    for (unsigned k = 0; k < 3u; k++) {
+        const uint64_t dw = (uint64_t)pw * num[k], dh = (uint64_t)ph * num[k];
+        if (dw % den[k] != 0u || dh % den[k] != 0u) continue;
+        const uint64_t x = dw / den[k], y = dh / den[k];
+        if ((x & 1u) || (y & 1u) || x > 7680u || y > 4320u || x > 2ull * pw || x * y * 4ull > (128ull << 20)) continue;
+        if (x == w && y == h) return 1;
+    }
+    return 0;
+}
+static inline int n48x_inst_scaled_ok(uint32_t inst, uint32_t w, uint32_t h, uint32_t bpr) {
+    const n48x_desc_t *d = n48x_desc(inst);
+    if (!d || d->w == 0u || d->h == 0u || bpr != w * 4u) return 0;
+    if (w > d->w || h > d->h) return n48x_draw_size_ok(d->w, d->h, w, h);
+    return n48x_down_ok(d->w, d->h, w, h);      /* Metal 247 */
+}
 static inline uint32_t n48x_classify_mask_s(int scale_on, uint32_t dp_w, uint32_t dp_h, uint32_t dp_pitch, uint32_t xon_mask, uint32_t w, uint32_t h, uint32_t bpr) {
     uint32_t m = n48x_classify_mask(dp_w, dp_h, dp_pitch, xon_mask, w, h, bpr);
     if (scale_on && n48x_dp_scaled_ok(dp_w, dp_h, w, h, bpr)) m |= 1u;

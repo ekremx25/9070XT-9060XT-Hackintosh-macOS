@@ -7,6 +7,7 @@ namespace amdgpu {
 struct DeviceContext;
 // Kernel-private only. Owns a bounded whole sequence; no public selector.
 bool dal_dp_thermal_observe(DeviceContext&,uint32_t token,n48thermal::State*,uint64_t deadline);
+uint32_t dal_dp_thermal_owned_why(const DeviceContext&,uint32_t token);   // (issue #27 diagnostics) 0 = owned; else the first false term
 bool dal_dp_thermal_owned(const DeviceContext&,uint32_t token);
 uint32_t dal_dp_thermal_token(const DeviceContext&);
 // Shared mailbox sequence must be held. Current is CPU-only.
