@@ -1584,20 +1584,32 @@ static void test_active_probe_lease_expiration(void) {
         CHECK(n48_bridge_free(b) == N48_OK, "7D-1: free");
         sim_cleanup(&k);
 
-        /* 7D-2: Wall-clock repeat probes (300 ms TTL, repeat at 100 ms and 200 ms, expire by 420 ms!) */
+        /* 7D-2: Exact short-TTL boundary under a controlled clock. Wall-clock
+         * sleeps can overshoot 300 ms on an instrumented, loaded runner, making
+         * a supposedly early repeat legitimately create a new lease instead.
+         * 7A/7B separately verify automatic expiry using the real wall clock. */
         sim_init(&k, 1, 81920);
         io = sim_io(&k);
         b = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b, NULL, NULL, UINT64_C(300000000) /* 300 ms */);
-        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall initial probe");
-        usleep(100000);
-        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall repeat at 100ms");
-        usleep(100000);
-        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall repeat at 200ms");
-        usleep(220000); /* 420 ms from origin = 300 ms TTL + 120 ms tolerance; would still be alive if extended at 200 ms! */
+        atomic_store(&now, 1000000ull);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, UINT64_C(300000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: short initial probe");
+        atomic_store(&now, 1000000ull + UINT64_C(100000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: repeat at 100ms");
+        atomic_store(&now, 1000000ull + UINT64_C(200000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: repeat at 200ms");
+        atomic_store(&now, 1000000ull + UINT64_C(300000000) - 1);
+        (void)n48_bridge_poll_expired_leases();
         st = sim_snapshot(&k);
-        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
-              "7D-2: wall repeat probes did not extend 300ms cap (active=%u destroys=%u)", st.active_sessions, st.destroys);
+        CHECK(st.creates == 1 && st.active_sessions == 1 && st.destroys == 0,
+              "7D-2: same lease remains live one nanosecond before original deadline");
+        atomic_store(&now, 1000000ull + UINT64_C(300000000));
+        (void)n48_bridge_poll_expired_leases();
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 1 && st.active_sessions == 0 && st.bo_live == 0 &&
+              st.vis_free_kib == 81920 && st.destroys == 1,
+              "7D-2: repeats did not extend exact 300ms deadline (creates=%u active=%u destroys=%u)",
+              st.creates, st.active_sessions, st.destroys);
         CHECK(n48_bridge_free(b) == N48_OK, "7D-2: free");
         sim_cleanup(&k);
 
