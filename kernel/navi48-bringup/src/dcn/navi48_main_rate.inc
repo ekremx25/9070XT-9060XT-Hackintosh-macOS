@@ -414,6 +414,33 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
             row.width = md.t.hActive; row.height = md.t.vActive;
         }
         N48LOG("main rates: link %u kHz x %u lanes, clocks disp %u / dpp %u kHz; %u mode(s) of %ux%u from the EDID (%u in the table)", link, lanes, dispKhz, dppKhz, q->count, base.hActive, base.vActive, tb->n);
+        {   // (issue #15) every timing of this size the table did NOT take, with the reason (before, it was dropped without a word: a 310 Hz monitor showed 240 Hz)
+            const uint32_t linkMax = fwBpc != n48maindepth::kUnknown ? n48maindepth::link_max_khz(link, lanes, lower ? 8u : fwBpc) : n48dp2r::link_max_khz(link, lanes);
+            uint32_t topMhz = 0u, topKhz = 0u, topWhy = 0u, topFloor = 0u, seen = 0u;
+            n48mainwhy::for_each_size_timing(edid, len, base.hActive, base.vActive, true, [&](const Edid::DetailedTiming &t) {
+                for (uint32_t i = 0; i < tb->n; ++i) if (n48dp2r::same_raster(tb->m[i].t, t)) return;
+                if (++seen > 16u) return;
+                const n48mainwhy::Why w = n48mainwhy::why(t.pixelClockKHz, linkMax, dispKhz);
+                const uint32_t needKhz = n48dp2hr::disp_need_khz(t.pixelClockKHz), floorMhz = w == n48mainwhy::Why::Clock ? n48mainwhy::n44_floor_mhz(needKhz) : 0u;
+                if (w == n48mainwhy::Why::Clock)
+                    N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: %s (needs %u kHz, runs %u kHz)%s%s", t.refreshMilliHz() / 1000u, t.refreshMilliHz() % 1000u, t.pixelClockKHz,
+                           n48mainwhy::why_name(w), needKhz, dispKhz, floorMhz ? "; on an RX 9060 XT: sudo nvram navi48-n44dispmhz=" : "; beyond the Navi 44 floor switch (750 MHz)",
+                           floorMhz ? (floorMhz <= 720u ? "720" : "750") : "");
+                else if (w == n48mainwhy::Why::Link)
+                    N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: %s (%u kHz x %u lanes carries %u kHz at the lowest depth)", t.refreshMilliHz() / 1000u, t.refreshMilliHz() % 1000u,
+                           t.pixelClockKHz, n48mainwhy::why_name(w), link, lanes, linkMax);
+                else N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: %s (disp %u / dpp %u kHz)", t.refreshMilliHz() / 1000u, t.refreshMilliHz() % 1000u, t.pixelClockKHz,
+                            n48mainwhy::why_name(w), dispKhz, dppKhz);
+                if (t.refreshMilliHz() > topMhz) { topMhz = t.refreshMilliHz(); topKhz = t.pixelClockKHz; topWhy = (uint32_t)w; topFloor = floorMhz; }
+            });
+            if (gDcn.owner) {
+                char un[200];
+                if (!topMhz) snprintf(un, sizeof(un), "none: every %ux%u timing of the EDID is listed", base.hActive, base.vActive);
+                else snprintf(un, sizeof(un), "top %u.%03u Hz (%u kHz): %s%s", topMhz / 1000u, topMhz % 1000u, topKhz, n48mainwhy::why_name((n48mainwhy::Why)topWhy),
+                              topWhy == (uint32_t)n48mainwhy::Why::Clock ? (topFloor ? (topFloor <= 720u ? "; try NVRAM navi48-n44dispmhz=720" : "; try NVRAM navi48-n44dispmhz=750") : "; above 750 MHz") : "");
+                gDcn.owner->setProperty("Navi48,MainRatesUnlisted", un);
+            }
+        }
         for (uint32_t i = 0; i < q->count; ++i) {
             if (fwBpc != n48maindepth::kUnknown) N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u, %u bpc%s", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal,
                                                         bpcOf[q->rows[i].id], bpcOf[q->rows[i].id] != fwBpc ? " (the link does not carry it at the firmware's depth)" : "");

@@ -507,7 +507,16 @@ void Navi48Bringup::nativeBoot() {
 		setProperty("Navi48,Ports", ports[0] ? ports : "unknown (no route table)");
 	}
 	bool hdmi = false;
-	for (unsigned i = 0; i < 80 && hdmiPlug && !foreign; ++i) { if ((hdmi = nb_framebuffer_ready(pci, "EDID,DDC3"))) break; IOSleep(100); }      // 879: no HDMI stage beside a foreign display
+	// (issue #27) beside a FOREIGN main display the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60) was never run (879). The RX 9060 XT's PHY C stage
+	// runs beside a foreign display (tester reports, 28 Nov), and the RX 9070 XT's second DisplayPort display does with navi48-foreign2: the reference card's HDMI
+	// stage now does too, with the same switch (on unless 0), on the RX 9070 / 9070 XT only (its HDMI connector is PHY D), regular AUX lines, NVRAM
+	// navi48-noforeignhdmi=1 = as before. The main display keeps its firmware mode and no rate list is armed beside it (that pair was never run).
+	const bool foreignHdmi = foreign && n48role::hdmi_stage_allowed(foreign, foreignSecond, amdgpu::gPortsIrregular != 0u, amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(),
+	                                                                nb_nvram_u32("navi48-noforeignhdmi") == 1u);
+	for (unsigned i = 0; i < 80 && hdmiPlug && (!foreign || foreignHdmi); ++i) { if ((hdmi = nb_framebuffer_ready(pci, "EDID,DDC3"))) break; IOSleep(100); }      // 879: no HDMI stage beside a foreign display (issue #27: unless foreignHdmi)
+	if (foreign && hdmiPlug) N48LOG("native-boot: HDMI display beside the foreign main display: %s", foreignHdmi ? (hdmi ? "EDID read: the boot HDMI stage (1920x1080@60) runs (navi48-noforeignhdmi=1 = off)" : "no EDID,DDC3 within 8 s: not used") :
+	                              !foreignSecond ? "off (NVRAM navi48-foreign2=0)" : amdgpu::gPortsIrregular ? "off: this board's AUX lines differ from its transmitters" :
+	                              amdgpu::card_profile_for_device(0x7550) != &amdgpu::card() ? "off: not an RX 9070 / 9070 XT (PHY D)" : "off (NVRAM navi48-noforeignhdmi=1)");
 // HDMI40-BEGIN
 	if (n48dcn::hdmiEdidOn()) n48dcn::hdmiEdidBoot(this, hdmiPlug);
 	if (n48dcn::hdmiEdidOn() && hdmi) {
@@ -552,7 +561,8 @@ void Navi48Bringup::nativeBoot() {
 	}
 	setProperty("Navi48,HdmiAtBoot", !hdmiPlug ? "empty" : hdmiParked ? "plugged, EDID read: recorded only, the second display is the DisplayPort one (navi48-hdmi2nd=1 = HDMI first)" :
 	                                 hdmiSlot ? "plugged, EDID read: lit on the second display's slot by the watcher, with its EDID's rates and sizes (navi48-hdmiboot=1 = the boot HDMI stage)" :
-	                                 hdmi ? "plugged, EDID read: the second display" : foreign ? "plugged: not used beside a foreign main display" : "plugged, no EDID");
+	                                 hdmi ? (foreign ? "plugged, EDID read: the second display beside the foreign main display (1920x1080@60)" : "plugged, EDID read: the second display") :
+	                                 foreign ? "plugged: not used beside a foreign main display" : "plugged, no EDID");
 	// (third display, stage 1) the parked HDMI display is no longer recorded only. After the second DisplayPort display is up and published,
 	// the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60, display index 1) runs on top of it: three framebuffers are adopted.
 	// The main display's rate round is not armed in this layout yet (no three-pipe profile): it stays at its firmware mode. RX 9070 / 9070 XT only,
@@ -575,6 +585,7 @@ void Navi48Bringup::nativeBoot() {
 	// whose firmware command templates (3 / 5 / 7) and display ops exist unchanged. Only with the tester switch NVRAM navi48-hdmic=1, only when no
 	// other second display was chosen, never when the main display is on that link; 1920x1080@60 (the instance's typed timing).
 	bool hdmic = false;
+	bool hdmicB = false;      // (issue #15) instance 1 drives the HDMI connector on PHY B (route B) instead of PHY C: hdmic is then true as well
 	// Option 4, stage 5: decided ONCE, right after the second link is up and BEFORE its framebuffer is published: the aux framebuffer reads its
 	// mode list when it attaches, and the 120 / 144 / 160 Hz rows exist only while the view is on (first hardware boot, 9 Dec 2026: decided
 	// after the publish, the view was on but macOS listed 60 Hz only).
@@ -613,13 +624,26 @@ void Navi48Bringup::nativeBoot() {
 	{
 		// ON by default on the RX 9060 XT desktop step (tester report 28 Nov: the HDMI monitor on PHY C stayed dark); NVRAM navi48-nohdmic=1 turns it off
 		const bool want = nb_nvram_u32("navi48-hdmic") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nohdmic") != 1u);
-		const n48ports::Port *c = nullptr;
-		for (unsigned i = 0; portTable.ok && i < portTable.count; ++i) {
-			const auto &q = portTable.port[i];
-			if (q.kind == n48ports::Kind::HDMI && q.link == 2 && q.hpdPin == 3u && q.ddc == 2u) c = &portTable.port[i];
-		}
+		const uint32_t mainConn = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome;
+		const int mainLink = (portTable.ok && mainConn < portTable.count) ? portTable.port[mainConn].link : -1;
+		// (issue #15) the census by the route table, and which plugged HDMI connector may be the second display (n48ports::pick_hdmi_second)
+		const n48ports::HdmiChoice pickH = n48ports::pick_hdmi_second(portTable, hpdY, mainLink);
+		const n48ports::Port *c = pickH.routeC >= 0 ? &portTable.port[pickH.routeC] : nullptr;
 		const bool plug = c && hpdY != 0xffffffffu && n48ports::plugged(*c, hpdY);
-		const bool mainOnC = (amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome) == 2u;      // By transmitter, not by the EDID key (the AUX line)
+		const bool mainOnC = mainConn == 2u;      // By transmitter, not by the EDID key (the AUX line)
+		if (portTable.ok) {
+			char hs[240];
+			if (pickH.pick == n48ports::HdmiPick::OtherLink && c) {      // A card with a route-C HDMI port (RX 9060 XT) and the monitor on another HDMI port
+				const auto &q = portTable.port[pickH.conn];
+				snprintf(hs, sizeof(hs), "HDMI monitor on connector %d (PHY %c, DDC%u): connect it to the HDMI port on PHY C "
+				         "(the card's other HDMI port), or see Navi48,HdmiB for the PHY B route", pickH.conn, n48ports::link_letter(q.link), q.ddc);
+			} else if (pickH.pick == n48ports::HdmiPick::OtherLink) {   // No route C (RX 9070 XT: PHY D has its own HDMI row / boot stage): census only
+				snprintf(hs, sizeof(hs), "HDMI monitor on connector %d (PHY %c): the card's own HDMI path", pickH.conn, n48ports::link_letter(portTable.port[pickH.conn].link));
+			} else snprintf(hs, sizeof(hs), "%s", n48ports::hdmi_pick_name(pickH.pick));
+			setProperty("Navi48,HdmiSecond", hs);
+			N48LOG("ports: by the route table %u DisplayPort sink(s), %u HDMI sink(s) (hot-plug pins %#x, main display on PHY %c): HDMI second display: %s",
+			       n48ports::dp_sinks(portTable, hpdY), n48ports::hdmi_sinks(portTable, hpdY), hpdY, n48ports::link_letter(mainLink), hs);
+		}
 		bool edid = false;
 		if (want && c && plug && !hdmi && !dp2 && !mainOnC)
 			for (unsigned i = 0; i < 30 && !edid; ++i) { if ((edid = nb_framebuffer_ready(pci, "EDID,DDC2"))) break; IOSleep(100); }
@@ -629,6 +653,21 @@ void Navi48Bringup::nativeBoot() {
 		                  !want ? "off (NVRAM navi48-hdmic=1 turns it on; on by default with the RX 9060 XT desktop step unless navi48-nohdmic=1)" : !edid ? "plugged, but no EDID read over DDC2" : "the second display";
 		setProperty("Navi48,HdmiC", hdmicWhy);
 		if (c) N48LOG("native-boot: HDMI on PHY C (ddc 2, hpd 3): %s", hdmicWhy);
+		// (issue #15) no display on PHY C, the HDMI monitor on PHY B: instance 1 on ROUTE B (n48ports::route_b_ok; the trial switch NVRAM navi48-hdmib=1). The same pipe, plane and
+		// steps as PHY C (on by default with the RX 9060 XT desktop step, NVRAM navi48-nohdmib=1 = off; navi48-hdmib=1 = on elsewhere); only the back end (the driver-side DIG0 / SYMCLKA through the port exchange = the hardware's DIG1 / SYMCLKB / UNIPHY_B) and the firmware templates 16 / 18 / 20 differ.
+		if (!hdmic && !hdmi && !dp2 && pickH.pick == n48ports::HdmiPick::OtherLink) {
+			const n48ports::RouteB rb = n48ports::route_b_ok(portTable, pickH, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port, amdgpu::gPortSwap.aux, amdgpu::gPortsIrregular != 0u,
+			                                                  gBootBeLit, nb_nvram_u32("navi48-hdmib") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nohdmib") != 1u));      // On by default with the RX 9060 XT desktop step (as PHY C); NVRAM navi48-nohdmib=1 = off
+			bool edidB = false;
+			if (rb == n48ports::RouteB::Ok)
+				for (unsigned i = 0; i < 30 && !edidB; ++i) { if ((edidB = nb_framebuffer_ready(pci, "EDID,DDC1"))) break; IOSleep(100); }
+			const bool set = rb == n48ports::RouteB::Ok && edidB &&
+			                 n48d2_mona_route_set(N48D2_ROUTE_B, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port, amdgpu::gPortSwap.aux, amdgpu::gPortsIrregular != 0u);
+			hdmic = hdmicB = set;
+			const char *why = rb != n48ports::RouteB::Ok ? n48ports::route_b_name(rb) : !edidB ? "plugged, but no EDID read over DDC1" : !set ? "refused: the route could not be set" : n48ports::route_b_name(rb);
+			setProperty("Navi48,HdmiB", why);
+			N48LOG("native-boot: HDMI on PHY B (ddc 1, hpd 2): %s (exchange %u port %u aux %u, back ends lit at boot %#x)", why, amdgpu::gPortSwap.on, amdgpu::gPortSwap.port, amdgpu::gPortSwap.aux, gBootBeLit);
+		}
 	}
 	setProperty("Navi48,SecondSlot", dp2Idle ? "idle at boot: no display; published offline, lit at the first hot-plug (navi48-dp2idle=1)" : dp2 ? "a display at boot" : "none");
 	if (dp2) {      // 873 / 874 (S3c step 3): the base-timing switch (NVRAM navi48-dp2base = a CTA video code, e.g. 4 = 1280x720@60; 254 = the typed 1080p60 bring-up; absent / 0 = the EDID's preferred timing)
@@ -693,6 +732,11 @@ void Navi48Bringup::nativeBoot() {
 		{ 95, 0x3314c5054ull, "pclk-otg1-on" }, { 98, 0x101, "disp2c-timing" }, { 95, 0x5314c5054ull, "phyc-enable" }, { 95, 0x7314c5054ull, "digc-setup" },
 		{ 98, 0x102, "disp2c-connect" }, { 98, 0x108, "disp2c-plane" }, { 98, 0x109, "disp2c-show" }, { 98, 0x10b, "disp2c-crc" }, { 98, 0x10e, "disp2c-fbhold" },
 		{ 105, 0x1, "fbpublish-c" } };
+	// (issue #15) the same stage for the HDMI monitor on PHY B (instance 1 on route B: templates 16 / 18 / 20 = pclk-otg1b-on, phyb-enable-dvi, digb-setup-dvi; verb 98 builds the route-B lists)
+	static const NbStep seqB[] = {
+		{ 95, 0x10314c5054ull, "pclk-otg1b-on" }, { 98, 0x101, "disp2b-timing" }, { 95, 0x12314c5054ull, "phyb-enable" }, { 95, 0x14314c5054ull, "digb-setup" },
+		{ 98, 0x102, "disp2b-connect" }, { 98, 0x108, "disp2b-plane" }, { 98, 0x109, "disp2b-show" }, { 98, 0x10b, "disp2b-crc" }, { 98, 0x10e, "disp2b-fbhold" },
+		{ 105, 0x1, "fbpublish-b" } };
 	uint64_t x[kAccelExtraScalars] = {};
 	// 846: the result word of the firmware-command verb (95) and of disp2 (98) PACKS the status into its low 8 bits next to other
 	// fields (n48dm_send_pack: status | sent << 8 | vars << 9 | polls << 32; n48d2_pack: status | op << 8 | done << 16 | ...).
@@ -740,7 +784,7 @@ void Navi48Bringup::nativeBoot() {
 	// OWN sizes. Decided here, before `disp2c-plane` allocates the plane's two buffers: with the rates switch they are sized for 3840 x 2400, the bring-up
 	// stays the typed 1920x1080@60. NVRAM navi48-nohdmisizes=1 = off (0.1.117's table).
 	if (hdmic) {
-		const bool rates = nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn, off = nb_nvram_u32("navi48-nohdmisizes") == 1u;
+		const bool rates = !hdmicB && nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn, off = nb_nvram_u32("navi48-nohdmisizes") == 1u;
 		(void)n48dcn::bind(this);
 		const bool big = n48dcn::hdmicBigPlane(rates && !off);
 		setProperty("Navi48,HdmiCSizes", !rates ? "off (the rates switch NVRAM navi48-n44hdmirates=1 is off)" : off ? "off (NVRAM navi48-nohdmisizes=1)" :
@@ -748,12 +792,13 @@ void Navi48Bringup::nativeBoot() {
 	}
 	const size_t nSeq = hdmic ? sizeof(seqC) / sizeof(seqC[0]) : sizeof(seq) / sizeof(seq[0]);
 	for (size_t i = 0; i < nSeq; ++i) {
-		const auto &s = hdmic ? seqC[i] : seq[i];
+		const auto &s = hdmicB ? seqB[i] : hdmic ? seqC[i] : seq[i];
 		// the first verb (a firmware command) refuses before writing when its own gates are closed: then nothing has changed yet
 		const bool first = i == 0;
 		if (!first) mutated = true;
 		if (hdmic && s.action == 105) {      // Before the nub exists (the aux asks its table once): the HDMI row may adopt the display (rates)
-			if (nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn) {
+			if (hdmicB) setProperty("Navi48,HdmiCRates", "off: the HDMI monitor is on PHY B (route B): 1920x1080@60 only in this build");      // (issue #15) the rate row is route C's
+			else if (nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn) {
 				(void)n48dcn::bind(this);
 				const uint32_t w = n48dcn::hdmicAdopt();
 				setProperty("Navi48,HdmiCRates", n48hdmic::why_name(w));
@@ -1105,7 +1150,8 @@ void Navi48Bringup::nativeBoot() {
 	const bool mainRates = nb_nvram_u32("navi48-nomainrates") != 1u || nb_nvram_u32("navi48-mainrates") == 1u;
 	if (foreign && !mainRates) setProperty("Navi48,MainRates", "off (NVRAM navi48-nomainrates=1)");
 	if (foreign && mainRates && mainHdmi) setProperty("Navi48,MainRates", "off: the main display is an HDMI monitor (its firmware mode stays; the rate list drives a DisplayPort link)");
-	if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && pci) {      // (global monitor modes) the foreign monitor's own rates (Navi48MainRates.h)
+	if (foreign && mainRates && !mainHdmi && hdmi) setProperty("Navi48,MainRates", "off: an HDMI second display beside the foreign main display (issue #27): the main display keeps its firmware mode");
+	if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !(foreign && hdmi) && pci) {      // (global monitor modes) the foreign monitor's own rates (Navi48MainRates.h); issue #27: not beside the HDMI stage
 		uint8_t *ed = (uint8_t *)IOMalloc(1024);
 		if (ed) {
 			// The COMPLETE EDID (RDNA4FB 0.0.48 "<key>-Full"). The base block alone has the monitor's first timings only: a monitor whose

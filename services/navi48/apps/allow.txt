@@ -41,3 +41,7 @@ SimRenderServer
 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimRenderingServices.simdeviceio/Contents/XPCServices/SimRenderServer.xpc/Contents/MacOS/SimRenderServer
 SimStreamProcessorService
 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimStreamProcessorServices.simdeviceio/Contents/XPCServices/SimStreamProcessorService.xpc/Contents/MacOS/SimStreamProcessorService
+# Weather and its widgets (issue from a tester, 16 Dec 2026): MapKit draws the weather maps and snapshots with Metal; without it the app
+# logs "Not able to take a snapshot without valid metal device". Both are macOS's own programs on the system volume.
+Weather
+WeatherWidget

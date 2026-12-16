@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
         const size_t fn = at("void Navi48Bringup::nativeBoot()"), res = at("auto resolveMainHdmi = [&]()", fn), setv = at("amdgpu::gMainHdmiDdc = line;", res);
         const size_t wait1 = at("resolveAux(); resolveMainHdmi(); if (!(ready =", res), wait2 = at("resolveAux(); resolveMainHdmi(); if ((fb =", res);
         const size_t cls = at("mainKind = n48role::classify(ed, n, mainInfo)", fn), knd = at("mainKind = n48mainhdmi::kind(mainKind, mainHdmi);", fn), dec = at("n48role::decide(switchOn, mainKind", fn);
-        const size_t accel = at("OSKextLoadKextWithIdentifier(\"com.navi48.accelprobe\")", fn), rates = at("if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && pci)", fn);
+        const size_t accel = at("OSKextLoadKextWithIdentifier(\"com.navi48.accelprobe\")", fn), rates = at("if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !(foreign && hdmi) && pci)", fn);      // (issue #27) not beside the HDMI stage
         const size_t arm = at("else if (mainHdmi) { }", rates), bootArm = at("n48dcn::dpWantBootArm(", rates);
         EXPECT(fn != std::string::npos && res != std::string::npos && setv != std::string::npos && wait1 != std::string::npos && wait2 != std::string::npos);
         EXPECT(res < setv && setv < wait1 && wait1 < wait2);                       // resolved before either wait for the EDID
@@ -117,7 +117,8 @@ int main(int argc, char **argv) {
         const size_t rps = at("void Navi48Bringup::resolvePortSwap()"), disc = at("n48port::discover(be, hpd)", rps), mask = at("gBootBeLit |= 1u << i;", rps), rpsEnd = at("dcn41_dmub_set_port(found);", rps);
         EXPECT(rps != std::string::npos && rps < disc && disc < mask && mask < rpsEnd);
         size_t n = 0; for (size_t p = nb.find("gBootBeLit"); p != std::string::npos; p = nb.find("gBootBeLit", p + 1)) ++n;
-        EXPECT(n == 5u);                                                          // definition, the one write, the two rules' arguments, the log line's argument: no other writer
+        EXPECT(n == 7u);                                                          // definition, the one write, the two rules' arguments, the log line's argument, (issue #15) route B's argument and log argument: no other writer
+        EXPECT(nb.find("gBootBeLit =") == nb.find("gBootBeLit = 0u;") && nb.find("gBootBeLit = 0u;", nb.find("gBootBeLit = 0u;") + 1) == std::string::npos);   // still ONE plain assignment
         // 0.1.130: the fourth-transmitter rule only after the first one failed, behind its own switch, before the off switch and the set
         const size_t r1 = at("n48mainhdmi::ddc_line(table, real, gBootBeLit, hpdY)", res), off4 = at("nb_nvram_u32(\"navi48-nohdmid\") != 1u", res),
                      r4 = at("n48mainhdmi::ddc_line_fourth(table, gBootBeLit, hpdY)", res), offAll = at("nb_nvram_u32(\"navi48-nohdmimain\") == 1u", res);

@@ -88,6 +88,13 @@ constexpr uint32_t data_verdict(const Data &p) {
     if (!p.apertureOk) return kAperture;
     return kOk;
 }
+// (issue #27) a ONE-block EDID (byte 126 = 0: an EDID 1.3 DVI monitor, e.g. on an HDMI-to-DVI cable) has no block 1: the bytes the second DDC read returned are
+// cleared before the checks and the snapshot, as the DisplayPort one-block form (858). True = cleared. Only a valid block 0 that announces no extension qualifies.
+inline bool one_block_clear(uint8_t edid[256], uint32_t edidStatus) {
+    if (edidStatus != 0u || !n48disp_edid_header_ok(edid) || !n48disp_edid_sum_ok(edid) || edid[126] != 0u) return false;
+    for (unsigned i = 128; i < 256; ++i) edid[i] = 0u;
+    return true;
+}
 struct Post { uint32_t holdBad; Data d; };
 constexpr uint32_t post_verdict(const Post &p) { return live_verdict(p.holdBad) != kOk ? live_verdict(p.holdBad) : data_verdict(p.d); }
 

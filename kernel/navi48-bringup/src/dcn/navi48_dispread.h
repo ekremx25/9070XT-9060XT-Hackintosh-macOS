@@ -181,12 +181,14 @@ struct n48dr_plan {
 static inline int n48dr_ddc_line_ok(uint32_t line) { return line >= N48DR_DDC_LINE_MIN && line <= N48DR_DDC_LINE_MAX; }
 static inline int n48dr_ddc_block_ok(uint32_t block) { return block <= N48DR_DDC_BLOCK_MAX; }
 // 0 = planned; N48DR_BAD_ARG = refused (and *p zeroed). The plan is the ONLY source of what goes on the bus.
-static inline uint32_t n48dr_plan_ddc(uint32_t line, uint32_t block, struct n48dr_plan *p)
+// (issue #15) allowLine1: DDC line 1 as well, for the HDMI connector on PHY B (VBIOS ddc 1) of the Sapphire RX 9060 XT while instance 1 drives it (route B);
+// RDNA4FB reads that monitor's EDID over line 1 ("EDID,DDC1"). The DC_I2C engine is not in the port exchange. Every other caller passes 0 (lines 2 / 3 only).
+static inline uint32_t n48dr_plan_ddc_ex(uint32_t line, uint32_t block, struct n48dr_plan *p, int allowLine1)
 {
     unsigned i, k = 0;
     if (!p) return N48DR_BAD_ARG;
     for (i = 0; i < sizeof(*p); i++) ((uint8_t *)p)[i] = 0;
-    if (!n48dr_ddc_line_ok(line) || !n48dr_ddc_block_ok(block)) return N48DR_BAD_ARG;
+    if (!(n48dr_ddc_line_ok(line) || (allowLine1 && line == 1u)) || !n48dr_ddc_block_ok(block)) return N48DR_BAD_ARG;
     p->offset = (uint8_t)((block * N48DR_EDID_BLOCK) & 0xFFu);
     p->has_seg = block >= 2u ? 1u : 0u;
     p->seg = (uint8_t)(block / 2u);
@@ -203,6 +205,7 @@ static inline uint32_t n48dr_plan_ddc(uint32_t line, uint32_t block, struct n48d
     p->read_index = p->fifo_len;   /* the read data starts after the last address byte (RDNA4FB: 3 for the two-transaction form) */
     return 0u;
 }
+static inline uint32_t n48dr_plan_ddc(uint32_t line, uint32_t block, struct n48dr_plan *p) { return n48dr_plan_ddc_ex(line, block, p, 0); }
 // DC_I2C_TRANSACTIONn for a planned transaction (RDNA4FB: STOP_ON_NACK | START [| READ | STOP] | count << 16)
 static inline uint32_t n48dr_txn_reg(const struct n48dr_txn *t)
 {

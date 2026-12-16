@@ -3,6 +3,25 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## Not in a release yet
+
+Kernel 0.1.175 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
+
+- **RX 9060 XT, HDMI monitor on the first HDMI port (PHY B) beside a DisplayPort monitor (#15).** The Sapphire RX 9060 XT has
+  DisplayPort on PHY A and HDMI on PHY B and PHY C; only the PHY C port could be the second display. The PHY B port is now driven
+  as the second display too (1920x1080@60, its other rates are not listed yet), on by default with the RX 9060 XT desktop step;
+  `sudo nvram navi48-nohdmib=1` turns it off. A tester's card ran every hardware step of it; the last build reads the monitor's
+  EDID over PHY B's own DDC line (1). `Navi48,HdmiB` / `Navi48,HdmiSecond` say what was decided, and the hot-plug census counts
+  DisplayPort and HDMI monitors by the card's own connector table.
+- **RX 9070 / 9070 XT, HDMI monitor beside a main display that is not the qualified 4K one (#27).** The HDMI connector (PHY D)
+  was never used beside such a "foreign" main display. It is now brought up as the second display (1920x1080@60) with the
+  same switch as a second DisplayPort display beside it (`navi48-foreign2`, on unless 0); the main display keeps its firmware
+  mode. `sudo nvram navi48-noforeignhdmi=1` = as before.
+- **One-block EDIDs (#27).** A monitor whose EDID has no extension block (an EDID 1.3 DVI monitor on an HDMI-to-DVI cable) was
+  refused when its display was handed to macOS: the check wanted a valid second block. Such an EDID is now taken as one block.
+- The main display's rate list logs every timing of its size it did not list, and why (`Navi48,MainRatesUnlisted`).
+- Weather and its widgets are on the seeded Metal allow-list (MapKit draws their maps with Metal).
+
 ## 0.10.2 (2026-12-16)
 
 - Admit the standard Xcode Simulator app and four CoreSimulator GPU services through exact executable paths. The main

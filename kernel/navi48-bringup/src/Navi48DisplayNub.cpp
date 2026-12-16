@@ -465,7 +465,10 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		// count 0, checksum adjusted, block 1 zero). The comparison with the property covers the 126 bytes before those two.
 		const bool dpSrc = index == N48_DISPA_INDEX && n48dcn::dp2LinkUp();
 		static const char *const kAuxKey[3] = { "EDID,AUX0", "EDID,AUX1", "EDID,AUX2" };      // 866: the connector the second link was brought up on
-		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : n48fb::edid_prop_name(geom.ddcLine);
+		// (issue #15) instance 1 on route B drives the HDMI connector on PHY B: its EDID is on DDC line 1 ("EDID,DDC1"), not the geometry's line 2 (PHY C's)
+		const bool routeB = index == N48_DISPA_INDEX && !dpSrc && n48d2_mona_route() == N48D2_ROUTE_B;
+		const uint32_t edidLine = routeB ? 1u : geom.ddcLine;
+		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : routeB ? "EDID,DDC1" : n48fb::edid_prop_name(geom.ddcLine);
 		uint32_t es;
 		bool dpFull = false;
 		// hp1 (live hot-plug, stage P1): the slot came up WITHOUT a display (op UPIDLE). There is no EDID to read or to compare: the snapshot carries the stand-in
@@ -486,8 +489,12 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 				if (n48dcn::dp2Edid256(edid)) { dpFull = edid[126] == 1u; if (!dpFull) { edid[127] = (uint8_t)(edid[127] + edid[126] - 1u); edid[126] = 1u; } }
 				else { memcpy(edid, prop, 128u); edid[127] = (uint8_t)(edid[127] + edid[126]); edid[126] = 0u; }
 			}
-		} else es = n48dcn::fbEdid(geom.ddcLine, edid);
+		} else es = n48dcn::fbEdid(edidLine, edid);
 		if (es == N48DR_BUSY) { st = n48fb::kBusy; break; }
+		// (issue #27) a ONE-block EDID (byte 126 = 0 extensions: an EDID 1.3 DVI monitor on an HDMI-to-DVI cable) has no block 1. What the second DDC read returned
+		// (0xFF, or noise) is not part of the EDID: it is cleared, as the DisplayPort path's one-block form does (858), so the block-1 checksum and the snapshot's
+		// hold. An EDID that announces an extension keeps the real block 1 and its checksum rule.
+		if (!dpSrc && !idleSrc && n48fb::one_block_clear(edid, es)) FBLOG("fbpublish: one-block EDID (no extension): block 1 is not part of it and is cleared");
 		n48fb::Data d;
 		bzero(&d, sizeof d);
 		d.edidStatus = es;

@@ -117,6 +117,10 @@ extern "C" {
 #include "navi48_dp2_idle_pure.h"      // hp1: the second display's slot without a display at boot
 #include "navi48_dp2_hdmi_pure.h"     // hp2: the slot's HDMI row
 #include "navi48_dp2_hdmi_rate_pure.h" // hp3: its rate change
+#include "navi48_main_why_pure.h"     // (issue #15) why a timing of the main display is not in its rate list
+#ifdef KERNEL
+uint32_t gN48d2MonaRoute = N48D2_ROUTE_C;      // (issue #15) the SINGLE definition of instance 1's back-end route (dcn/navi48_disp2.h): every translation unit of the kext reads this one
+#endif
 #include "navi48_dp2_hdmic_pure.h"     // The HdmiC adoption
 #include "navi48_hpd_observe_pure.h"   // hp1: the hot-plug lines of all four connectors, observed (ring log + Navi48,HotplugSeen)
 #include "n48dml.h"   // (S3a) the display model (../dml), plain C behind extern "C"
@@ -2295,6 +2299,9 @@ uint32_t dmubSend(uint64_t arg, uint64_t *out, unsigned outCount) {
 		} else if (n48dm_tpl_mona_held_refuses(tplId) && disp2HeldInst(N48D2_INST_MONA)) {      // EVERY monitor A template (ids 3..7: otg1 / phyc / digc - the teardowns pclk-otg1-off and phyc-disable above all) is REFUSED while the MONA's plane is HELD
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
+		} else if (n48dm_tpl_mona_route(tplId) != 0 && n48dm_tpl_mona_route(tplId) != (n48d2_mona_route() == N48D2_ROUTE_B ? 2 : 1)) {      // (issue #15) a monitor A template of the OTHER route (PHY B's while instance 1 is on PHY C, or the reverse): REFUSED
+			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
+			o.status = N48DR_PAYLOAD_REFUSED; o.base = ~0ull;
 		} else o = n48dm::send(env, 0u, 0u, 0u, N48DM_NO_REPLAY, tplId);
 		if (n48dm_tpl_get(tplId)) N48LOG("dmubsend template %s: slot %08x %08x %08x %08x %08x (11 zero dwords)", n48dm_tpl_get(tplId)->name, n48dm_tpl_get(tplId)->dw[0], n48dm_tpl_get(tplId)->dw[1], n48dm_tpl_get(tplId)->dw[2], n48dm_tpl_get(tplId)->dw[3], n48dm_tpl_get(tplId)->dw[4]);
 	} else {
@@ -2501,13 +2508,15 @@ uint32_t fbEdid(uint32_t ddcLine, uint8_t out[256]) {
 	if (!hdmiAdmission) { for(unsigned i=0;i<256u;++i) out[i]=0; return N48DR_BUSY; }
 
 	for (unsigned i = 0; i < 256u; i++) out[i] = 0u;
-	if (ddcLine != N48_DISP_DDC_LINE && ddcLine != N48_DISPA_DDC_LINE) return N48DR_NO_DEVICE;      // The monitor B's line 3 or the monitor A's line 2 (the table, Navi48DisplayOps.h)
+	// (issue #15) line 1 = instance 1 on route B (the HDMI connector on PHY B, VBIOS ddc 1): only while that route is set
+	const bool line1 = ddcLine == 1u && n48d2_mona_route() == N48D2_ROUTE_B;
+	if (ddcLine != N48_DISP_DDC_LINE && ddcLine != N48_DISPA_DDC_LINE && !line1) return N48DR_NO_DEVICE;      // The monitor B's line 3 or the monitor A's line 2 (the table, Navi48DisplayOps.h)
 	if (!__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) || !gDcn.dev) return N48DR_NO_DEVICE;
 	if (__atomic_exchange_n(&gDdcBusy, 1u, __ATOMIC_ACQ_REL) != 0u) return N48DR_BUSY;
 	uint32_t status = N48DR_OK;
 	DdcKextEnv env;
 	for (uint32_t block = 0; block < N48_DISP_EDID_BLOCKS && status == N48DR_OK; block++) {
-		const n48dr::DdcResult r = n48dr::ddc_read(env, ddcLine, block);
+		const n48dr::DdcResult r = n48dr::ddc_read_ex(env, ddcLine, block, line1);
 		status = r.status;
 		N48LOG("fbpublish: DDC line %u block %u -> status %u (%s); released %u", ddcLine, block, r.status, n48dr_status_name(r.status), r.released ? 1u : 0u);
 		if (r.status == N48DR_OK) for (unsigned i = 0; i < N48DR_EDID_BLOCK; i++) out[block * N48DR_EDID_BLOCK + i] = r.data[i];

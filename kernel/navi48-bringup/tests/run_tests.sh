@@ -77,6 +77,8 @@ TESTS=(
   "tests/g1/main_rates_abi_test.cpp|"
   "tests/mainhdmi/mainhdmi_test.cpp|"
   "tests/ports/ports_test.cpp|"
+  "tests/ports/hdmi_pick_test.cpp|"
+  "tests/ports/foreign_hdmi_test.cpp|"
   "tests/s986/sessions986_test.cpp|"
   "tests/hevc8k/hevc8k_test.cpp|"
   "tests/uni/fan_test.cpp|"
@@ -84,12 +86,14 @@ TESTS=(
   "tests/uni/card_profile_test.cpp|src/amd/card_profile.cpp src/amd/fw_table.cpp"
   "tests/g2/edid_wide_test.cpp|DISPLAY"
   "tests/g2/scanned_base_test.cpp|DISPLAY"
+  "tests/g2/main_why_test.cpp|DISPLAY"
   "tests/g3/main_depth_test.cpp|DISPLAY"
   "tests/hdmi4k/hdmi4k_test.cpp|DISPLAY"
   "tests/hdmi4k/second_sizes_test.cpp|DISPLAY"
   "tests/hp2/hdmic_adopt_test.cpp|DISPLAY"
   "tests/hp2/hdmic_sizes_test.cpp|DISPLAY"
   "tests/hp2/hdmi_route_test.cpp|DISPLAY"
+  "tests/hp2/hdmib_route_test.cpp|"
   "tests/hp1/observe_test.cpp|"
   "tests/hp2/hdmi_test.cpp|"
   "tests/hp1/idle_test.cpp|DISPLAY"
@@ -111,7 +115,7 @@ TESTS=(
 STALE=()
 
 # Tests that read driver sources only when they are given the source folder as their argument.
-WANT_SRC=" tests/g3/main_depth_test.cpp tests/mainhdmi/mainhdmi_test.cpp "
+WANT_SRC=" tests/g3/main_depth_test.cpp tests/mainhdmi/mainhdmi_test.cpp tests/hp2/hdmib_route_test.cpp tests/ports/foreign_hdmi_test.cpp "
 # Not built here: compute_test.cpp (needs kernel headers), av1/av1_test.cpp and
 # av1/wire_test.cpp (need Mesa's AV1 sources), g1/pipe_param_test.cpp (compares
 # against an old header kept outside the tree), vcn_test.cpp (needs the VCN 5.0

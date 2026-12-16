@@ -133,13 +133,16 @@ inline DdcResult i2c_xfer(E &e, uint32_t line, const n48dr_plan &p, unsigned nre
 }
 
 template <class E>
-inline DdcResult ddc_read(E &e, uint32_t line, uint32_t block)
+inline DdcResult ddc_read_ex(E &e, uint32_t line, uint32_t block, bool allowLine1)
 {
     DdcResult r;
     n48dr_plan p;
-    if (n48dr_plan_ddc(line, block, &p) != 0u) return r;     // BAD_ARG: not one register touched
+    if (n48dr_plan_ddc_ex(line, block, &p, allowLine1 ? 1 : 0) != 0u) return r;     // BAD_ARG: not one register touched
     return i2c_xfer(e, line, p, N48DR_EDID_BLOCK);
 }
+// (issue #15) lines 2 / 3 only, as always; ddc_read_ex(.., true) adds line 1 for route B (n48dr_plan_ddc_ex)
+template <class E>
+inline DdcResult ddc_read(E &e, uint32_t line, uint32_t block) { return ddc_read_ex(e, line, block, false); }
 
 // Scdcread. One 1-byte register-offset write to the SCDC slave (0x54) then a repeated-start read of len (1..16) bytes, lines 2 / 3 only, offsets 0x00..0x5F only: READ-ONLY toward the sink.
 template <class E>

@@ -106,6 +106,69 @@ inline Table parse(const char *s) {
 }
 // Connected = the connector's HPD byte in DC_GPIO_HPD_Y has bit 0 set.
 inline bool plugged(const Port &q, uint32_t hpdY) { return q.hpdByte < 4u && ((hpdY >> (8u * q.hpdByte)) & 1u) != 0u; }
+// (issue #15) The hot-plug census BY THE ROUTE TABLE. n48role::dp_sinks / hdmi_plug read DC_GPIO_HPD_Y with the RX 9070 XT's layout
+// (bytes 0..2 DisplayPort, byte 3 HDMI). On a card whose HDMI connectors sit on PHY B / C (Sapphire RX 9060 XT: DP on A, HDMI on B and C)
+// an HDMI monitor on PHY B was counted as a second "DisplayPort sink" and the HDMI connector reported "empty". These count by connector kind.
+inline unsigned sinks_of(const Table &t, uint32_t hpdY, Kind k) {
+    unsigned n = 0;
+    if (!t.ok || hpdY == 0xffffffffu) return 0u;
+    for (unsigned i = 0; i < t.count; ++i) if (t.port[i].kind == k && plugged(t.port[i], hpdY)) ++n;
+    return n;
+}
+inline unsigned dp_sinks(const Table &t, uint32_t hpdY) { return sinks_of(t, hpdY, Kind::DP); }
+inline unsigned hdmi_sinks(const Table &t, uint32_t hpdY) { return sinks_of(t, hpdY, Kind::HDMI); }
+// The connector the HDMI monitor on PHY C / DDC2 / hot-plug pin 3 path (instance 1: OTG1 / DIG2, firmware templates 3 / 5 / 7) can drive.
+inline bool route_c(const Port &q) { return q.kind == Kind::HDMI && q.link == 2 && q.hpdPin == 3u && q.ddc == 2u; }
+// Which plugged HDMI connector may become the second display, and why not when none may.
+//   RouteC      : a plugged HDMI connector on the route-C path (the existing HDMI-C bring-up drives it)
+//   OtherLink   : HDMI monitor(s) plugged, but only on connectors no second-display path drives yet (e.g. PHY B on the Sapphire RX 9060 XT:
+//                 with the port exchange 1<->0 its DIG / PHY registers ARE the main DisplayPort's window, so it is never written)
+//   MainLink    : the only plugged HDMI connector is the main display's transmitter
+//   None        : no HDMI monitor plugged (or no route table)
+enum class HdmiPick : uint8_t { None = 0, RouteC = 1, OtherLink = 2, MainLink = 3 };
+struct HdmiChoice { HdmiPick pick = HdmiPick::None; int conn = -1; int routeC = -1; };
+inline HdmiChoice pick_hdmi_second(const Table &t, uint32_t hpdY, int mainLink) {
+    HdmiChoice c{};
+    if (!t.ok || hpdY == 0xffffffffu) return c;
+    int other = -1, onMain = -1;
+    for (unsigned i = 0; i < t.count; ++i) {
+        const Port &q = t.port[i];
+        if (route_c(q) && c.routeC < 0) c.routeC = (int)i;
+        if (q.kind != Kind::HDMI || !plugged(q, hpdY)) continue;
+        if (q.link >= 0 && q.link == mainLink) { if (onMain < 0) onMain = (int)i; continue; }
+        if (route_c(q)) { c.pick = HdmiPick::RouteC; c.conn = (int)i; return c; }
+        if (other < 0) other = (int)i;
+    }
+    if (other >= 0) { c.pick = HdmiPick::OtherLink; c.conn = other; }
+    else if (onMain >= 0) { c.pick = HdmiPick::MainLink; c.conn = onMain; }
+    return c;
+}
+// (issue #15) the HDMI connector on PHY B / DDC1 / hot-plug pin 2 (the Sapphire RX 9060 XT's first HDMI port), which instance 1 can drive on ROUTE B.
+inline bool route_b(const Port &q) { return q.kind == Kind::HDMI && q.link == 1 && q.hpdPin == 2u && q.ddc == 1u; }
+// Why route B may or may not be taken for this boot. Every condition is required: the pick found a plugged HDMI monitor on PHY B (not the main display), the DisplayPort
+// main display is on PHY A with the port exchange 1<->0 on and a regular AUX line (so the driver-side DIG0 IS the hardware's PHY B encoder and the driver-side DIG1 the DP),
+// the firmware left PHY B's back end off (bit 1 of the boot back-end mask: nobody drives it), and the switch (on by default with the RX 9060 XT desktop
+// step, NVRAM navi48-nohdmib=1 = off; NVRAM navi48-hdmib=1 = on without that step).
+enum class RouteB : uint8_t { Ok = 0, NotPicked, NoExchange, Irregular, Busy, Off };
+inline RouteB route_b_ok(const Table &t, const HdmiChoice &c, bool exchangeOn, uint32_t exchangePort, uint32_t auxLine, bool irregular, uint32_t bootBeLit, bool switchOn) {
+    if (c.pick != HdmiPick::OtherLink || c.conn < 0 || (unsigned)c.conn >= t.count || !route_b(t.port[c.conn])) return RouteB::NotPicked;
+    if (!exchangeOn || exchangePort != 0u || t.count == 0 || t.port[0].kind != Kind::DP || t.port[0].link != 0) return RouteB::NoExchange;
+    if (irregular || auxLine != 0u) return RouteB::Irregular;
+    if (bootBeLit & 2u) return RouteB::Busy;
+    if (!switchOn) return RouteB::Off;
+    return RouteB::Ok;
+}
+inline const char *route_b_name(RouteB r) {
+    switch (r) { case RouteB::Ok: return "the second display (PHY B, route B)"; case RouteB::NotPicked: return "no HDMI monitor on PHY B";
+                 case RouteB::NoExchange: return "refused: the DisplayPort main display is not on PHY A with the port exchange";
+                 case RouteB::Irregular: return "refused: this board's AUX lines differ from its transmitters";
+                 case RouteB::Busy: return "refused: the firmware left PHY B's back end on";
+                 default: return "off (NVRAM navi48-nohdmib=1, or not the RX 9060 XT desktop step: navi48-hdmib=1 turns it on)"; }
+}
+inline const char *hdmi_pick_name(HdmiPick p) {
+    switch (p) { case HdmiPick::RouteC: return "route C"; case HdmiPick::OtherLink: return "plugged on a connector no second-display path drives";
+                 case HdmiPick::MainLink: return "only on the main display's transmitter"; default: return "none plugged"; }
+}
 // The EDID key RDNA4FB publishes for this connector: DP / eDP / USB-C over AUX<ddc>, HDMI / DVI over DDC<ddc>.
 inline void edid_key(const Port &q, char *out, size_t cap) {
     if (!out || cap < 10) return;
