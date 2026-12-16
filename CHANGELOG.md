@@ -5,14 +5,19 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Not in a release yet
 
-Kernel 0.1.175 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
+Kernel 0.1.176 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
 
 - **RX 9060 XT, HDMI monitor on the first HDMI port (PHY B) beside a DisplayPort monitor (#15).** The Sapphire RX 9060 XT has
   DisplayPort on PHY A and HDMI on PHY B and PHY C; only the PHY C port could be the second display. The PHY B port is now driven
-  as the second display too (1920x1080@60, its other rates are not listed yet), on by default with the RX 9060 XT desktop step;
+  as the second display too, on by default with the RX 9060 XT desktop step;
   `sudo nvram navi48-nohdmib=1` turns it off. A tester's card ran every hardware step of it; the last build reads the monitor's
   EDID over PHY B's own DDC line (1). `Navi48,HdmiB` / `Navi48,HdmiSecond` say what was decided, and the hot-plug census counts
   DisplayPort and HDMI monitors by the card's own connector table.
+- **RX 9060 XT, refresh rates and resolutions of the HDMI monitor on PHY B (#15, 0.1.176).** The monitor now lists its own
+  rates from its EDID (the HDMI row adopts the PHY B display as it does on PHY C), without a switch; `sudo nvram
+  navi48-nohdmibrates=1` = 1920x1080@60 only. Its larger sizes (a 4K monitor's 3840x2160) are listed only when the card's
+  CPU-visible VRAM window is 1 GiB (OpenCore `Booter -> Quirks -> ResizeAppleGpuBars = 10`): with 256 MiB a 4K main display
+  alone fills it. Not run on a card yet.
 - **RX 9070 / 9070 XT, HDMI monitor beside a main display that is not the qualified 4K one (#27).** The HDMI connector (PHY D)
   was never used beside such a "foreign" main display. It is now brought up as the second display (1920x1080@60) with the
   same switch as a second DisplayPort display beside it (`navi48-foreign2`, on unless 0); the main display keeps its firmware

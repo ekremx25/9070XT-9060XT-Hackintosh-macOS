@@ -784,10 +784,11 @@ void Navi48Bringup::nativeBoot() {
 	// OWN sizes. Decided here, before `disp2c-plane` allocates the plane's two buffers: with the rates switch they are sized for 3840 x 2400, the bring-up
 	// stays the typed 1920x1080@60. NVRAM navi48-nohdmisizes=1 = off (0.1.117's table).
 	if (hdmic) {
-		const bool rates = !hdmicB && nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn, off = nb_nvram_u32("navi48-nohdmisizes") == 1u;
+		// (issue #15) route B lists the monitor's rates and sizes by itself (its own switch navi48-nohdmibrates=1 = off); route C keeps its trial switch
+		const bool rates = hdmicB ? nb_nvram_u32("navi48-nohdmibrates") != 1u : nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn, off = nb_nvram_u32("navi48-nohdmisizes") == 1u;
 		(void)n48dcn::bind(this);
 		const bool big = n48dcn::hdmicBigPlane(rates && !off);
-		setProperty("Navi48,HdmiCSizes", !rates ? "off (the rates switch NVRAM navi48-n44hdmirates=1 is off)" : off ? "off (NVRAM navi48-nohdmisizes=1)" :
+		setProperty("Navi48,HdmiCSizes", !rates ? (hdmicB ? "off (NVRAM navi48-nohdmibrates=1)" : "off (the rates switch NVRAM navi48-n44hdmirates=1 is off)") : off ? "off (NVRAM navi48-nohdmisizes=1)" :
 		            big ? "on: buffers for 3840x2400, the monitor's other sizes are listed" : "off: the plane's geometry could not take larger buffers");
 	}
 	const size_t nSeq = hdmic ? sizeof(seqC) / sizeof(seqC[0]) : sizeof(seq) / sizeof(seq[0]);
@@ -797,12 +798,13 @@ void Navi48Bringup::nativeBoot() {
 		const bool first = i == 0;
 		if (!first) mutated = true;
 		if (hdmic && s.action == 105) {      // Before the nub exists (the aux asks its table once): the HDMI row may adopt the display (rates)
-			if (hdmicB) setProperty("Navi48,HdmiCRates", "off: the HDMI monitor is on PHY B (route B): 1920x1080@60 only in this build");      // (issue #15) the rate row is route C's
-			else if (nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn) {
+			if (hdmicB && nb_nvram_u32("navi48-nohdmibrates") == 1u) setProperty("Navi48,HdmiCRates", "off: route B (PHY B) with NVRAM navi48-nohdmibrates=1: 1920x1080@60 only");
+			else if (hdmicB || nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn) {      // (issue #15) route B: the HDMI row adopts PHY B by itself
 				(void)n48dcn::bind(this);
 				const uint32_t w = n48dcn::hdmicAdopt();
 				setProperty("Navi48,HdmiCRates", n48hdmic::why_name(w));
-				N48LOG("native-boot: HDMI on PHY C, rates (NVRAM navi48-n44hdmirates=1): %s (%u)", n48hdmic::why_name(w), w);
+				N48LOG("native-boot: HDMI on %s, rates (%s): %s (%u)", hdmicB ? "PHY B (route B)" : "PHY C", hdmicB ? "route B: on unless NVRAM navi48-nohdmibrates=1" : "NVRAM navi48-n44hdmirates=1",
+				       n48hdmic::why_name(w), w);
 			} else setProperty("Navi48,HdmiCRates", n48hdmic::why_name(n48hdmic::kOff));
 		}
 		const IOReturn kr = accelExperiment(s.action, nullptr, nullptr, nullptr, x, s.arg);

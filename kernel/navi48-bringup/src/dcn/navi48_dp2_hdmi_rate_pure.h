@@ -42,7 +42,8 @@ inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from
     Image img{};
     if (mode == 1u) { if (!boot60 || !image_matches(*boot60, t.to)) return Why::Image; img = *boot60; }
     else { img = find(tb, mode)->image; if (!image_matches(img, t.to)) return Why::Image; }
-    t.otg = t.opp = t.hubp = (uint8_t)kPipe; t.dig = t.link = route.dig; t.hpd = route.hpdSel; t.ddcLine = route.ddcLine;
+    t.otg = t.opp = t.hubp = (uint8_t)kPipe; t.dig = t.link = n48dp2h::reg_dig(route);      // the register instance (route B: the driver-side 0; the firmware ids come from the route in hdmi_plan_cmd)
+    t.hpd = route.hpdSel; t.ddcLine = route.ddcLine;
     t.encoderObjId = route.encObjFull; t.connectorObjId = route.connObjFull; t.sinkScdc = scdc; t.dp = false;
     t.extra = extra; t.nextra = extra ? nextra : 0u;
     const char *why = nullptr;

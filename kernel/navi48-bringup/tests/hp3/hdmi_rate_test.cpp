@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
         for (const char *w : { "wr(", "upd(", "send(", "hdmi_plan_cmd(" }) CHECK(count(pre, w) == 0u);
     }
     CHECK(count(hd, "if (rc != N48DR_OK && s.value != 0u) return stop(c, N48DP2_AUX, 261, 0x20u, rc, s.value);") == 1u);      // no scrambled link the sink was not told about
-    CHECK(count(ed, "n48scdc::write_plan_route(line, offset, value, &p)") == 1u && count(ed, "uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {") == 1u);
+    CHECK(count(ed, "n48scdc::write_plan_route(line, offset, value, &p, line == 1u && n48d2_mona_route() == N48D2_ROUTE_B)") == 1u && count(ed, "uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {") == 1u);
     {   const size_t base = hd.find("if (gHdmiLive && gRateMode != 1u && gRateMode != 0u) {"), off = hd.find("n48dp2h::Step s[n48dp2h::kOffSteps]; n48dp2h::off_steps(s, hr());");
         CHECK(base != std::string::npos && off != std::string::npos && base < off);      // down: base raster first
     }

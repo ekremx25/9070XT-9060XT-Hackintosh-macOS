@@ -64,6 +64,13 @@ bool dp2SlotNub() { return dp2e::slot_up(); }
 bool hdmicBigPlane(bool on) {
     dp2e::gHdmicSizes = 0u;
     if (!on) return false;
+    // (issue #15 tester, 256 MiB window) on route B the 4K buffers (2 x 35 MiB) and the bundle's 4K slots do not fit a 256 MiB CPU-visible window beside
+    // the main display (the main 4K alone filled it: scanout slot-alloc failed). Only with the window OpenCore's ResizeAppleGpuBars = 10 gives (1 GiB).
+    if (n48d2_mona_route() == N48D2_ROUTE_B && (!gDcn.dev || gDcn.dev->bar0Size < (1ull << 30))) {
+        N48LOG("HDMI-C sizes: route B: the CPU-visible VRAM window is %llu MiB (< 1024): the plane keeps its 1920x1080 buffers (OpenCore Booter ResizeAppleGpuBars = 10 gives 1 GiB)",
+               gDcn.dev ? (unsigned long long)(gDcn.dev->bar0Size >> 20) : 0ull);
+        return false;
+    }
     if (memcmp(&gD1Geom, &n48d1_geom_1080p60, sizeof gD1Geom) != 0) { N48LOG("HDMI-C sizes: instance 1's geometry is not the boot one: the plane keeps its buffers"); return false; }
     dp2e::gBaseScratch = n48d1_geom_1080p60;
     dp2e::gBaseScratch.surf.buf_bytes = (uint32_t)n48hdmic::big_bytes();
@@ -81,7 +88,7 @@ uint32_t hdmicAdopt() {
     struct Unbusy { ~Unbusy() { __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unbusy;
     vrrSuspendPipe(1u, "the HdmiC adoption");   // 0.1.149
     if (gUp || gHdmic || gHdmiLive || gLinkLive) return n48hdmic::kState;
-    const n48dp2h::Route &rc = n48dp2h::kRouteC;
+    const n48dp2h::Route &rc = n48d2_mona_route() == N48D2_ROUTE_B ? n48dp2h::kRouteB : n48dp2h::kRouteC;      // (issue #15) route B: PHY B through the exchange
     const uint32_t otg = rd(abs2(kOtgControl)), be = rd(rc.beEnCntl);
     if (!dp2PlaneActive() || (otg & 0x10001u) != 0x10001u || be == 0xffffffffu || !(be & N48D2_BE_ENABLE_MASK)) {
         N48LOG("HDMI-C rates: not adopted: plane %u, OTG1_CONTROL 0x%08x, DIG2 back end 0x%08x", dp2PlaneActive() ? 1u : 0u, otg, be);
@@ -120,12 +127,12 @@ uint32_t hdmicAdopt() {
                tb->m[i].t.pixelClockKHz, tb->m[i].t.hTotal(), tb->m[i].t.vTotal());
     if (!n48hdmic::table_ok(tb->n, gDownSizes != 0u)) { IOFree(tb, sizeof(n48dp2r::Table)); return n48hdmic::kTable; }      // One rate + the smaller sizes is a table
     // the commit: state only (the picture is the boot path's; mode 1 = its raster, its image is read from the registers before the first change)
-    gHdmiRoute = &n48dp2h::kRouteC;
+    gHdmiRoute = &rc;
     gModes = *tb; IOFree(tb, sizeof(n48dp2r::Table));
     gRateMode = 1u; gHdmiMode = n48dp2h::kDviMode; gHdmiScdc = scdc; gHdmiLimitKhz = limit;
     gSinkMask = n48dp2m::kMaskAll; gDrawSizes = 0u; gDrawSize = 0u; gSizes = 0u; gHdmiSizes = cap ? 1u : 0u;      // The HDMI row's size change on route C
     gHdmiAllowed = 1u; gHdmiLive = 1u;
     __atomic_store_n(&gHdmic, 1u, __ATOMIC_RELEASE);
-    N48LOG("HDMI-C rates: ADOPTED: the HDMI row drives %s at mode 1 (1920x1080@60, DVI); %u rate(s) for macOS, smaller drawing sizes %s", n48dp2h::kRouteC.name, gModes.n, gDownSizes ? "listed" : "off");
+    N48LOG("HDMI-C rates: ADOPTED: the HDMI row drives %s at mode 1 (1920x1080@60, DVI); %u rate(s) for macOS, smaller drawing sizes %s", rc.name, gModes.n, gDownSizes ? "listed" : "off");
     return n48hdmic::kOk;
 }

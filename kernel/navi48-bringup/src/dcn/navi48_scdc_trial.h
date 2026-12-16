@@ -16,7 +16,8 @@ enum class Result { Ok, Refused, Io, RestoredAfterFailure, RestoreFailed };
 inline uint32_t write_plan(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p);
 // The same one write for the HDMI ROUTE's DDC line (3 = UNIPHY_D, 2 = UNIPHY_C on an RX 9060 XT). The plan holds no line (the transfer
 // takes it), so this is the line-3 plan after the line check; every other caller keeps "line 3 only".
-inline uint32_t write_plan_route(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p) { return (line == 2u || line == 3u) ? write_plan(3u, offset, value, p) : N48DR_BAD_ARG; }
+// allowLine1: (issue #15) line 1 as well, for route B (the HDMI connector on PHY B of the Sapphire RX 9060 XT); the caller passes it only while route B drives it.
+inline uint32_t write_plan_route(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p, bool allowLine1 = false) { return (line == 2u || line == 3u || (allowLine1 && line == 1u)) ? write_plan(3u, offset, value, p) : N48DR_BAD_ARG; }
 inline uint32_t write_plan(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p) {
     if (!p) return N48DR_BAD_ARG;
     for (unsigned i=0;i<sizeof(*p);++i) reinterpret_cast<uint8_t *>(p)[i]=0;

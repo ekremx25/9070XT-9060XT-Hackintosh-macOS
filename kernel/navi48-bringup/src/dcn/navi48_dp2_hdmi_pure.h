@@ -33,13 +33,33 @@ struct Route {
     uint16_t encObjFull, connObjFull;      // the AtomBIOS object ids (ModeSet::Target)
     uint32_t symclkEnable, symclkFeValue, feCntl, clockPattern, hdmiControl, beCntl, beFeBit, feClkCntl, feEnCntl, streamMapper, linkValue, fifoCtrl0, beEnCntl;
     const char *name;
+    // (issue #15) the DIG / link instance the REGISTER writes use, when it differs from the firmware's `dig` / `phy`: route B on the Sapphire RX 9060 XT
+    // writes the driver-side instance 0 (DIG0 / link 0 / SYMCLKA), which the port exchange turns into the hardware's instance 1, while the firmware
+    // commands name the hardware's PHY B / DIGB / PLL1. 0xff = the same as `dig` (routes C and D, bit for bit as before).
+    uint8_t regDig = 0xffu;
 };
+constexpr uint8_t reg_dig(const Route &r) { return r.regDig == 0xffu ? r.dig : r.regDig; }
 constexpr Route kRouteD = { kPhy, kHpdSel, (uint8_t)kHpdByte, kDig, kPll, kConnObj, kEncObj, kCrtc, 3u, 0x2220u, 0x340cu,
     N48D2_SYMCLKD_CLOCK_ENABLE, N48D2_SYMCLKD_FE_VALUE, N48D2_DIG3_FE_CNTL, N48D2_DIG3_CLOCK_PATTERN, N48D2_DIG3_HDMI_CONTROL, N48D2_DIG3_BE_CNTL, N48D2_BE_FE3_BIT,
     N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG3_FE_EN_CNTL, N48D2_DIG3_STREAM_MAPPER, N48D2_LINK_UNIPHY_D, N48D2_DIG3_FIFO_CTRL0, N48D2_DIG3_BE_EN_CNTL, "UNIPHY_D / DIG3 / DDC3" };
 constexpr Route kRouteC = { 2u, 3u, 2u, 2u, 0x16u, 0x0Cu, 0x20u, kCrtc, 2u, 0x2120u, 0x330cu,
     N48D2_SYMCLKC_CLOCK_ENABLE, N48D2_SYMCLKC_FE_VALUE, N48D2_DIG2_FE_CNTL, N48D2_DIG2_CLOCK_PATTERN, N48D2_DIG2_HDMI_CONTROL, N48D2_DIG2_BE_CNTL, N48D2_BE_FE2_BIT,
     N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_STREAM_MAPPER, N48D2_LINK_UNIPHY_C, N48D2_DIG2_FIFO_CTRL0, N48D2_DIG2_BE_EN_CNTL, "UNIPHY_C / DIG2 / DDC2" };
+// (issue #15) route B: the HDMI connector on PHY B of the Sapphire RX 9060 XT (AtomBIOS connector 1: conn 0x320c, enc 0x221e, ddc 1, hpd 2), driven by
+// instance 1 through the port exchange (1 <-> 0 on port 0). Firmware fields = the hardware's (phy 1, DIGB, PLL 0x15, encoder object byte 0x1E, as the
+// proven templates 16 / 18 / 20 of navi48_dmubcmd.h); register fields = the driver-side instance 0 (navi48_disp2.h n48d1b_build_connect).
+// hpdByte 0: the engine reads DC_GPIO_HPD_Y through the exchange, which swaps bytes 1 <-> 0 (n48port::value): the hardware's pin 2 (byte 1) is the
+// driver-side byte 0; hpdSel 2 goes to the firmware untranslated (the hardware's pin, as template 18).
+constexpr Route kRouteB = { 1u, 2u, 0u, 1u, 0x15u, 0x0Cu, 0x1Eu, kCrtc, 1u, 0x221eu, 0x320cu,
+    N48D2_SYMCLKA_CLOCK_ENABLE, (N48D2_LINK_UNIPHY_A << 8) | N48D2_SYMCLK_FE_EN_MASK, N48D2_DIG0_FE_CNTL, N48D2_DIG0_CLOCK_PATTERN, N48D2_DIG0_HDMI_CONTROL,
+    N48D2_DIG0_BE_CNTL, N48D2_BE_FE0_BIT, N48D2_DIG0_FE_CLK_CNTL, N48D2_DIG0_FE_EN_CNTL, N48D2_DIG0_STREAM_MAPPER, N48D2_LINK_UNIPHY_A, N48D2_DIG0_FIFO_CTRL0,
+    N48D2_DIG0_BE_EN_CNTL, "UNIPHY_B / DIG0 (exchanged) / DDC1", 0u };
+constexpr bool route_b_ok(const Route &r) {
+    return r.phy == 1u && r.dig == 1u && r.pll == 0x15u && r.hpdSel == 2u && r.hpdByte == 0u && r.ddcLine == 1u && r.crtc == 1u && reg_dig(r) == 0u &&
+           r.linkValue == 0u && r.beFeBit == (0x100u << reg_dig(r)) && r.symclkFeValue == N48D2_SYMCLK_FE_EN_MASK &&
+           (r.encObjFull & 0xffu) == r.encObj && (r.connObjFull & 0xffu) == r.connObj;
+}
+static_assert(route_b_ok(kRouteB), "HDMI route B");
 constexpr bool route_ok(const Route &r) {
     return r.phy < 4u && r.dig == r.phy && r.hpdSel == r.hpdByte + 1u && r.pll == 0x14u + r.phy && r.crtc == 1u && (r.ddcLine == 2u || r.ddcLine == 3u) &&
            (r.encObjFull & 0xffu) == r.encObj && (r.connObjFull & 0xffu) == r.connObj && r.linkValue == r.phy && r.beFeBit == (0x100u << r.dig) &&

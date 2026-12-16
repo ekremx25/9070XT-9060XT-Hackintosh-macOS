@@ -94,6 +94,7 @@ TESTS=(
   "tests/hp2/hdmic_sizes_test.cpp|DISPLAY"
   "tests/hp2/hdmi_route_test.cpp|DISPLAY"
   "tests/hp2/hdmib_route_test.cpp|"
+  "tests/hp2/hdmib_rates_test.cpp|DISPLAY"
   "tests/hp1/observe_test.cpp|"
   "tests/hp2/hdmi_test.cpp|"
   "tests/hp1/idle_test.cpp|DISPLAY"

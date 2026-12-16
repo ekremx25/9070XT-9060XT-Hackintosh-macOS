@@ -64,7 +64,8 @@ bool hdmiEdidMatchesBase(const uint8_t *base) {
 // hp2 (live hot-plug, stage P3 / H1): the HDMI monitor's EDID NOW, for the second-display slot's HDMI row (dcn/navi48_dp2_hdmi.inc). The same bounded DC_I2C
 // transport, lease and DDC single-flight flag as the boot read; no latch, no once-guard, nothing published here. Returns N48DR_OK with *len = 128 or 256.
 uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {      // Line = the HDMI route's DDC line
-    if (!out || !len || (line != 2u && line != 3u)) return N48DR_BAD_ARG;
+    const bool line1 = line == 1u && n48d2_mona_route() == N48D2_ROUTE_B;      // (issue #15) route B's DDC line 1, only while instance 1 drives PHY B
+    if (!out || !len || (line != 2u && line != 3u && !line1)) return N48DR_BAD_ARG;
     *len = 0u;
     for (unsigned i=0; i<256u; ++i) out[i]=0u;
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE)) return N48DR_NO_DEVICE;
@@ -79,7 +80,7 @@ uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) { 
         n48hdmilease::Admission admission(gHdmiLease, true, true);
         if (admission && !__atomic_exchange_n(&gDdcBusy,1u,__ATOMIC_ACQ_REL)) {
             DdcKextEnv env;
-            n48he::acquire(env,*c,line);
+            n48he::acquire(env,*c,line,line1);
             ++gDdcSeq;
             __atomic_store_n(&gDdcBusy,0u,__ATOMIC_RELEASE);
             rc = N48DR_OK;
@@ -98,7 +99,7 @@ uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) { 
 uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {      // Line = the HDMI route's DDC line
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE)) return N48DR_NO_DEVICE;
     n48dr_plan p;
-    if (n48scdc::write_plan_route(line, offset, value, &p) != N48DR_OK) return N48DR_BAD_ARG;
+    if (n48scdc::write_plan_route(line, offset, value, &p, line == 1u && n48d2_mona_route() == N48D2_ROUTE_B) != N48DR_OK) return N48DR_BAD_ARG;      // (issue #15) line 1 on route B
     uint32_t rc = N48DR_BUSY;
     n48hdmilease::Admission admission(gHdmiLease, true, true);
     if (admission && !__atomic_exchange_n(&gDdcBusy,1u,__ATOMIC_ACQ_REL)) {
