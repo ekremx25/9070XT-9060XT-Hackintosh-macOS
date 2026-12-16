@@ -29,12 +29,12 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.1
+## Current release — 0.10.2
 
-Download **RDNA4-macOS-0.10.1.dmg** and **SHA256SUMS-0.10.1.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.1)
+Download **RDNA4-macOS-0.10.2.dmg** and **SHA256SUMS-0.10.2.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.2)
 
-0.10.1 adds Macintosh dynamic wallpaper GPU access and increases the shader job deadline to 120 seconds. It retains the 0.10.0 driver binaries; the validation below describes that base release.
+0.10.2 fixes iPhone Simulator Metal device discovery by admitting the CoreSimulator service and its GPU helpers at their standard paths. Liquid Glass rendering and button interaction were verified on RX 9070 XT with Xcode 26.5 / iOS 26.5. It retains the 0.10.1 wallpaper and shader deadline fixes and the 0.10.0 driver binaries; the broader validation below describes that base release.
 
 - Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
 - DisplayPort recovery, shutdown/DPMS, WebGPU/MSAA, IOSurface readback, compute dependencies, memory allocation and video-session fixes from #17–#23.

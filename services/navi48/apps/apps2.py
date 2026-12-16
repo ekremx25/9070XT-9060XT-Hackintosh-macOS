@@ -364,7 +364,8 @@ TEAM_RE = r'[A-Za-z0-9]{1,32}'
 SEED_NAMES = frozenset(('Chess', 'Maps', 'Photo Booth', 'Preview', 'QuickTime Player', 'System Information', 'system_profiler', 'Terminal',
                         'VTDecoderXPCService', 'VTEncoderXPCService', 'Geekbench 7', 'geekbench7', 'geekbench_avx2', 'geekbench_aarch64',
                         'heaven_x64.macos', 'browser_x64.macos', 'PhoneCam', 'com.apple.WebKit.GPU', 'WallpaperAerialsExtension',
-                        'WallpaperMacintoshExtension'))
+                        'WallpaperMacintoshExtension', 'Simulator', 'com.apple.CoreSimulator.CoreSimulatorService',
+                        'SimMetalHost', 'SimRenderServer', 'SimStreamProcessorService'))
 SYSTEM_SPOTS = ('/System/Applications/%s.app', '/System/Applications/Utilities/%s.app', '/System/Library/CoreServices/%s.app',
                 '/System/Library/CoreServices/Applications/%s.app', '/usr/bin/%s', '/usr/sbin/%s', '/usr/libexec/%s', '/bin/%s', '/sbin/%s')
 

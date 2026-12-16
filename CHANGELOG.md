@@ -3,6 +3,16 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.2 (2026-12-16)
+
+- Admit the standard Xcode Simulator app and four CoreSimulator GPU services through exact executable paths. The main
+  CoreSimulator service must discover the host GPU before it enables iOS Metal; SimMetalHost then handles the iOS Metal calls.
+- Keep these names in the protected seed set so they are never admitted by name alone. No developer test apps are shipped.
+- Verified on RX 9070 XT with Xcode 26.5 / iOS 26.5 x86_64: iOS Metal device discovery, Radeon backend, Liquid Glass capsule
+  and glass button rendering, and OFF/ON button interaction. Other versions and workloads remain outside this focused test.
+- Only two service files change from 0.10.1; driver binaries and previous wallpaper/shader deadline fixes are retained.
+  Restart after Update so CoreSimulator refreshes its host GPU capability. The separate issue #15 trial is not included.
+
 ## 0.10.1 (2026-12-16)
 
 - Allow the Macintosh dynamic wallpaper system extension to use the GPU; confirmed on the developer's RX 9070 XT.

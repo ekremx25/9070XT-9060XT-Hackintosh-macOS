@@ -28,3 +28,16 @@ com.apple.WebKit.GPU
 WallpaperAerialsExtension
 # The Macintosh dynamic wallpaper renders with Metal in its own system extension.
 WallpaperMacintoshExtension
+# Xcode's nested Simulator app and CoreSimulator helpers are outside the normal app discovery roots.
+# CoreSimulatorService must see the host GPU before it evaluates hostHasMetalGPU; SimMetalHost then serves iOS Metal calls.
+# Pin the standard installation's exact executables as well as their names. No developer test apps are included.
+Simulator
+/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator
+com.apple.CoreSimulator.CoreSimulatorService
+/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/XPCServices/com.apple.CoreSimulator.CoreSimulatorService.xpc/Contents/MacOS/com.apple.CoreSimulator.CoreSimulatorService
+SimMetalHost
+/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimRenderingServices.simdeviceio/Contents/XPCServices/SimMetalHost.xpc/Contents/MacOS/SimMetalHost
+SimRenderServer
+/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimRenderingServices.simdeviceio/Contents/XPCServices/SimRenderServer.xpc/Contents/MacOS/SimRenderServer
+SimStreamProcessorService
+/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimStreamProcessorServices.simdeviceio/Contents/XPCServices/SimStreamProcessorService.xpc/Contents/MacOS/SimStreamProcessorService

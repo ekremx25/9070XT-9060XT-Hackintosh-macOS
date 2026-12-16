@@ -29,12 +29,12 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.1
+## Güncel sürüm — 0.10.2
 
-Sürüm sayfasından **RDNA4-macOS-0.10.1.dmg** ve **SHA256SUMS-0.10.1.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.1)
+Sürüm sayfasından **RDNA4-macOS-0.10.2.dmg** ve **SHA256SUMS-0.10.2.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.2)
 
-0.10.1, Macintosh dinamik duvar kâğıdına GPU erişimi ekler ve shader iş süresini 120 saniyeye çıkarır. 0.10.0 sürücü ikililerini korur; aşağıdaki doğrulama o taban sürüme aittir.
+0.10.2, ana CoreSimulator servisine ve GPU yardımcılarına standart tam yollarından erişim tanıyarak iPhone Simulator Metal aygıtı sorununu düzeltir. Liquid Glass çizimi ve düğme etkileşimi RX 9070 XT, Xcode 26.5 / iOS 26.5 ile doğrulandı. 0.10.1 duvar kâğıdı ve shader süresi düzeltmeleri ile 0.10.0 sürücü ikilileri korunur; aşağıdaki geniş doğrulama o tabana aittir.
 
 - Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
 - #17–#23'ten DisplayPort kurtarma, kapanış/DPMS, WebGPU/MSAA, IOSurface okuma, compute bağımlılıkları, bellek ayırma ve video oturumu düzeltmeleri.

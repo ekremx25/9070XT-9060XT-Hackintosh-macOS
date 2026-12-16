@@ -555,6 +555,22 @@ class Identity(unittest.TestCase):
         with open(os.path.join(SERVICES, 'apps', 'allow.txt')) as f:
             self.assertEqual(set(apps2.parse_names(f.read())), set(apps2.SEED_NAMES))
 
+    def test_simulator_helpers_have_exact_paths_without_name_only_admission(self):
+        with open(os.path.join(SERVICES, 'apps', 'allow.txt')) as f:
+            text = f.read()
+        paths = apps2.parse_paths(text)
+        names = ['Simulator', 'com.apple.CoreSimulator.CoreSimulatorService',
+                 'SimMetalHost', 'SimRenderServer', 'SimStreamProcessorService']
+        self.assertEqual(len(paths), len(names))
+        for name in names:
+            self.assertEqual(len([p for p in paths if p.endswith('/Contents/MacOS/' + name)]), 1, name)
+        # A machine with no Xcode must not admit a same-named program by name alone.
+        self.assertEqual(apps2.pins_for([], names, [], lambda n: False)[0], [])
+        for mode in ('on', 'strict'):
+            pins, report = apps2.pins_for([], names, paths, lambda n: False, mode=mode)
+            self.assertEqual(pins, [('P', p) for p in paths])
+            self.assertEqual(report['name_only'], [])
+
     def test_push_fills_then_commits(self):
         k = KernelModel()
         keys = apps2.ident_keys([('T', 'EQHXZ8M8AV'), ('P', '/Applications/RyzenStatus.app'), ('T', 'EQHXZ8M8AV')])
