@@ -85,7 +85,9 @@ static bool run60(IOService&s,amdgpu::BringupContext&ctx,const uint8_t*data,size
   uint32_t token=0,gen=0;uint64_t cap=0;
   const auto c=n48dcn::vcn50DisplayAcquire(token,gen,cap);
   if(c!=Code::Ok){
-   amdgpu::vcn60Defer(n48vcn60::AdmissionRefused,uint32_t(c));amdgpu::vcn60Evidence(g50Evidence);
+   // Preserve the exact display admission check in the published VCNRuntime
+   // diagnostic. The user-visible reason is already recorded in `reason`.
+   amdgpu::vcn60Defer(n48vcn60::AdmissionRefused,n48dcn::vcn50RefuseInfo());amdgpu::vcn60Evidence(g50Evidence);
    g50Evidence.layout=n48vcn55::Pipe1Dp165;g50Evidence.event=10;g50Evidence.reason=uint32_t(c);
    n48vcn50::publish(s,g50Evidence);amdgpu::vcn60Released();return finish(c);
   }

@@ -256,7 +256,7 @@ void publish(IOService&s,const Evidence&e){
  // Preserve the HDMI165 history record byte for byte. Unknown baselines are
  // reported as zero, never substituted with the old DID25 qualification.
 // VCN57-BEGIN
- if(e.layout==n48vcn55::Pipe1Dp165){
+ if(n48vcn55::pipe1(static_cast<n48vcn55::Layout>(e.layout))){
   const auto used=strlen(line);
   if(used<sizeof line)snprintf(line+used,sizeof line-used,
    " entry_DID=%u held_DID=%u DCF_receipt=%llu landing=%s",
@@ -271,7 +271,7 @@ void publish(IOService&s,const Evidence&e){
  }
 // VCN56-END
 // VCN60-BEGIN
- if(e.layout==n48vcn55::Pipe1Dp165){
+ if(n48vcn55::pipe1(static_cast<n48vcn55::Layout>(e.layout))){
   const auto used=strlen(line);if(used<sizeof line)snprintf(line+used,sizeof line-used,
    " v60_pred=%u:%s raw=%08x last=%u:%08x strict=%u:%08x rechecks=%u outcome=%u",
    e.predicate60,n48vcn60::name(e.predicate60),e.raw60,e.lastPredicate60,e.lastRaw60,

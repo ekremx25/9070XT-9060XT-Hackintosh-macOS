@@ -140,6 +140,12 @@ int main() {
 
         CHECK(n48vcn56::steadyDid(n48vcn55::OneDisplay) == 24u && n48vcn56::powerCycleProven(n48vcn55::OneDisplay));
         CHECK(n48vcn56::steadyDid(n48vcn55::Pipe1Dp165) == 24u && n48vcn56::powerCycleProven(n48vcn55::Pipe1Dp165));
+        CHECK(n48vcn55::qualified(n48vcn55::Pipe1Hdmi) && n48vcn55::owners(n48vcn55::Pipe1Hdmi) == 11u &&
+              n48vcn56::steadyDid(n48vcn55::Pipe1Hdmi) == 24u);
+        CHECK(n48vcn55::hdmiRouteRegisters(0x30000u, 3u, 0x10201u, 1u, 1u, 1u, 3u));
+        CHECK(!n48vcn55::hdmiRouteRegisters(0x30010u, 3u, 0x10201u, 1u, 1u, 1u, 3u));
+        CHECK(!n48vcn55::hdmiRouteRegisters(0x30000u, 2u, 0x10201u, 1u, 1u, 1u, 3u));
+        CHECK(!n48vcn55::hdmiRouteRegisters(0x30000u, 3u, 0x10201u, 1u, 0u, 1u, 3u));
 
         const uint32_t ownerMasks[] = { 9u, 11u };
         for (uint32_t owners : ownerMasks) {

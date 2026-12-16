@@ -127,14 +127,16 @@ bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
  C60(!__atomic_load_n(&gDp2Resizing,__ATOMIC_ACQUIRE),SecondaryResizing,gDp2Resizing);
  C60(!(__atomic_load_n(&dp2e::gLiveSeq,__ATOMIC_ACQUIRE)&1u),SecondaryLiveSeq,dp2e::gLiveSeq);
  C60(dp2e::gUp,SecondaryUp,dp2e::gUp);
- C60(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()),SecondaryLinkLive,dp2e::gLinkLive|(gV55LinkDown?2u:0u));   // v6
+ C60(gV55Layout==n48vcn55::Pipe1Hdmi?vcn55HdmiRouteHeld():
+  (dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown())),SecondaryLinkLive,
+  dp2e::gLinkLive|(gV55LinkDown?2u:0u)|(dp2e::gHdmiLive?4u:0u));
  C60(dp2e::gRateMode!=0u,SecondaryRateMode,dp2e::gRateMode);   // Any verified mode
  return true;
 #undef C60
 }
 bool vcn60RegistersHeld(uint32_t reference,n48vcn60::Failure&f){
  using namespace n48vcn60;
- if(!check(gV55Layout==n48vcn55::Pipe1Dp165,Layout,uint32_t(gV55Layout),f))return false;
+ if(!check(n48vcn55::pipe1(gV55Layout),Layout,uint32_t(gV55Layout),f))return false;
  const auto a=gDcn.seg[1],b=gDcn.seg[2];
  // DET_SIZE_CURRENT (12:8) is the stable hardware allocation. The low five
  // bits are the request, not the live size. Plane shadow/pending words, raster
@@ -143,6 +145,9 @@ bool vcn60RegistersHeld(uint32_t reference,n48vcn60::Failure&f){
  const uint32_t sizes[]={7u,3u,0u,7u};
  for(unsigned i=0;i<4;++i){const auto raw=dcn_rreg(&gDcn,b+offsets[i]);
   if(!check(raw!=UINT32_MAX&&(raw&0x1f00u)==(sizes[i]<<8),Id(Det0+i),raw,f))return false;}
+ if(gV55Layout==n48vcn55::Pipe1Hdmi)return check(vcn55HdmiRouteHeld(),Pipe1DtoRatio,
+  dcn_rreg(&gDcn,a+0x84u),f)&&check((dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==gV55P1Vstartup,
+  PixelPhase,dcn_rreg(&gDcn,b+0x1c05u),f);
  if(!check(n48vcn55::pipe1Dto(gV55Dto1,reference),Pipe1DtoRatio,gV55Dto1,f))return false;
  const auto phase=dcn_rreg(&gDcn,a+0x85u),modulo=dcn_rreg(&gDcn,a+0x86u);
  return check(phase==gV55P1Phase,PixelPhase,phase,f)&&check(modulo==720000000u,PixelModulo,modulo,f);   // The captured mode's clock

@@ -61,7 +61,7 @@ static bool vcn50Read(void*,uint32_t a,uint32_t*out){
 static bool vcn55Plan(const n48shared::Snapshot&s){
  const auto l=static_cast<n48vcn55::Layout>(n48dcn::vcn55Layout());const auto&p=gSharedClock.binding.plan;
  if(l==n48vcn55::Hdmi165)return true;
- return (l==n48vcn55::Pipe1Dp165||l==n48vcn55::OneDisplay)&&p.ownerMask==n48vcn55::owners(l)&&
+ return (n48vcn55::pipe1(l)||l==n48vcn55::OneDisplay)&&p.ownerMask==n48vcn55::owners(l)&&
   p.mainMask==9u&&p.noSecondary&&p.hdmiMask==0u&&!p.requiredKHz[1]&&!p.requiredKHz[2]&&
   s.enabledMask==n48vcn55::enabled(l)&&n48dcn::vcn55RegistersHeld(s.clock.dppKhz);
 }
@@ -70,10 +70,10 @@ static bool vcn55Plan(const n48shared::Snapshot&s){
 static uint32_t gV57EntryDid=0,gV57LandedDid=0;
 static bool vcn57Dp(){
  const auto l=n48dcn::vcn55Layout();
- return n48vcn50::mode2()&&(l==n48vcn55::Pipe1Dp165||l==n48vcn55::OneDisplay);
+ return n48vcn50::mode2()&&(n48vcn55::pipe1(static_cast<n48vcn55::Layout>(l))||l==n48vcn55::OneDisplay);
 }
 void vcn57Evidence(n48vcn50::Evidence&e){
- if(e.layout!=n48vcn55::Pipe1Dp165&&e.layout!=n48vcn55::OneDisplay)return;
+ if(!n48vcn55::pipe1(static_cast<n48vcn55::Layout>(e.layout))&&e.layout!=n48vcn55::OneDisplay)return;
  e.entryDid57=__atomic_load_n(&gV57EntryDid,__ATOMIC_ACQUIRE);
  e.landedDid57=__atomic_load_n(&gV57LandedDid,__ATOMIC_ACQUIRE);
  e.heldDid57=n48vcn57::did(gSharedClock.control.held_dcf57());

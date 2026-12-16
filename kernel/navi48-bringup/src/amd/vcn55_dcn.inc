@@ -29,6 +29,9 @@ uint32_t vcn55ParkedBits(){
 // call that follows a display change waits for this (vcn_service_runtime.inc yieldWait), at most 8 s after the release.
 bool vcn55Pipe1Settled(){
  if(!dpSecondPipe1())return true;
+ if(__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE))return
+  dpOneDisplay()&&dp2e::gUp&&!dp2e::gLinkLive&&dp2e::gRateMode&&gSX[1].acquired&&
+  !gSX[1].restoring&&!gSX[1].wantRestore&&!gDp2RateBusy&&!gDp2Resizing&&!(dp2e::gLiveSeq&1u);
  const uint32_t b=vcn55ParkedBits();
  if(!b)return true;
  // v6: no op, no HDMI row, dp2 up at mode 4; then presented by macOS (live or link down: the live checks) or parked.
@@ -85,7 +88,20 @@ static n48vcn55::Layout vcn55CurrentLayout(){
  // The pixel clock of the mode the dp2 engine is scanning with these totals (0 = no verified mode / unknown raster)
  const uint32_t mode1=__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE);
  const uint64_t pix1=(h1&&v1&&mode1)?n48dp2r::pix_hz_for_raster(dp2e::gModes,mode1,h1,v1):0ull;
- return n48vcn55::layout(dpOneDisplay(),dpSecondPipe1(),h1,v1,h2,v2,pix1);
+ const auto l=n48vcn55::layout(dpOneDisplay(),dpSecondPipe1(),h1,v1,h2,v2,pix1);
+ return l==n48vcn55::Pipe1Dp165&&__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE)?n48vcn55::Pipe1Hdmi:l;
+}
+// The HDMI row runs OTG1 from its PHY PLL. Stale DP DTO phase/modulo words are
+// deliberately not used as evidence for this route.
+static bool vcn55HdmiRouteHeld(){
+ if(!dp2e::gHdmiLive||dp2e::gLinkLive||!dp2e::gUp||!dp2e::gRateMode)return false;
+ const auto a=gDcn.seg[1];
+ const uint32_t rate=dcn_rreg(&gDcn,a+0x84u);
+ const uint32_t pll=dcn_rreg(&gDcn,N48D2_OTG1_PHYPLL_PIXEL_RATE_CNTL);
+ const uint32_t otg=dcn_rreg(&gDcn,N48D2_OTG1_CONTROL);
+ const auto&r=dp2e::hr();
+ const uint32_t fe=dcn_rreg(&gDcn,r.feEnCntl),fifo=dcn_rreg(&gDcn,r.fifoCtrl0),be=dcn_rreg(&gDcn,r.beEnCntl);
+ return n48vcn55::hdmiRouteRegisters(rate,pll,otg,fe,fifo,be,r.phy);
 }
 static bool vcn55MainOwner(uint32_t token){
  const auto&c=gDp160ClockConnection;auto&t=gDp160Trial;
@@ -137,6 +153,9 @@ static bool vcn55VariantOwned(uint32_t t){
    gV55MutationToken==__atomic_load_n(&gV55SecondaryToken,__ATOMIC_ACQUIRE)&&vcn55PresentationIdentity();   // v4
   return dpOneDisplay()&&dpSecondPipe1()&&vcn55Pipe1Metadata()&&!dp2e::gBusy&&
    !gDp2RateBusy&&!gDp2Resizing&&!(dp2e::gLiveSeq&1u)&&dp2e::gUp&&(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()))&&dp2e::gRateMode!=0u;   // v6; 0.0.998: any verified mode
+ case n48vcn55::Pipe1Hdmi:
+  return dpOneDisplay()&&dpSecondPipe1()&&vcn55Pipe1Metadata()&&!dp2e::gBusy&&
+   !gDp2RateBusy&&!gDp2Resizing&&!(dp2e::gLiveSeq&1u)&&vcn55HdmiRouteHeld();
  case n48vcn55::OneDisplay:
   return dpOneDisplay()&&!dpSecondPipe1()&&!gV55MutationToken&&!vcn55Pipe1Retained()&&
    !dp2e::gUp&&!gSX[1].acquired&&!gSX[2].acquired&&vcn55PresentationIdentity();
@@ -145,7 +164,7 @@ static bool vcn55VariantOwned(uint32_t t){
 }
 bool vcn55RegistersHeld(uint32_t reference){
 // VCN60-BEGIN
- if(amdgpu::vcn60Active()&&n48vcn50::window()&&gV55Layout==n48vcn55::Pipe1Dp165){n48vcn60::Failure f{};const bool ok=vcn60RegistersHeld(reference,f);
+ if(amdgpu::vcn60Active()&&n48vcn50::window()&&n48vcn55::pipe1(gV55Layout)){n48vcn60::Failure f{};const bool ok=vcn60RegistersHeld(reference,f);
   if(!ok)amdgpu::vcn60Defer(f.id,f.raw);return ok;}
 // VCN60-END
  if(vcn55CurrentLayout()!=gV55Layout)return false;
@@ -184,10 +203,11 @@ bool vcn55RegistersHeld(uint32_t reference){
     (dcn_rreg(&gDcn,d->regVmid)&0xfu)!=0u||(dcn_rreg(&gDcn,d->regSurfControl)&3u)!=0u||
     (dcn_rreg(&gDcn,d->regFlipControl)&2u)!=0u)return false;
  const auto a=gDcn.seg[1];
- return vcn55Pipe1Metadata()&&n48vcn55::pipe1Dto(gV55Dto1,reference)&&
-  dcn_rreg(&gDcn,a+0x9au)==gV55Dto1&&
+ return vcn55Pipe1Metadata()&&
+  (gV55Layout==n48vcn55::Pipe1Hdmi?vcn55HdmiRouteHeld():
+   (n48vcn55::pipe1Dto(gV55Dto1,reference)&&dcn_rreg(&gDcn,a+0x9au)==gV55Dto1&&
+    dcn_rreg(&gDcn,a+0x85u)==gV55P1Phase&&dcn_rreg(&gDcn,a+0x86u)==720000000u))&&
   (dcn_rreg(&gDcn,b+0x4bcu)&0x1f1fu)==0x303u&&
-  dcn_rreg(&gDcn,a+0x85u)==gV55P1Phase&&dcn_rreg(&gDcn,a+0x86u)==720000000u&&
   (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==gV55P1Vstartup;
 }
 static void vcn55Drop(){
@@ -202,12 +222,14 @@ static bool vcn55Capture(uint32_t token){
  if(gV55Layout==n48vcn55::Hdmi165)return true;
  if(!vcn55PresentationIdentity()){__atomic_store_n(&gV55CaptureStep,2u,__ATOMIC_RELEASE);return false;}
  gV55PresentationEpoch=gDp160ClockConnection.producer.epoch;gV55PresentationRequest=gDp160ClockConnection.producer.request;
- if(gV55Layout==n48vcn55::Pipe1Dp165){
+ if(n48vcn55::pipe1(gV55Layout)){
   gV55Parked=false;gV55LinkDown=false;
   if(!gSXLock[1]||dp2e::gBusy||gDp2RateBusy||gDp2Resizing||(dp2e::gLiveSeq&1u)){__atomic_store_n(&gV55CaptureStep,3u,__ATOMIC_RELEASE);return false;}
   const bool parked=vcn55Pipe1Parked();   // v4
   const bool linkDown=!parked&&vcn55Pipe1LinkDown();   // v6
-  if(!parked&&!linkDown&&(!dp2e::gUp||!dp2e::gLinkLive||dp2e::gRateMode==0u)){__atomic_store_n(&gV55CaptureStep,4u,__ATOMIC_RELEASE);return false;}
+  if(!parked&&!linkDown&&
+     (gV55Layout==n48vcn55::Pipe1Hdmi?!vcn55HdmiRouteHeld():
+      (!dp2e::gUp||!dp2e::gLinkLive||dp2e::gRateMode==0u))){__atomic_store_n(&gV55CaptureStep,4u,__ATOMIC_RELEASE);return false;}
   gV55MutationToken=gV55Pipe1Mutators.begin();if(!gV55MutationToken){__atomic_store_n(&gV55CaptureStep,5u,__ATOMIC_RELEASE);return false;}
   // Nonblocking admission: an in-progress register/return/restore refuses.
   // The operation can be tried later; no sleep or borrowed scan lock.
@@ -230,9 +252,10 @@ static bool vcn55Capture(uint32_t token){
   {uint32_t h=0,v=0;const bool r=vcn55Raster(1,h,v);
    const uint64_t pix=r&&h&&v?n48dp2r::pix_hz_for_raster(dp2e::gModes,dp2e::gRateMode,h,v):0ull;
    const uint32_t phase=dcn_rreg(&gDcn,gDcn.seg[1]+0x85u),vs=dcn_rreg(&gDcn,gDcn.seg[2]+0x1c05u);
-   modeOk=pix&&pix<=n48vcn55::kPipe1ProvenHz&&phase==uint32_t(pix)&&vs!=UINT32_MAX&&
-    (!(h==2080u&&v==1136u)||(phase==389880000u&&(vs&0x3ffu)==55u));
-   if(modeOk){gV55P1Phase=phase;gV55P1Vstartup=vs&0x3ffu;gV55P1Hz=uint32_t((pix+uint64_t(h)*v/2u)/(uint64_t(h)*v));}}
+   modeOk=pix&&pix<=n48vcn55::kPipe1ProvenHz&&vs!=UINT32_MAX&&
+    (gV55Layout==n48vcn55::Pipe1Hdmi?vcn55HdmiRouteHeld():phase==uint32_t(pix))&&
+    (!(h==2080u&&v==1136u)||(pix==389880000u&&(vs&0x3ffu)==55u));
+   if(modeOk){gV55P1Phase=uint32_t(pix);gV55P1Vstartup=vs&0x3ffu;gV55P1Hz=uint32_t((pix+uint64_t(h)*v/2u)/(uint64_t(h)*v));}}
   IOLockUnlock(gSXLock[1]);if(!settled){__atomic_store_n(&gV55CaptureStep,7u,__ATOMIC_RELEASE);return false;}
   if(!modeOk){__atomic_store_n(&gV55CaptureStep,8u,__ATOMIC_RELEASE);return false;}   // Pipe 1 does not scan a mode the dp2 engine vouches for
   gV55Parked=parked;gV55LinkDown=linkDown;   // v6

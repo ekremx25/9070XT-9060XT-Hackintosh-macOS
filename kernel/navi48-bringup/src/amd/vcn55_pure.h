@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 namespace n48vcn55 {
-enum Layout : uint32_t { Unknown, Hdmi165, Pipe1Dp165, OneDisplay, Hdmi60 };
+enum Layout : uint32_t { Unknown, Hdmi165, Pipe1Dp165, OneDisplay, Hdmi60, Pipe1Hdmi };
 // The second DisplayPort display (pipe 1) qualifies at ANY mode of the dp2 engine's table, not only 1920x1080 @ 165 Hz
 // (raster 2080 x 1136): `pix1` = the pixel clock in Hz of the mode the engine says is scanning this raster (0 = it knows none).
 // The bound is the proven mode's clock: a slower pipe 1 asks less of DCFCLK during the VCN window than the 165 Hz one the bracket
@@ -14,12 +14,13 @@ constexpr Layout layout(bool noHdmi,bool pipe1,uint32_t h1,uint32_t v1,uint32_t 
                  (!h1&&!v1?OneDisplay:Unknown)) :
         pipe1||h1||v1 ? Unknown : h2==2080&&v2==1136 ? Hdmi165 : h2==2200&&v2==1125 ? Hdmi60 : Unknown;
 }
-constexpr bool qualified(Layout l){return l==Hdmi165||l==Pipe1Dp165||l==OneDisplay;}
-constexpr uint32_t pipe(Layout l){return l==Pipe1Dp165?1u:l==Hdmi165?2u:UINT32_MAX;}
-constexpr uint32_t owners(Layout l){return l==Pipe1Dp165?11u:l==OneDisplay?9u:15u;}
-constexpr uint32_t enabled(Layout l){return l==Pipe1Dp165?11u:l==OneDisplay?9u:13u;}
+constexpr bool pipe1(Layout l){return l==Pipe1Dp165||l==Pipe1Hdmi;}
+constexpr bool qualified(Layout l){return l==Hdmi165||pipe1(l)||l==OneDisplay;}
+constexpr uint32_t pipe(Layout l){return pipe1(l)?1u:l==Hdmi165?2u:UINT32_MAX;}
+constexpr uint32_t owners(Layout l){return pipe1(l)?11u:l==OneDisplay?9u:15u;}
+constexpr uint32_t enabled(Layout l){return pipe1(l)?11u:l==OneDisplay?9u:13u;}
 inline const char*name(Layout l){switch(l){case Hdmi165:return "HDMI165";case Pipe1Dp165:return "pipe-1-DP165";   // the name is kept (logs, tools); since 0.0.998 = any qualified pipe-1 DP mode
- case OneDisplay:return "one-display";case Hdmi60:return "HDMI60-closed";default:return "unknown-closed";}}
+ case Pipe1Hdmi:return "pipe-1-HDMI";case OneDisplay:return "one-display";case Hdmi60:return "HDMI60-closed";default:return "unknown-closed";}}
 inline bool frames(uint32_t delta,uint32_t us,uint32_t hz){
  return us>=250000&&us<=1000000&&uint64_t(delta)*1000000+2000000>=uint64_t(us)*hz&&
   uint64_t(delta)*1000000<=uint64_t(us)*hz+2000000;
@@ -29,6 +30,13 @@ inline bool frames(uint32_t delta,uint32_t us,uint32_t hz){
 // 0.1.174: Tier 2 (navi48-dp4k=2) holds DPPCLK/DISPCLK at 750000 (DID 24), 782608 (DID 23), or 818181 kHz (DID 22, PMFW 1-step round-up).
 constexpr bool dppDidOk(uint32_t raw,bool tier2=false){
  return raw==24u||raw==25u||(tier2&&(raw==22u||raw==23u));
+}
+// OTG1 uses the PHY PLL for HDMI. Never treat the retained DP DTO words as
+// proof that the HDMI encoder still owns the live scan.
+constexpr bool hdmiRouteRegisters(uint32_t rate,uint32_t pll,uint32_t otg,
+                                   uint32_t fe,uint32_t fifo,uint32_t be,uint32_t expectedPll){
+ return rate!=UINT32_MAX&&(rate&0x1010u)==0u&&pll==expectedPll&&
+  (otg&0x10001u)==0x10001u&&(fe&1u)&&(fifo&1u)&&(be&1u);
 }
 constexpr bool legacyMainTiming(uint32_t liveHz,bool allowPairRates,uint32_t&eh,uint32_t&ev,uint32_t&es){
  eh=liveHz==160u?3935u:(liveHz==144u||liveHz==120u)?3999u:0u;
