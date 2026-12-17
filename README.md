@@ -38,14 +38,14 @@ Download **RDNA4-macOS-0.10.3.dmg** and **SHA256SUMS-0.10.3.txt** from the relea
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-0.10.3 combines the tester-confirmed HDMI second-display and refresh-rate fixes (#15, #27) with HDMI video decode on the developer's RX 9070 XT. Kernel 0.1.182 and Metal 298 are included. 0.10.2 fixed iPhone Simulator Metal device discovery by admitting the CoreSimulator service and its GPU helpers at their standard paths. Liquid Glass rendering and button interaction were verified on RX 9070 XT with Xcode 26.5 / iOS 26.5. It retains the 0.10.1 wallpaper and shader deadline fixes and the 0.10.0 driver binaries; the broader validation below describes that base release.
+0.10.3 combines the tester-confirmed HDMI second-display and refresh-rate fixes (#15, #27) with HDMI video decode on the developer's RX 9070 XT. Kernel 0.1.182 and Metal 298 are included. Earlier Simulator, wallpaper, and shader deadline fixes remain included.
 
-- Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
+- Kernel 0.1.182, RDNA4FB 0.0.65, Metal 298, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
 - DisplayPort recovery, shutdown/DPMS, WebGPU/MSAA, IOSurface readback, compute dependencies, memory allocation and video-session fixes from #17–#23.
 - Atomic shader-cache publication and validation. The xlat12 entry file is 532 lines; its largest implementation part is 771 lines.
 - On the RX 9070 XT, 85/85 Metal GPU tests, Safari WebGPU compute and PNG readback passed. The release source tree passed all four CI jobs through #25.
 
-The DMG retains the tested RADV binaries. #16's Navi44 Mesa identification change is included in source and has not been compiled into those binaries. GPU-written indirect dispatch arguments still have a ThreadsDynamic limitation. The separate issue #15 HDMI-B trial is outside 0.10.0. RX 9060 XT, sleep/wake and the new video paths have not completed this release's full hardware validation. See the release notes for the remaining video and IRQ findings.
+The DMG retains the tested RADV binaries. #16's Navi44 Mesa identification change is included in source and has not been compiled into those binaries. GPU-written indirect dispatch arguments still have a ThreadsDynamic limitation. The #15 and #27 display paths were confirmed on the testers' cards; other RX 9060 XT configurations and sleep/wake have not completed full hardware validation. See the release notes for the remaining video and IRQ findings.
 
 Earlier releases and test results are recorded in the [changelog](CHANGELOG.md).
 

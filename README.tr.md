@@ -34,14 +34,14 @@ Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen soru
 Sürüm sayfasından **RDNA4-macOS-0.10.3.dmg** ve **SHA256SUMS-0.10.3.txt** dosyalarını indirin.
 [Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.3)
 
-0.10.3; #15 ve #27 için testerların doğruladığı HDMI ikinci ekran ve yenileme hızı düzeltmelerini, geliştiricinin RX 9070 XT sisteminde doğrulanan HDMI video çözümüyle birleştirir. Kernel 0.1.182 ve Metal 298 içerir. 0.10.2, ana CoreSimulator servisine ve GPU yardımcılarına standart tam yollarından erişim tanıyarak iPhone Simulator Metal aygıtı sorununu düzeltir. Liquid Glass çizimi ve düğme etkileşimi RX 9070 XT, Xcode 26.5 / iOS 26.5 ile doğrulandı. 0.10.1 duvar kâğıdı ve shader süresi düzeltmeleri ile 0.10.0 sürücü ikilileri korunur; aşağıdaki geniş doğrulama o tabana aittir.
+0.10.3; #15 ve #27 için testerların doğruladığı HDMI ikinci ekran ve yenileme hızı düzeltmelerini, geliştiricinin RX 9070 XT sisteminde doğrulanan HDMI video çözümüyle birleştirir. Kernel 0.1.182 ve Metal 298 içerir. Önceki Simulator, duvar kâğıdı ve shader süresi düzeltmeleri de korunur.
 
-- Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
+- Kernel 0.1.182, RDNA4FB 0.0.65, Metal 298, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
 - #17–#23'ten DisplayPort kurtarma, kapanış/DPMS, WebGPU/MSAA, IOSurface okuma, compute bağımlılıkları, bellek ayırma ve video oturumu düzeltmeleri.
 - Shader önbelleğinde atomik yayımlama ve doğrulama. xlat12 ana dosyası 532 satır, en büyük uygulama parçası 771 satır.
 - RX 9070 XT'de 85/85 Metal GPU testi, Safari WebGPU hesaplaması ve PNG piksel okuması geçti. Sürümün kaynak ağacı #25 üzerinden dört CI kontrolünü de geçti.
 
-DMG, denenmiş RADV ikililerini kullanır. #16'nın Navi44 Mesa tanımlama değişikliği kaynakta bulunur ve bu ikililere henüz derlenmemiştir. GPU'nun yazdığı dolaylı dispatch argümanlarında ThreadsDynamic sınırı devam ediyor. Ayrı #15 HDMI-B denemesi 0.10.0'ın kapsamı dışında. RX 9060 XT, uyku/uyanma ve yeni video yolları bu sürümün tam donanım doğrulamasını tamamlamadı. Diğer video ve IRQ bulguları sürüm notlarında açıklanıyor.
+DMG, denenmiş RADV ikililerini kullanır. #16'nın Navi44 Mesa tanımlama değişikliği kaynakta bulunur ve bu ikililere henüz derlenmemiştir. GPU'nun yazdığı dolaylı dispatch argümanlarında ThreadsDynamic sınırı devam ediyor. #15 ve #27 ekran yolları testerların kartlarında doğrulandı; diğer RX 9060 XT yapılandırmaları ve uyku/uyanma tam donanım doğrulamasını tamamlamadı. Diğer video ve IRQ bulguları sürüm notlarında açıklanıyor.
 
 Önceki sürümler ve test sonuçları değişiklik günlüğünde kayıtlıdır. [Değişiklik günlüğü](CHANGELOG.md)
 
