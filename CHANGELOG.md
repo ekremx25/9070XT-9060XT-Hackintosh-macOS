@@ -3,7 +3,11 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
-## Not in a release yet
+## 0.10.3 (2026-12-17)
+
+The HDMI and refresh-rate fixes below are included with the HDMI video-decode admission fix. The video path had been confirmed on the developer's RX 9070 XT with both displays attached; this release rebuilds that fix together with kernel 0.1.181's display changes as kernel 0.1.182. Metal driver 298 is retained.
+
+Pink shader placeholders on first use (#28) can still appear while a new shader is translated. The same shader should use its saved cache entry on later runs; this release does not add the missing shaders to the initial cache.
 
 Kernel 0.1.181 and Metal driver 298 (issues #15 and #27; both confirmed on the testers' cards with the 0.10.2-hdmi trial builds):
 
