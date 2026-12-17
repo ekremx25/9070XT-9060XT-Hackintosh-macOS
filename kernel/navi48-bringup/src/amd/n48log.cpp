@@ -37,6 +37,10 @@ IOSimpleLock *lock() {
 }
 } // namespace
 
+static uint32_t g_quiet;   // (issue #27) open timed SMU windows: lines go to the ring only while it is not 0
+void n48_log_quiet_enter(void) { __atomic_add_fetch(&g_quiet, 1u, __ATOMIC_ACQ_REL); }
+void n48_log_quiet_leave(void) { uint32_t v = __atomic_load_n(&g_quiet, __ATOMIC_ACQUIRE); while (v && !__atomic_compare_exchange_n(&g_quiet, &v, v - 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} }
+
 void n48_logf(const char *fmt, ...)
 {
     char line[512];
@@ -54,7 +58,7 @@ void n48_logf(const char *fmt, ...)
 
     // Keep IOLog too: when the unified log does work it is still the most
     // convenient place to watch a run live.
-    IOLog("%s", line);
+    if (!__atomic_load_n(&g_quiet, __ATOMIC_ACQUIRE)) IOLog("%s", line);   // (issue #27) the ring below keeps it either way
     if (pf) clock_get_uptime(&pt2);
 
     IOSimpleLock *l = lock();

@@ -165,6 +165,7 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
     *out=gDpThermal;
     if(gDpThermalActive||gDpThermal.stopped||!dal_dp_thermal_owned(dev,token))return false;
     if(__atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread()||!gSmuDepth)return false;
+    N48LogQuiet quiet;   // (issue #27) the 100 ms window below must not wait for the verbose boot console (n48log.h)
     const uint64_t start=probe_now_us();
     // Calls made too early cause no IO and do not poison a healthy baseline.
     if(gDpThermal.samples && (start<gDpThermal.lastUs||start-gDpThermal.lastUs<n48thermal::MinSeparationUs))return false;
@@ -297,6 +298,7 @@ bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Read
     auto refuse=[&](n48tmon::Refusal r){out->refusal=static_cast<uint32_t>(r);return false;};
     if(gDpThermalActive||!dal_dp_thermal_owned(dev,token)||
        __atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread()||!gSmuDepth)return refuse(n48tmon::Refusal::Owner);
+    N48LogQuiet quiet;   // (issue #27) as in smu_dp_thermal_capture
     const uint64_t start=probe_now_us();
     n48dpmem::BootTables tables{};
     bool zeroOn=false;uint64_t fanEpoch=0;   // 886

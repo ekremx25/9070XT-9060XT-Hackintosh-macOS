@@ -39,6 +39,14 @@ uint32_t n48_log_read(uint32_t offset, void *dst, uint32_t max, uint32_t *total)
 // Drop everything. Used before a test so its output stands alone.
 void n48_log_reset(void);
 
+// (issue #27) While a timed SMU window runs, lines go to the ring only, not to IOLog: with the verbose boot (-v) every IOLog
+// draws on the boot console and took tens of ms on a 2560x1440 screen, so the thermal sample's 100 ms window ran out
+// (DP-THERMAL-WHY owns_why=1, left_us < 0) and the display clock was never raised. The ring (and so the RDNA4 Report) keeps every
+// line. Nests; any thread may log meanwhile, its lines reach IOLog again once every window has closed.
+void n48_log_quiet_enter(void);
+void n48_log_quiet_leave(void);
+struct N48LogQuiet { N48LogQuiet() { n48_log_quiet_enter(); } ~N48LogQuiet() { n48_log_quiet_leave(); } N48LogQuiet(const N48LogQuiet &) = delete; N48LogQuiet &operator=(const N48LogQuiet &) = delete; };
+
 // True once the buffer filled and began DISCARDING new lines. Tracked since the
 // log was written but never surfaced, so a truncated buffer read back as though
 // it were complete.
