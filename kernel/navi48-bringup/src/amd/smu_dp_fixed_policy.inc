@@ -34,6 +34,7 @@ void dal_dp_fixed_policy_explain(const DeviceContext&dev,uint32_t token){
 bool dal_dp_dcf750_armed(){uint32_t v=0;return PE_parse_boot_argn("navi48-dp160-dcf750",&v,sizeof(v))&&v==1;}
 bool dal_dp_fixed_policy_acquire(DeviceContext&dev,uint32_t token,n48fixed::State*out,uint64_t end){
  if(!out)return false;*out={};
+ N48LogQuiet quiet;   // (issue #27, 0.1.181) the 200 ms pin budget must not wait for the verbose boot console (n48log.h)
  DpClockOperation operation(token);if(!operation.held)return false;
  *out=gDpFixedPolicy;
  SmuSeq sequence;

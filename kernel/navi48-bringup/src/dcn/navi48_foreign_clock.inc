@@ -73,7 +73,9 @@ uint32_t foreignClockRun(bool second,char*text,uint32_t cap){
  if(__atomic_exchange_n(&gFclkRan,1u,__ATOMIC_ACQ_REL))return 1;
  if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)||__atomic_load_n(&gDpLtRan,__ATOMIC_ACQUIRE)||__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE))return 1;
  gFclkIO.second=second;
- const bool ok=gFclkSeq.run();
+ bool ok;
+ { ::amdgpu::N48LogQuiet quiet;   // (issue #27, 0.1.181) the run's firmware steps keep 100-200 ms budgets: with -v each IOLog line drew on the
+   ok=gFclkSeq.run(); }             // boot console (two monitors: ~30 ms a line) and the DCF pin ran out of time (fault 6). The ring keeps every line.
  const auto&r=gFclkSeq.receipt();
  if(text&&cap)snprintf(text,cap,"%s at %s (first %s): disp/dpp %u/%u -> %u/%u kHz, dcf %u kHz, replies %u/%u, %u message(s), floor attempted %u",
   n48fclk::result_name(r.result),n48fclk::phase_name(r.phase),n48fclk::phase_name(r.first),r.before.dispKhz,r.before.dppKhz,r.after.dispKhz,r.after.dppKhz,
