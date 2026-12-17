@@ -25,7 +25,7 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 | Card | Status |
 |---|---|
 | RX 9070 / RX 9070 XT (Navi 48) | RX 9070 XT validated on the developer's machine; board-specific reports below |
-| RX 9060 XT (Navi 44) | Experimental; testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
+| RX 9060 XT (Navi 44) | Testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
