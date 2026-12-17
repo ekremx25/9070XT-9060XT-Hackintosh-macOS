@@ -48,7 +48,7 @@ DMG 保留经过测试的 RADV 二进制文件。#16 的 Navi44 Mesa 识别修�
 ## 安装要求
 
 - 使用 OpenCore 的 PC，安装 AMD Radeon RX 9070、RX 9070 XT 或 RX 9060 XT。
-- macOS 26 Tahoe；已记录的测试系统使用 26.7.2 和 26.7.3。
+- macOS 26 Tahoe；已记录的测试系统使用 26.7.2、26.7.3 和 26.7.4。
 - 约 2 GB 可用磁盘空间、管理员账户，以及 U 盘中的可用 EFI 备份。
 - OpenCore 的 `Misc -> Security -> Vault` 设置为 `Optional`，`csr-active-config` 设置为 `03000000`。
 

@@ -52,7 +52,7 @@ Earlier releases and test results are recorded in the [changelog](CHANGELOG.md).
 ## Requirements
 
 - An OpenCore PC with an AMD Radeon RX 9070, RX 9070 XT or RX 9060 XT.
-- macOS 26 Tahoe. The recorded test systems use 26.7.2 and 26.7.3.
+- macOS 26 Tahoe. The recorded test systems use 26.7.2, 26.7.3 and 26.7.4.
 - About 2 GB of free disk space, an administrator account and a working EFI backup on a USB stick.
 - OpenCore `Misc -> Security -> Vault` set to `Optional` and `csr-active-config` set to `03000000`.
 

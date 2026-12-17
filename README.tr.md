@@ -48,7 +48,7 @@ DMG, denenmiş RADV ikililerini kullanır. #16'nın Navi44 Mesa tanımlama deği
 ## Gereksinimler
 
 - AMD Radeon RX 9070, RX 9070 XT ya da RX 9060 XT takılı, OpenCore kullanan bir PC.
-- macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2 ve 26.7.3 kullanır.
+- macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2, 26.7.3 ve 26.7.4 kullanır.
 - Yaklaşık 2 GB boş disk alanı, yönetici hesabı ve USB bellekte çalışan EFI klasörünüzün yedeği.
 - OpenCore'da `Misc -> Security -> Vault` için `Optional`, `csr-active-config` için `03000000` değeri.
 
