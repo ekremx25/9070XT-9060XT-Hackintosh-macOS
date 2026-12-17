@@ -2,6 +2,19 @@
 
 [← Back to the README](../README.md)
 
+## GitHub release assets checklist
+
+Before publishing a new GitHub release, attach and verify all four downloads:
+
+- `RDNA4-macOS-<version>.dmg` — the driver installer.
+- `SHA256SUMS-<version>.txt` — the driver DMG checksum; record the optional utilities' SHA-256 values in this file or the release notes.
+- `Adobe-AMD-Fix-<version>.dmg` — the optional Ryzen/Adobe utility.
+- `RDNA4-Control-<version>.dmg` — the optional control app.
+
+Use the latest verified utility builds; their version numbers need not match the driver version. If a utility has no new build, carry forward its verified DMG from the previous release. Check the asset list on the published release page after saving, and compare each uploaded file with its recorded checksum. These utilities are separate downloads, not part of the driver DMG.
+
+For `v0.10.2`, the carried-forward files are `Adobe-AMD-Fix-1.2.dmg` (`d0e75e398f5017b3f77df15b83e979d783b9e9cf091917e6e2c828890fae97bb`) and `RDNA4-Control-1.2.3.dmg` (`cc10fc47b5f2dd5868de26d6c6a5bb8d570c5e3ff90fa77ea5f77a8b845ba8df`).
+
 ## What is in the DMG
 
 `RDNA4-macOS-<version>.dmg` holds three apps (Install, Report, Uninstall), `READ FIRST.txt`, `README.txt`, `LICENSES` and `Tools`.
