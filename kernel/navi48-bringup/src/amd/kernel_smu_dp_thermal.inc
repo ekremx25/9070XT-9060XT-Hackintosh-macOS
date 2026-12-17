@@ -99,7 +99,7 @@ static void smu_dp_thermal_trace_failure(const DpThermalCapture&capture){
     auto&r=gDpThermalTrace;
     r.returnUs=probe_now_us();r.serialEnd=smu_traffic_serial();
     n48smutrace::capture(io,r,gDpThermalRaw);
-    SMU_LOG("DP-THERMAL-TRACE v1 seq=%u stage=%u msg=%x param=%x sent=%u rc=%x rc_known=%u export=%u poison_ok=%u mc=%llx request_us=%llu return_us=%llu serial=%llu/%llu",
+    SMU_LOG("DP-THERMAL-TRACE v1 seq=%u stage=%u msg=%x param=%x sent=%u rc=%x rc_known=%u export=%u poison_ok=%u mc=%llx request_us=%llu return_us=%llu traffic=%llu/%llu",
         r.sequence,static_cast<uint32_t>(r.stage),r.requestedMsg,r.requestedParam,r.sent,r.rc,r.rcKnown,r.exportSent,r.poisonVerified,
         (unsigned long long)r.mc,(unsigned long long)r.requestUs,(unsigned long long)r.returnUs,
         (unsigned long long)r.serialStart,(unsigned long long)r.serialEnd);
@@ -201,8 +201,9 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
         smu_dp_thermal_trace_failure(capture);
         // (issue #27 diagnostics) ONE short line: the stage, the first false term of the capture's ownership (owns(): 1 time, 2 sequence owner, 3 the DP owner
         // (dal_dp_thermal_owned_why below it), 4 DPM tables, 5/6 metrics generation, 7 SMU offline, 8 clock policy, 9 probe owner, 10-16 the driver-table slot),
-        // the last message's rc / sent and the traffic serial against the trace's start.
-        SMU_LOG("DP-THERMAL-WHY seq=%u stage=%u owns_why=%u dal_why=%u msg=0x%x rc=0x%x sent=%u serial=%llu start=%llu left_us=%lld",
+        // the last message's rc / sent and the traffic counter against the trace's start. (The word "serial" stays out of these lines: RDNA4 Report deletes every
+        // line holding it, which hid them from the first hdmi3 report.)
+        SMU_LOG("DP-THERMAL-WHY seq=%u stage=%u owns_why=%u dal_why=%u msg=0x%x rc=0x%x sent=%u traffic=%llu start=%llu left_us=%lld",
             trace.sequence,static_cast<uint32_t>(trace.stage),capture.why(),dal_dp_thermal_owned_why(dev,token),trace.requestedMsg,trace.rc,trace.sent,
             (unsigned long long)smu_traffic_serial(),(unsigned long long)trace.serialStart,(long long)capture.end-(long long)probe_now_us());
         // E3: only for the metrics export itself, and only after it was sent.
