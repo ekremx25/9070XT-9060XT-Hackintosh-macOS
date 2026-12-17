@@ -25,6 +25,7 @@ struct MainRates {
     uint8_t bpc[n48mainrates::kMaxRows + 1u] = {};   // per rate id: the depth its stream runs at
 };
 MainRates gMain;
+uint32_t gMainPipe2Hdmi = 0u;                        // (issue #27) the boot HDMI stage lit pipe 2 at 1920x1080@60 beside the foreign main display
 uint32_t gMainLower = 1u;                            // A rate that fits the link only at 8 bpc is listed (NVRAM navi48-mainnodepth=1 = 0)
 volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
 thread_call_t gMainCall = nullptr;
@@ -59,7 +60,14 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
         s[1] = n48dml_stream{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 1u, 0u, 0u, 8u, 2u };
         n = 2u;
     }
-    c = n48dml_clocks{ gMain.dispKhz, { gMain.dppKhz, n == 2u ? n48dp2r::kPipe1DppKhz : gMain.dppKhz } };
+    // (issue #27) the boot HDMI stage's monitor on pipe 2 beside a foreign main display: always the 1080p60 raster (VIC 16), and its DPPCLK2 DTO
+    // is the full rate (0x00ff00ff, navi48_disp2.h), so its pipe runs at the card's DPP clock. The rate change itself writes pipe 0 only.
+    const bool pipe2 = n == 1u && __atomic_load_n(&gMainPipe2Hdmi, __ATOMIC_ACQUIRE) != 0u;
+    if (pipe2) {
+        s[1] = n48dml_stream{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 1u, 0u, 0u, 8u, 2u };
+        n = 2u;
+    }
+    c = n48dml_clocks{ gMain.dispKhz, { gMain.dppKhz, n == 2u ? (pipe2 ? gMain.dppKhz : n48dp2r::kPipe1DppKhz) : gMain.dppKhz } };
     n48dml_out *o = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
     if (!o) return false;
     const n48dml_mem mem = { dp2e::dml_alloc, dp2e::dml_release };
@@ -530,6 +538,7 @@ void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
     }
     __atomic_store_n(&gMainS3Hold, 0u, __ATOMIC_RELEASE);
 }
+void mainRatesSetPipe2Hdmi(bool on) { __atomic_store_n(&gMainPipe2Hdmi, on ? 1u : 0u, __ATOMIC_RELEASE); }      // (issue #27) before mainRatesInit
 void mainRatesSetLower(bool on) { __atomic_store_n(&gMainLower, on ? 1u : 0u, __ATOMIC_RELEASE); }      // Before mainRatesInit
 void mainRatesClose() {
     __atomic_store_n(&gMainClosing, 1u, __ATOMIC_RELEASE);

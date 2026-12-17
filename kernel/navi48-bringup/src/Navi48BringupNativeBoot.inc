@@ -1152,8 +1152,11 @@ void Navi48Bringup::nativeBoot() {
 	const bool mainRates = nb_nvram_u32("navi48-nomainrates") != 1u || nb_nvram_u32("navi48-mainrates") == 1u;
 	if (foreign && !mainRates) setProperty("Navi48,MainRates", "off (NVRAM navi48-nomainrates=1)");
 	if (foreign && mainRates && mainHdmi) setProperty("Navi48,MainRates", "off: the main display is an HDMI monitor (its firmware mode stays; the rate list drives a DisplayPort link)");
-	if (foreign && mainRates && !mainHdmi && hdmi) setProperty("Navi48,MainRates", "off: an HDMI second display beside the foreign main display (issue #27): the main display keeps its firmware mode");
-	if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !(foreign && hdmi) && pci) {      // (global monitor modes) the foreign monitor's own rates (Navi48MainRates.h); issue #27: not beside the HDMI stage
+	// (issue #27) beside the boot HDMI stage (pipe 2, 1920x1080@60) the main display lists its rates too: the model runs both displays and the rate change
+	// writes pipe 0 only. NVRAM navi48-nohdmimainrates=1 = the main display keeps its firmware mode, as in 0.1.175 to 0.1.179.
+	const bool hdmiMainOff = foreign && hdmi && nb_nvram_u32("navi48-nohdmimainrates") == 1u;
+	if (foreign && mainRates && !mainHdmi && hdmiMainOff) setProperty("Navi48,MainRates", "off: an HDMI second display beside the foreign main display with NVRAM navi48-nohdmimainrates=1");
+	if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !hdmiMainOff && pci) {      // (global monitor modes) the foreign monitor's own rates (Navi48MainRates.h)
 		uint8_t *ed = (uint8_t *)IOMalloc(1024);
 		if (ed) {
 			// The COMPLETE EDID (RDNA4FB 0.0.48 "<key>-Full"). The base block alone has the monitor's first timings only: a monitor whose
@@ -1174,6 +1177,8 @@ void Navi48Bringup::nativeBoot() {
 			N48LOG("native-boot: main display EDID: %u byte(s) (%u extension block(s) announced, base block %u byte(s))%s", n, n >= 128u ? ed[126] : 0u, baseLen,
 			       (n >= 128u && ed[126] != 0u && n < 256u) ? "; the extension was not published: only the base block's timings can be listed" : "");
 			n48dcn::mainRatesSetLower(nb_nvram_u32("navi48-mainnodepth") != 1u);      // Rates the link carries only at 8 bpc (NVRAM navi48-mainnodepth=1 = not listed)
+			n48dcn::mainRatesSetPipe2Hdmi(foreign && hdmi);      // (issue #27) the HDMI stage's 1080p60 monitor on pipe 2 enters the model
+			if (foreign && hdmi) N48LOG("native-boot: main display rates beside the HDMI stage (pipe 2, 1920x1080@60): both displays in the model (NVRAM navi48-nohdmimainrates=1 = off)");
 			(void)n48dcn::bind(this);   // The display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
 			uint32_t dp4kRc = 1u;
 			if (n48dcn::dp4kLevel() >= 1u && third == 0u && !dp2 && !hdmic) {

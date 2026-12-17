@@ -53,7 +53,10 @@ int main(int argc, char **argv) {
         const std::string src = argv[1], nb = slurp(src + "/Navi48BringupNativeBoot.inc"), nub = slurp(src + "/Navi48DisplayNub.cpp");
         CHECK(count(nb, "n48role::hdmi_stage_allowed(foreign, foreignSecond,") == 1u);
         CHECK(count(nb, "hdmiPlug && (!foreign || foreignHdmi);") == 1u && count(nb, "hdmiPlug && !foreign;") == 0u);
-        CHECK(count(nb, "!(foreign && hdmi) && pci") == 1u);                // no main rate list beside the HDMI stage (that pair was never run)
+        // 0.1.180 (issue #27): the main rate list runs beside the HDMI stage too, with the pipe-2 monitor in the model; NVRAM navi48-nohdmimainrates=1 = off
+        CHECK(count(nb, "!(foreign && hdmi) && pci") == 0u && count(nb, "&& !hdmiMainOff && pci)") == 1u);
+        CHECK(count(nb, "const bool hdmiMainOff = foreign && hdmi && nb_nvram_u32(\"navi48-nohdmimainrates\") == 1u;") == 1u);
+        CHECK(count(nb, "n48dcn::mainRatesSetPipe2Hdmi(foreign && hdmi);") == 1u);
         CHECK(count(nub, "n48fb::one_block_clear(edid, es)") == 1u);
         CHECK(nub.find("n48fb::one_block_clear(edid, es)") > nub.find("es = n48dcn::fbEdid(edidLine, edid);") &&
               nub.find("n48fb::one_block_clear(edid, es)") < nub.find("d.block1Sum = n48disp_edid_sum_ok(edid + 128)"));      // cleared after the read, before the checks

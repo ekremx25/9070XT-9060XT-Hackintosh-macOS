@@ -428,6 +428,7 @@ void dp2HotplugStart();              // Declared here for single-display boot ar
 void dp2HotplugPause(bool paused);   // Declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // (global monitor modes, Navi48MainRates.h) the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
+void mainRatesSetPipe2Hdmi(bool on);   // (issue #27) the HDMI stage's monitor on pipe 2 (1920x1080@60, beside a foreign main display) enters the model; before mainRatesInit
 void mainRatesSetLower(bool on);      // A rate the link carries only at 8 bpc is listed and its change lowers the stream's depth (default on); before mainRatesInit
 void mainRatesClose();
 bool mainRateBusy();

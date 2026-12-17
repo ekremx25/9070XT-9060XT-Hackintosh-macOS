@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
         const size_t fn = at("void Navi48Bringup::nativeBoot()"), res = at("auto resolveMainHdmi = [&]()", fn), setv = at("amdgpu::gMainHdmiDdc = line;", res);
         const size_t wait1 = at("resolveAux(); resolveMainHdmi(); if (!(ready =", res), wait2 = at("resolveAux(); resolveMainHdmi(); if ((fb =", res);
         const size_t cls = at("mainKind = n48role::classify(ed, n, mainInfo)", fn), knd = at("mainKind = n48mainhdmi::kind(mainKind, mainHdmi);", fn), dec = at("n48role::decide(switchOn, mainKind", fn);
-        const size_t accel = at("OSKextLoadKextWithIdentifier(\"com.navi48.accelprobe\")", fn), rates = at("if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !(foreign && hdmi) && pci)", fn);      // (issue #27) not beside the HDMI stage
+        const size_t accel = at("OSKextLoadKextWithIdentifier(\"com.navi48.accelprobe\")", fn), rates = at("if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !hdmiMainOff && pci)", fn);      // (issue #27) not beside the HDMI stage
         const size_t arm = at("else if (mainHdmi) { }", rates), bootArm = at("n48dcn::dpWantBootArm(", rates);
         EXPECT(fn != std::string::npos && res != std::string::npos && setv != std::string::npos && wait1 != std::string::npos && wait2 != std::string::npos);
         EXPECT(res < setv && setv < wait1 && wait1 < wait2);                       // resolved before either wait for the EDID

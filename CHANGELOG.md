@@ -5,7 +5,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Not in a release yet
 
-Kernel 0.1.179 and Metal driver 298 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
+Kernel 0.1.180 and Metal driver 298 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
 
 - **RX 9060 XT, HDMI monitor on the first HDMI port (PHY B) beside a DisplayPort monitor (#15).** The Sapphire RX 9060 XT has
   DisplayPort on PHY A and HDMI on PHY B and PHY C; only the PHY C port could be the second display. The PHY B port is now driven
@@ -34,6 +34,11 @@ Kernel 0.1.179 and Metal driver 298 (trial builds for issues #15 and #27; result
   arguments every driver log line was also drawn on the boot console (tens of ms each at 2560x1440), so the window ran
   out (`DP-THERMAL-WHY owns_why=1`), the clock stayed at 272 MHz and only 60 Hz was listed. Inside that window the
   lines now go to the driver's own log only (they still reach RDNA4 Report). Not run on a card yet.
+- **RX 9070 XT, 100-165 Hz on the non-reference main monitor with an HDMI monitor connected too (#27, 0.1.180).** Beside the
+  HDMI second display the main monitor's rate list was not built at all (that pair had never run), so only 60 Hz was listed
+  with both monitors on. The list now runs there as well: the display model checks every rate with the HDMI monitor's 1080p60
+  picture on its own pipe beside it (2560x1440 up to 165 Hz fits at the 750 MHz display clock), and a rate change still writes
+  only the main monitor's pipe. NVRAM `navi48-nohdmimainrates=1` turns it off. Not run on a card yet.
 - Diagnostics (#27): why the display clock step beside a non-reference main display stops (`DP-THERMAL-WHY`), and the first 64
   changes of the surface table per boot. (0.1.178: the thermal trace lines no longer contain the word RDNA4 Report filters out.)
 - The main display's rate list logs every timing of its size it did not list, and why (`Navi48,MainRatesUnlisted`).
