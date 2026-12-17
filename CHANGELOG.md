@@ -5,7 +5,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Not in a release yet
 
-Kernel 0.1.181 and Metal driver 298 (trial builds for issues #15 and #27; results via RDNA4 Report, please):
+Kernel 0.1.181 and Metal driver 298 (issues #15 and #27; both confirmed on the testers' cards with the 0.10.2-hdmi trial builds):
 
 - **RX 9060 XT, HDMI monitor on the first HDMI port (PHY B) beside a DisplayPort monitor (#15).** The Sapphire RX 9060 XT has
   DisplayPort on PHY A and HDMI on PHY B and PHY C; only the PHY C port could be the second display. The PHY B port is now driven
@@ -17,7 +17,7 @@ Kernel 0.1.181 and Metal driver 298 (trial builds for issues #15 and #27; result
   rates from its EDID (the HDMI row adopts the PHY B display as it does on PHY C), without a switch; `sudo nvram
   navi48-nohdmibrates=1` = 1920x1080@60 only. Its larger sizes (a 4K monitor's 3840x2160) are listed only when the card's
   CPU-visible VRAM window is 1 GiB (OpenCore `Booter -> Quirks -> ResizeAppleGpuBars = 10`): with 256 MiB a 4K main display
-  alone fills it. Not run on a card yet.
+  alone fills it. Confirmed: 120 Hz and 240 Hz on a tester's HDMI monitor, kept after a restart.
 - **RX 9070 / 9070 XT, HDMI monitor beside a main display that is not the qualified 4K one (#27).** The HDMI connector (PHY D)
   was never used beside such a "foreign" main display. It is now brought up as the second display (1920x1080@60) with the
   same switch as a second DisplayPort display beside it (`navi48-foreign2`, on unless 0); the main display keeps its firmware
@@ -28,21 +28,22 @@ Kernel 0.1.181 and Metal driver 298 (trial builds for issues #15 and #27; result
   alternated between its own desktop and the main desktop, downsized. The Metal driver's size rule let a surface larger than the
   monitor (same shape, up to twice the width) into its picture; for an HDMI-class monitor it now takes only the HiDPI drawing
   sizes the kernel publishes for that monitor (none below 2560 wide). The surfaces each monitor shows are logged every 10 s, and
-  a refused one with its size. Not run on a card yet.
+  a refused one with its size. Confirmed: the HDMI monitor shows only its own desktop, no flicker.
 - **RX 9070 XT, 100-165 Hz on a non-reference main monitor with the verbose boot (#27, 0.1.179).** The step that raises the
   display clock beside such a monitor reads the card's temperature first, inside a 100 ms window. With `-v` in the boot
   arguments every driver log line was also drawn on the boot console (tens of ms each at 2560x1440), so the window ran
   out (`DP-THERMAL-WHY owns_why=1`), the clock stayed at 272 MHz and only 60 Hz was listed. Inside that window the
-  lines now go to the driver's own log only (they still reach RDNA4 Report). Not run on a card yet.
+  lines now go to the driver's own log only (they still reach RDNA4 Report). Confirmed: 60-165 Hz listed, 165 Hz set.
 - **RX 9070 XT, 100-165 Hz on the non-reference main monitor with an HDMI monitor connected too (#27, 0.1.180).** Beside the
   HDMI second display the main monitor's rate list was not built at all (that pair had never run), so only 60 Hz was listed
   with both monitors on. The list now runs there as well: the display model checks every rate with the HDMI monitor's 1080p60
   picture on its own pipe beside it (2560x1440 up to 165 Hz fits at the 750 MHz display clock), and a rate change still writes
-  only the main monitor's pipe. NVRAM `navi48-nohdmimainrates=1` turns it off. Not run on a card yet.
+  only the main monitor's pipe. NVRAM `navi48-nohdmimainrates=1` turns it off. Confirmed together with 0.1.181 below.
 - **RX 9070 XT, the display clock step with two monitors and the verbose boot (#27, 0.1.181).** With the HDMI monitor on,
   the step that raises the display clock stopped at the display-fabric clock pin (`failed at dcf-pin`, fault 6 = out of
   time): its firmware messages have a 200 ms budget and each driver log line drawn on the `-v` boot console took about 30 ms.
-  The whole clock step now logs to the driver's own log only (still in RDNA4 Report). Not run on a card yet.
+  The whole clock step now logs to the driver's own log only (still in RDNA4 Report). Confirmed: 2560x1440 at 165 Hz with the
+  1080p HDMI monitor on, which stayed stable through the switch. 144 and 165 Hz run at 8 bpc (HBR2 x4 carries 576 MHz at 10 bpc).
 - Diagnostics (#27): why the display clock step beside a non-reference main display stops (`DP-THERMAL-WHY`), and the first 64
   changes of the surface table per boot. (0.1.178: the thermal trace lines no longer contain the word RDNA4 Report filters out.)
 - The main display's rate list logs every timing of its size it did not list, and why (`Navi48,MainRatesUnlisted`).
