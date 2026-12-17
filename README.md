@@ -29,12 +29,12 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.2
+## Current release — 0.10.3
 
-Download **RDNA4-macOS-0.10.2.dmg** and **SHA256SUMS-0.10.2.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.2)
+Download **RDNA4-macOS-0.10.3.dmg** and **SHA256SUMS-0.10.3.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.3)
 
-0.10.2 fixes iPhone Simulator Metal device discovery by admitting the CoreSimulator service and its GPU helpers at their standard paths. Liquid Glass rendering and button interaction were verified on RX 9070 XT with Xcode 26.5 / iOS 26.5. It retains the 0.10.1 wallpaper and shader deadline fixes and the 0.10.0 driver binaries; the broader validation below describes that base release.
+0.10.3 combines the tester-confirmed HDMI second-display and refresh-rate fixes (#15, #27) with HDMI video decode on the developer's RX 9070 XT. Kernel 0.1.182 and Metal 298 are included. 0.10.2 fixed iPhone Simulator Metal device discovery by admitting the CoreSimulator service and its GPU helpers at their standard paths. Liquid Glass rendering and button interaction were verified on RX 9070 XT with Xcode 26.5 / iOS 26.5. It retains the 0.10.1 wallpaper and shader deadline fixes and the 0.10.0 driver binaries; the broader validation below describes that base release.
 
 - Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
 - DisplayPort recovery, shutdown/DPMS, WebGPU/MSAA, IOSurface readback, compute dependencies, memory allocation and video-session fixes from #17–#23.
@@ -62,7 +62,9 @@ The macOS 27 port has its own release history and installation instructions. [ma
 2. Read `READ FIRST.txt` in the DMG and back up your EFI folder to a USB stick.
 3. Open **RDNA4 Install**. If macOS blocks it, use the steps in the installation guide. For an existing installation, choose **Update**.
 4. Review the changes, enter your password in macOS's dialog and restart. If macOS requests approval for RDNA4FB, allow it in **System Settings -> Privacy & Security**.
-5. After the first boot, wait about three minutes before opening applications. [First-boot details](docs/INSTALL.md#good-to-know-before-you-start)
+5. If you use a 4K monitor, set OpenCore `UEFI -> Output -> Resolution` in your EFI `config.plist` to `3840x2160`; for a 2K/1440p monitor use `2560x1440`. Back up the EFI first, and choose a resolution your monitor supports. This is the OpenCore boot display setting; set the desktop resolution and refresh rate separately in macOS System Settings -> Displays.
+6. In RDNA4 Control -> Performance, turn off **Busy boost** and uncheck **Use a floor** under GPU clock floor for normal use. A clock floor holds the GPU at a minimum frequency and raises idle power.
+7. After the first boot, wait about three minutes before opening applications. [First-boot details](docs/INSTALL.md#good-to-know-before-you-start)
 
 The installer modifies your OpenCore `config.plist`, keeps a backup and adds a recovery entry to the boot menu. Disable conflicting RDNA4 drivers or GPU patches before installing. [Installation guide](docs/INSTALL.md) · [Manual installation](installer/README-INSTALL.md#manual-install-for-experts)
 
@@ -94,7 +96,9 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 | RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | Developer's daily system; 4K 160 Hz + 1080p 165 Hz on DisplayPort; 0.10.0 GPU checks described above | 0.1.9, 0.10.0 |
 | RX 9070 XT | XFX, including a Swift | User reports of desktop with Metal and 2560×1440 at 144 Hz on DisplayPort | rc6c–rc6v, issues [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) and [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | Tester reports of desktop/Metal, DisplayPort + HDMI, HDMI alone and hardware video; Geekbench Metal results 89,469 and 97,573; a 16 GB card with a 2560×1440 DP display reported fine on 0.1.9 | rc4r–rc6x, 0.1.9 |
-| RX 9060 XT | Sapphire Nitro+ 16 GB | A user reported HDMI dark when DisplayPort was on, plus a 240 Hz ceiling on a 310 Hz monitor. A separate trial is under investigation | 0.1.9, issue [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+| RX 9060 XT | Sapphire Nitro+ 16 GB | A user reported HDMI dark when DisplayPort was on, plus a 240 Hz ceiling on a 310 Hz monitor. HDMI second display and 120/240 Hz switching confirmed by tester with hdmi trials; 310 Hz was not confirmed | 0.1.9, issue [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+
+| RX 9070 XT | Sapphire PURE 16 GB | Tester confirmed HDMI second display and 2560×1440 at 165 Hz on DisplayPort with a 1080p HDMI display connected (#27) | 0.10.2-hdmi7 |
 
 ## Documentation
 

@@ -29,12 +29,12 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.2
+## Güncel sürüm — 0.10.3
 
-Sürüm sayfasından **RDNA4-macOS-0.10.2.dmg** ve **SHA256SUMS-0.10.2.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.2)
+Sürüm sayfasından **RDNA4-macOS-0.10.3.dmg** ve **SHA256SUMS-0.10.3.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.3)
 
-0.10.2, ana CoreSimulator servisine ve GPU yardımcılarına standart tam yollarından erişim tanıyarak iPhone Simulator Metal aygıtı sorununu düzeltir. Liquid Glass çizimi ve düğme etkileşimi RX 9070 XT, Xcode 26.5 / iOS 26.5 ile doğrulandı. 0.10.1 duvar kâğıdı ve shader süresi düzeltmeleri ile 0.10.0 sürücü ikilileri korunur; aşağıdaki geniş doğrulama o tabana aittir.
+0.10.3; #15 ve #27 için testerların doğruladığı HDMI ikinci ekran ve yenileme hızı düzeltmelerini, geliştiricinin RX 9070 XT sisteminde doğrulanan HDMI video çözümüyle birleştirir. Kernel 0.1.182 ve Metal 298 içerir. 0.10.2, ana CoreSimulator servisine ve GPU yardımcılarına standart tam yollarından erişim tanıyarak iPhone Simulator Metal aygıtı sorununu düzeltir. Liquid Glass çizimi ve düğme etkileşimi RX 9070 XT, Xcode 26.5 / iOS 26.5 ile doğrulandı. 0.10.1 duvar kâğıdı ve shader süresi düzeltmeleri ile 0.10.0 sürücü ikilileri korunur; aşağıdaki geniş doğrulama o tabana aittir.
 
 - Kernel 0.1.174, RDNA4FB 0.0.65, Metal 297, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
 - #17–#23'ten DisplayPort kurtarma, kapanış/DPMS, WebGPU/MSAA, IOSurface okuma, compute bağımlılıkları, bellek ayırma ve video oturumu düzeltmeleri.
@@ -87,6 +87,10 @@ Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir. 0.10.0'ın do�
 
 HDR, VRR, fan, video ve sensör ayarları kılavuzda açıklanır. [Ayarlar](docs/SETTINGS.md)
 
+Kurulumdan sonra 4K monitör için EFI `config.plist` içindeki OpenCore `UEFI -> Output -> Resolution` değerini `3840x2160`, 2K/1440p monitör için `2560x1440` yapın. Önce EFI yedeği alın; monitörün desteklediği değeri seçin. macOS masaüstü çözünürlüğünü ve Hz değerini ayrıca Sistem Ayarları -> Ekranlar bölümünden ayarlayın.
+
+RDNA4 Control -> Performance bölümünde normal kullanım için **Busy boost** seçeneğini kapatın ve **GPU clock floor -> Use a floor** işaretini kaldırın. Frekans tabanı boşta güç tüketimini artırır.
+
 ## Çalıştırıldığı kartlar
 
 | Kart | Model | Kayıtlı kullanım | Bildirilen sürüm |
@@ -94,7 +98,9 @@ HDR, VRR, fan, video ve sensör ayarları kılavuzda açıklanır. [Ayarlar](doc
 | RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; yukarıdaki 0.10.0 GPU kontrolleri | 0.1.9, 0.10.0 |
 | RX 9070 XT | Swift dahil XFX | Metal masaüstü ve DisplayPort'ta 2560×1440 144 Hz kullanıcı bildirimleri | rc6c–rc6v, [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) ve [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | Masaüstü/Metal, DP + HDMI, yalnız HDMI ve donanımla video bildirimleri; Geekbench Metal sonuçları 89.469 ve 97.573; 16 GB kart ve 2560×1440 DP ekranla 0.1.9 sorunsuz bildirildi | rc4r–rc6x, 0.1.9 |
-| RX 9060 XT | Sapphire Nitro+ 16 GB | DP açıkken HDMI karanlık ve 310 Hz monitörde 240 Hz sınırı bildirildi; ayrı deneme inceleniyor | 0.1.9, [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+| RX 9060 XT | Sapphire Nitro+ 16 GB | DP açıkken HDMI karanlık ve 310 Hz monitörde 240 Hz sınırı bildirildi; HDMI ikinci ekran ve 120/240 Hz geçişleri tester tarafından doğrulandı; 310 Hz doğrulanmadı | 0.1.9, [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+
+| RX 9070 XT | Sapphire PURE 16 GB | Tester, HDMI ikinci ekran bağlıyken DisplayPort üzerinde 2560×1440 165 Hz çalışmasını doğruladı (#27) | 0.10.2-hdmi7 |
 
 ## Belgeler
 
