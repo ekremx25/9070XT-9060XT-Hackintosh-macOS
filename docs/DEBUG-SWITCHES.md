@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-200 names.
+201 names.
 
 | Name | Read by |
 |---|---|
@@ -194,6 +194,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48va-record` | **video/va-bridge**: `video/va-bridge/include/record.h`, `video/va-bridge/tools/install-test-vadriver.sh` |
 | `/private/tmp/n48va-record.log` | **video/va-bridge**: `video/va-bridge/include/record.h` |
 | `/private/tmp/n48va-share-session` | **video/va-bridge**: `video/va-bridge/src/native_iokit.c` |
+| `/private/tmp/n48va-shared-connection` | **video/va-bridge**: `video/va-bridge/src/native_iokit.c` |
 | `/private/tmp/n48va-surf-0` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
 | `/private/tmp/n48va-surf-a` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
 | `/private/tmp/n48va-surf-o` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
