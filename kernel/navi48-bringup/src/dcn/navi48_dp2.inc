@@ -580,9 +580,13 @@ bool run_up(Ctx &c) {
 // hp1 (live hot-plug, stage P1): `up` for a boot WITHOUT a second display. No sink is asked for and nothing of a link is touched: the base geometry (no EDID: the typed
 // CEA 1920x1080@60 bring-up), the pixel-rate DTO and OTG1 with its pattern - `up`'s own three stages. What is left is exactly what an unlink leaves: a pipe that runs
 // with no link, which the hot-plug watcher's RELINK lights on whichever allowed connector gets a sink.
+bool restoring_hdmi_slot(){
+    return s3ReusesPlane(N48D2_INST_MONA) && gUp && gIdleStart &&
+           !gLinkLive && gHdmiLive && gHdmiAllowed && !gHdmic && gHdmiRoute==&n48dp2h::kRouteD;
+}
 bool run_up_idle(Ctx &c) {
     c.r->stage = 1;
-    if (gUp) return stop(c, N48DP2_STATE, 80, 0, gUp);
+    if (gUp && !restoring_hdmi_slot()) return stop(c, N48DP2_STATE, 80, 0, gUp);
     if (!conn_allowed(gConnReal)) return stop(c, N48DP2_LAYOUT, 1, 0, gConnReal, amdgpu::gPortSwap.port);      // never the main display's connector
     const uint32_t be = rd(abs2(R.kBeEn)), otg = rd(abs2(kOtgControl));
     if (be == 0xffffffffu || (be & 1u)) return stop(c, N48DP2_NOT_IDLE, 1, abs2(R.kBeEn), be);
@@ -850,8 +854,12 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
         }
     }
     else if (op == N48DP2_OP_UPIDLE) {      // hp1: the slot without a display
+        const bool wakeSlot=restoring_hdmi_slot();
         ok = run_up_idle(*c);
-        if (ok) {
+        if(ok && wakeSlot){
+            // Keep the published EDID, online state and existing hotplug watcher.
+            dp2e::gHdmiLive=0; dp2e::gRateMode=1;
+        } else if (ok) {
             dp2e::gUp = 1; dp2e::gLinkLive = 0; dp2e::gLinkKhz = 0; dp2e::gRateMode = 1u;
             dp2e::gSinkMask = n48dp2m::kMaskAll; dp2e::gSinkState = 0u; dp2e::gSwapWant = 0u; dp2e::gSwapBefore = 0u;
             dp2e::gEdidBootValid = 0; dp2e::gEdidPubValid = 0; dp2e::gLiveWant = 0u;

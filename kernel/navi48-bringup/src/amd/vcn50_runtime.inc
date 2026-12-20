@@ -58,6 +58,16 @@ static void tick50(thread_call_param_t,thread_call_param_t){
  }
  auto before=g50Evidence;before.requestUs=__atomic_load_n(&g50RequestUs,__ATOMIC_ACQUIRE);before.event=4;before.reason=__atomic_load_n(&g50Fault,__ATOMIC_ACQUIRE);
  (void)n48dcn::vcn50Sample(before,false);
+ // d15 (S3 wake, wake13.txt): PMFW can be busy for seconds after a wake (a DAL message took 1.64 s there). If the power-up this
+ // window sent is still waiting for its answer, wait for THAT answer (reads only, vcn50AwaitPendingAnswer) before the power-down
+ // below is tried: an OK answer leaves the mailbox idle, so PowerDownVcn can go and the close can be proven.
+ if(context&&context->dev){
+  uint32_t lateMs=0,lateMsg=0,lateAnswer=0;
+  const auto late=amdgpu::vcn50AwaitPendingAnswer(*context->dev,lateMs,lateMsg,lateAnswer);
+  if(late!=n48v50late::Late::NotPending)
+   AMDGPU_LOG("vcnrt","late answer: the window's PowerUpVcn %s after %u ms more (message register %#x, response %#x)%s",n48v50late::name(late),lateMs,
+    lateMsg,lateAnswer,n48v50late::mayPowerDown(late)?": the mailbox is idle, the ordinary PowerDownVcn follows":": every exclusion is kept");
+ }
  auto down=g50Evidence;down.requestUs=__atomic_load_n(&g50RequestUs,__ATOMIC_ACQUIRE);
  const auto c=context&&context->dev?amdgpu::vcn50Power(*context->dev,false,down):Code::Device;
  down.requestUs=__atomic_load_n(&g50RequestUs,__ATOMIC_ACQUIRE);

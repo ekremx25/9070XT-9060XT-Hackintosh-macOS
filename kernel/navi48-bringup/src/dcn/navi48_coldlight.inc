@@ -474,11 +474,12 @@ uint32_t coldForeignCheck(const Edid::DetailedTiming &t, char *why, size_t cap) 
 // displays to sleep and RDNA4FB has sent DPCD SET_POWER = D3: the sink still answers AUX reads but takes no link training (0.1.31: the
 // return's DPCD 0x102 write got no reply, rc 3). One raw AUX write of 0x600 = 1 on the main connector, repeated until acknowledged
 // (a sink leaving D3 may need tens of ms), then a short settle. 0 = acknowledged.
-uint32_t coldSinkWake(char *note, size_t cap) {
+uint32_t coldSinkWake(char *note, size_t cap, bool second) {
     using namespace dp2e; using namespace dp2e::cold;
     if (note && cap) note[0] = 0;
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) { if (note) snprintf(note, cap, "display layer not armed"); return 2u; }
-    const uint32_t conn = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    if (second && !dp2EngineTarget()) return 2u;
+    const uint32_t conn = second ? gDpView.port : main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
     Ctx *c = IONew(Ctx, 1); Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1); Exec *x = IONew(Exec, 1);
     if (!c || !rep || !x) { if (c) IODelete(c, Ctx, 1); if (rep) IODelete(rep, Navi48Dp2Report, 1); if (x) IODelete(x, Exec, 1); if (note) snprintf(note, cap, "no memory"); return 5u; }
     memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep); bzero(x, sizeof *x);

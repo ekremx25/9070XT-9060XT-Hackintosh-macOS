@@ -20,11 +20,14 @@ struct Mock {
     uint32_t msg = 0, arg = 0, response = 1, dalArg = 0, writePhase = 0;
     uint32_t features = gfxOff | dsFclk, faultMsg = 0, faultAnswer = 1, skipFaultMatches = 0;
     bool dirtyDal = false, invalidated = false;
-    uint64_t serial = 7, nowUs = 0;
+    uint64_t serial = 7, nowUs = 0, replyAt = 0;
     std::vector<Message> sent;
 } mock;
 } // namespace
 
+namespace n48dcn {   // d15: stub of the read-only p-state watch
+static void vcn50PstateWatch(const char *, uint64_t) {}
+}
 namespace n48vcn50 {
 static bool mode2() { return mock.mode; }
 static bool window() { return mock.window; }
@@ -53,7 +56,11 @@ static void smu_boot_dpm_invalidate() { mock.invalidated = true; }
 static uint64_t probe_now_us() { return mock.nowUs; }
 static void IOSleep(unsigned ms) {
     mock.nowUs += ms * 1000;
-    assert(mock.nowUs <= 2000000);
+    // The lateWake power-up may poll its 6 s bundle and then wait up to
+    // n48v50late::kBudgetMs (10 s) for the one PowerUpVcn answer it already sent.
+    assert(mock.nowUs <= 16000000);
+    if (mock.replyAt && mock.nowUs >= mock.replyAt && mock.msg == powerUp)
+        mock.response = SMUResp::OK;
 }
 static uint32_t RREG32(const DeviceContext &, uint32_t reg) {
     switch (reg) {
@@ -224,6 +231,38 @@ void refusedReadbackKeepsRestoreObligation() {
     assert(gV50HintRest[0] == 0);
 }
 
+void dualWakeHints() {
+    request({dclkWord,0xa0000000u});
+    cycle(true, {{0x19,0x407d0},{0x3b,0},{powerUp,0}});
+    cycle(false, {{0x19,0x40064},{0x3b,1},{powerDown,0}});
+    assert(vcn50ResumeDualProfile());
+    // d16 (wake16): after a wake the hints are NOT skipped — the full list goes out and
+    // PowerUpVcn's late answer (~1.1 s on the card) is still accepted.
+    mock.faultMsg=powerUp; mock.faultAnswer=0;
+    mock.replyAt=1640000;
+    cycle(true, {{0x19,0x407d0},{0x3b,0},{powerUp,0}});
+    assert(mock.nowUs==mock.replyAt);
+    cycle(false, {{0x19,0x40064},{0x3b,1},{powerDown,0}});
+    mock.nowUs=mock.replyAt=0;
+    cycle(true, {{0x19,0x407d0},{0x3b,0},{powerUp,0}}, Code::Transport);   // never answered: the 6 s bundle + the 10 s read-only await both expire
+    assert(mock.nowUs==16000000);
+    // The failed power-up still applied the hints: the next up re-sends only PowerUpVcn.
+    // An answer that arrives only after the 6 s bundle, inside the read-only await, is now a SUCCESS
+    mock.nowUs=0; mock.response=SMUResp::OK; mock.replyAt=8000000;
+    cycle(true, {{powerUp,0}});
+    assert(mock.nowUs==8000000);
+    cycle(false, {{0x19,0x40064},{0x3b,1},{powerDown,0}});
+    // A DCLK hint that never answers stops the bundle (the firmware cannot run without it).
+    mock.nowUs=0; mock.response=SMUResp::OK;
+    mock.faultMsg=0x19; mock.faultAnswer=0;
+    cycle(true, {{0x19,0x407d0}}, Code::Transport);
+    assert(!gV50HintRest[0] && !gV50HintRest[1]);
+    mock.faultMsg=0; mock.faultAnswer=1; mock.response=SMUResp::OK; mock.nowUs=0; mock.replyAt=0;
+    request({dclkWord});
+    cycle(true, {{0x19,0x407d0},{powerUp,0}});
+    cycle(false, {{0x19,0x40064},{powerDown,0}});
+    assert(!vcn50ResumeDualProfile());
+}
 void uncertainMessagesStopTheBundle() {
     request({gfxWord});
     const auto saved = mock.features;
@@ -241,6 +280,7 @@ void uncertainMessagesStopTheBundle() {
 
 int main() {
     noHintsAndOwnerGates();
+    dualWakeHints();
     combinedHintsAndLiveEdit();
     featureAbsentOrRefused();
     releaseRefusalPreservesDebt();

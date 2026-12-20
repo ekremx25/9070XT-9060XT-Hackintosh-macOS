@@ -17,6 +17,43 @@
 #pragma once
 #include <stdint.h>
 namespace n48s3arm {
+// Waiting for the DSC link isn't an attempted primary rate change.
+constexpr bool wait_for_pair(uint64_t deadline, uint64_t now, bool target, uint32_t wanted) {
+    return deadline && now < deadline && target && wanted == 160000u;
+}
+constexpr bool pair_complete(bool forward, unsigned rc, bool live, unsigned hz) {
+    return forward && rc == 0 && live && hz == 160;
+}
+constexpr bool retry_primary(bool busy, unsigned reason, bool mutated, unsigned waits) {
+    return busy && (reason == 1 || reason == 2) && !mutated && waits < 20;
+}
+// Only the first resumed secondary DP transition may use the still-current two
+// samples taken in this SMU lifetime. Reserve time for the forward path.
+constexpr bool wake_permit(bool dual, unsigned hz, uint64_t issued, uint64_t sample,
+                           uint64_t now, uint64_t until, bool current, unsigned samples, bool seeded) {
+    return dual && hz == 160 && issued && issued == sample && current && samples == 2 &&
+           !seeded && now >= sample && until > now && until - now >= 2000000ull;
+}
+// Physical DP links, independent of the translated engine view.
+constexpr bool dp_pair(unsigned primary,unsigned second) {
+    return primary<3 && second<3 && primary!=second;
+}
+enum class Mixed { None, SlotD, AdoptedB, AdoptedC, BootD };
+constexpr Mixed mixed(unsigned primary,unsigned phy,bool slot,bool adopted,bool dpLive,bool hdmiLive,bool allowed) {
+    if(primary>=3 || primary==phy || dpLive || !hdmiLive || !allowed || slot==adopted) return Mixed::None;
+    if(slot) return phy==3 ? Mixed::SlotD : Mixed::None;
+    return phy==1 ? Mixed::AdoptedB : phy==2 ? Mixed::AdoptedC : Mixed::None;
+}
+constexpr unsigned template_id(Mixed m,unsigned i){
+    return i>=3 ? 0 : m==Mixed::AdoptedB ? 16+2*i : m==Mixed::AdoptedC ? 3+2*i : m==Mixed::BootD ? 8+2*i : 0;
+}
+constexpr bool second_layout(bool supported, bool foreign, unsigned primary, unsigned second,
+                             bool live, bool generic4k, bool disabled) {
+    return supported && foreign && dp_pair(primary,second) && live && !generic4k && !disabled;
+}
+constexpr bool second_replay(bool captured, bool validView, bool atRest, bool relit) {
+    return captured && validView && atRest && relit;
+}
 enum class Arm : uint32_t { Yes = 0u, ForeignMain = 1u, ForeignNotReady = 2u, Dp4kOptIn = 3u, Dp4kNotReady = 4u };
 constexpr Arm decide(bool mainForeign, uint32_t nvForeign, bool foreignReady) {
     return !mainForeign ? Arm::Yes : nvForeign != 1u ? Arm::ForeignMain : foreignReady ? Arm::Yes : Arm::ForeignNotReady;

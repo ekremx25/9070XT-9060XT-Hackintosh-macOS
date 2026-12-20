@@ -455,6 +455,9 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
     if(o->rc!=(uint32_t)kIOReturnSuccess || ((diagnostic||dpToken)&&now_us()>=deadline))
         smu_boot_dpm_invalidate();
     DAL_LOG("msg=0x%02x param=0x%08x preresp=0x%x resp=0x%x (%s) arg=0x%08x us=%u", msg, param, pre, resp, resp_name(resp), o->arg, o->us);
+    // d15 (S3 wake, wake13.txt): an answer that took more than 100 ms (every one before the sleep took about 1 ms) is logged with
+    // the read-only p-state / DMUB / mailbox watch: which display-side state PMFW was waiting on.
+    if (o->us > 100000u) n48dcn::vcn50PstateWatch("dal-slow", ((uint64_t)msg << 32) | o->us);
     return (kern_return_t)o->rc;
 }
 
@@ -1253,6 +1256,22 @@ uint32_t dal_dp_thermal_owned_why(const DeviceContext&dev,uint32_t token){
 uint32_t dal_dp_thermal_token(const DeviceContext&dev){
  const auto token=__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);
  return dal_dp_thermal_owned(dev,token)?token:0;
+}
+// S3 display code runs outside the DAL. The low-level thermal copy requires
+// the same clock owner and SMU serialization as an observation, even though
+// this path sends no messages and never changes the sample's validity period.
+bool dal_dp_wake_thermal_copy(const DeviceContext&dev,uint32_t token,uint64_t issued,n48thermal::State*out){
+ if(!out||!token||!issued)return false;
+ DpClockOperation operation(token);
+ if(!operation.held)return false;
+ SmuSeq sequence;
+ if(!sequence.held||!dal_dp_thermal_owned(dev,token)||
+    gDpMemory.phase!=n48dpmem::Phase::Held||smu_traffic_serial()!=gDpMemory.receipt)return false;
+ n48thermal::State snapshot{};
+ if(!smu_dp_thermal_copy(dev,token,&snapshot)||snapshot.lastUs!=issued||
+    snapshot.samples!=2||snapshot.bootSeeded||snapshot.owner.token!=token)return false;
+ *out=snapshot;
+ return true;
 }
 bool dal_dp_thermal_observe(DeviceContext&dev,uint32_t token,n48thermal::State*out,uint64_t end){
  if(!out)return false;

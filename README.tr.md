@@ -29,18 +29,15 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.4
+## Güncel sürüm — 0.10.5
 
-Sürüm sayfasından **RDNA4-macOS-0.10.4.dmg** ve **SHA256SUMS-0.10.4.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.4)
+Sürüm sayfasından **RDNA4-macOS-0.10.5.dmg** ve **SHA256SUMS-0.10.5.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.5)
 
-- **RX 9070 XT** — DisplayPort kablolarının yerleri değiştiğinde veya yüksek yenileme hızı seçildiğinde GPU ile video çözme iyileştirildi. Kullanılabilen modlar ekrana ve bağlantıya bağlı. Yeniden başlatmanın ardından iki ekran 160 Hz ve 165 Hz’de çalışırken 3840×2160 AV1 videonun GPU’da çözüldüğünü doğruladık. Sekiz oturum sınırı korundu.
-- **RX 9060 XT (deneysel)** — Her video çözücüye ayrı bağlantı eklendi ve hata sonrası toparlanma iyileştirildi. 16 GiB Navi 44 profili 16 oturuma kadar destek, 8 GiB video belleği bütçesi ve otomatik video saat hızları sunuyor. Diğer profillerde sınır sekiz oturum.
-- **Üç ekran** — İki DP monitör ve HDMI-C üzerinden 1080p60 ekran bağlı ASRock 1849:5407 kartlarda sürücü ekranların hazır olma sırasını izliyor. Böylece ikinci DP bağlantısı yeniden kurulurken görüntülerin yer değiştirmesi önleniyor. Yeni HDMI yolunu kapatmak için NVRAM’de `navi48-nohdmi3c=1`, sıralama düzeltmesini kapatmak için `navi48-m6arrive=0` kullanılabilir.
-- 75 çekirdek testinin tamamı geçti. Bu sürüm henüz gerçek RX 9060 XT üzerinde doğrulanmadı. Güncellemeden önce açılış yapabilen bir EFI yedeği alın. Ana DMG’yi kurup yeniden başlatın. İki ek DMG isteğe bağlıdır ve 0.10.3’ten beri değişmedi.
-
-#31’deki HEVC ve VCN çalışmaları ile #29’daki üç ekran raporları ve düzeltmeleri için @haxnz-commits’e teşekkürler.
-
+- **Uyku ve GPU ile video çözme** — İki DisplayPort ekran bağlı RX 9070 XT’de uykudan sonra video açıldığında tarayıcı ve masaüstü donabiliyordu. Sürücü artık bekleyen ekran sayısı ve bellek zamanlama tablosu bildirimlerini ilk ekran etkinleşince gönderiyor. Oynatma başlamadan önce video motorunun mikro kodunu yüklüyor ve ilk komutun işlendiğini kontrol ediyor.
+- **RX 9070 XT üzerinde doğrulandı** — Uyanışta 4K ekran 160 Hz’e, 1080p ekran 165 Hz’e döndü. GPU, 1080p AV1 videoyu çözdü. 76 çekirdek testinin tamamı geçti.
+- **Deneysel yapılandırmalar** — Sürücü artık desteklenen diğer DP çıkış çiftlerini seçebiliyor ve ana ekran DP’ye bağlıyken ikinci HDMI ekranı geri getirebiliyor. Bu yeni bağlantılar ve RX 9060 XT bu sürümle fiziksel donanımda denenmedi. RX 9060 XT’nin mevcut uyku ayarları korunuyor. HDMI ana ekran ve üç ekranlı düzenler yeni uyanış yolunun dışında. Kullanılabilen hızlar monitöre ve bağlantıya bağlı.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.5.txt` ile doğrulayın, `RDNA4-macOS-0.10.5.dmg` paketini kurup yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
 
 ## Gereksinimler
 

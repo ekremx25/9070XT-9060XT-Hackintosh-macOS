@@ -1,6 +1,7 @@
 // 698: included inside namespace amdgpu after smu_early_uclk.inc.
 // Six DAL queries, explicitly opt-in and diagnostic only. No caller may use
 // this report as a current firmware/clock receipt or a modeset permission.
+static n48earlydal::DeferredDisplay gWakeDisplay;
 static uint32_t gEarlyDalAttempted;
 static uint32_t gEarlyDalBlocked;
 static n48earlydal::State gEarlyDalState{};
@@ -110,7 +111,7 @@ static bool smu_early_dal_watermarks(const DeviceContext &dev, EarlyDalIo &io)
 // (read-only OTG_CONTROL check). Any failure blocks later DAL writes exactly like
 // an early-DAL failure (the boot then quarantines this SMU path); no retry.
 static void smu_early_dal_numdisplays(const DeviceContext &dev, EarlyDalIo &io,
-                                     const n48earlydal::Report &r)
+                                     const n48earlydal::Report &r,bool deferred=false)
 {
     uint32_t option = 0;
     if (!PE_parse_boot_argn("navi48-dal-numdisplays", &option, sizeof(option)) || option != 1u) return;
@@ -126,7 +127,12 @@ static void smu_early_dal_numdisplays(const DeviceContext &dev, EarlyDalIo &io,
             return;
         }
         ctl[i] = RREG32(dev, uint32_t(a));
+        if (deferred && ctl[i]==0xffffffffu) return;
         if (ctl[i] != 0xffffffffu && (ctl[i] & 1u)) mask |= 1u << i;
+    }
+    if (!deferred) {
+        const bool readable=(ctl[0]!=UINT32_MAX && ctl[1]!=UINT32_MAX && ctl[2]!=UINT32_MAX && ctl[3]!=UINT32_MAX);
+        gWakeDisplay.capture(__atomic_load_n(&gSmuResumeLadder,__ATOMIC_ACQUIRE)!=0,mask,readable,io.epoch);
     }
     if (mask != 1u) {
         SMU_LOG("EARLY-DAL numdisplays unsent reason=otg-mask-%#x (want OTG0 only) ctl=%x/%x/%x/%x; no retry",
@@ -229,4 +235,26 @@ static void smu_early_dal_probe(const DeviceContext &dev, uint32_t pmfw,
     SMU_LOG("EARLY-DAL result valid=%u blocked=%u issued=%u completed=%u fault=%u reason=%s firmware=%x if=%x header=%x descriptor=%x min_mhz=%u max_mhz=%u start_us=%llu end_us=%llu; boot-continues diagnostic-only no-clock no-owner no-retry no-restore",
             (unsigned)r.valid, (unsigned)r.blocked, r.issued, r.completed, (unsigned)r.fault, n48earlydal::name(r.fault),
             r.firmware, r.driverIf, r.header, r.descriptor, r.minMhz, r.maxMhz, r.startUs, r.endUs);
+}
+
+// S3 starts with no scanout. At this point primary cold-light succeeded,
+// but the AUX2 link hasn't been trained. Recheck OTG0 and all ownership
+// gates inside the ordinary sender before publishing the boot watermarks.
+bool smu_s3_finish_display_notice(const DeviceContext &dev) {
+    const uint64_t epoch=gWakeDisplay.take();
+    if (!epoch) return true;
+    SmuSeq seq;
+    if (!seq.held || !dev.smuOnline || !gEarlyDalState.report.valid ||
+        __atomic_load_n(&gSmuResumeLadder,__ATOMIC_ACQUIRE) ||
+        smu_early_dal_blocked() || smu_dp_policy_owned() || smu_query_probe_owned() ||
+        !smu_boot_dpm_current(dev,epoch)) {
+        SMU_LOG("S3 DAL: skipped deferred notice, owner or epoch unavailable");
+        return !smu_early_dal_blocked();
+    }
+    EarlyDalIo io{dev,seq,epoch,true};
+    const auto before=io.serial();
+    smu_early_dal_numdisplays(dev,io,gEarlyDalState.report,true);
+    SMU_LOG("S3 DAL: deferred OTG0 notice epoch=%llu serial=%llu->%llu blocked=%u",
+        epoch,before,io.serial(),unsigned(smu_early_dal_blocked()));
+    return !smu_early_dal_blocked();
 }

@@ -6,6 +6,15 @@
 // this code acquires no owner, lease, display lock or capability receipt.
 // A successful capture is not permission to change a clock or display mode.
 namespace n48earlydal {
+// Only a zero-pipe S3 snapshot with four readable controls can be deferred.
+// This ticket represents an unsent notification, never a failed transaction.
+struct DeferredDisplay {
+    uint64_t epoch=0;
+    void capture(bool resume,uint32_t mask,bool readable,uint64_t current) {
+        epoch=resume && !mask && readable ? current : 0;
+    }
+    uint64_t take() { const auto saved=epoch;epoch=0;return saved; }
+};
 constexpr uint64_t kBudgetUs = 2000000ull;
 constexpr uint32_t kMaxMessages = 6u;
 constexpr uint32_t kPollUs = 1000u;

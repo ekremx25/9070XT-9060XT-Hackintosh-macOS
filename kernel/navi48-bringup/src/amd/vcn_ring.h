@@ -18,6 +18,7 @@ struct RingResources {
 // VCN48-BEGIN
     bool keepRunning=false, stopOnly=false; // service holds power; stopOnly executes the identical verified stop
 // VCN48-END
+    uint64_t (*wakeClockUs)(void *)=nullptr;
     bool strictRuntime=false; // require readback proof for stop, clear reused IB fence
 // VCN45-END
 };

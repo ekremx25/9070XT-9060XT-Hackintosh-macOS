@@ -3,6 +3,29 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.5
+
+### English
+
+- **Sleep and GPU video decoding** — On a dual-DisplayPort RX 9070 XT, opening a video after S3 wake could freeze the browser and desktop. The driver now waits for the first display to become active before sending the pending display count and memory watermark table. It stages video firmware before playback and checks that the hardware consumes the first command.
+- **Verified on RX 9070 XT** — After wake, the 4K monitor returned to 160 Hz, the 1080p monitor returned to 165 Hz, and the GPU decoded 1080p AV1. All 76 kernel host tests passed.
+- **Experimental configurations** — The driver can now select other supported DP port pairs and restore a secondary HDMI display with DP as the primary. These new routes and the RX 9060 XT have not been hardware-tested with this release. Existing RX 9060 XT sleep settings are preserved. The new wake path excludes HDMI as the primary display and three-display layouts. Available rates depend on the monitor and link.
+- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.5.txt`, install `RDNA4-macOS-0.10.5.dmg` and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+
+### Türkçe
+
+- **Uyku ve GPU ile video çözme** — İki DisplayPort ekran bağlı RX 9070 XT’de uykudan sonra video açıldığında tarayıcı ve masaüstü donabiliyordu. Sürücü artık bekleyen ekran sayısı ve bellek zamanlama tablosu bildirimlerini ilk ekran etkinleşince gönderiyor. Oynatma başlamadan önce video motorunun mikro kodunu yüklüyor ve ilk komutun işlendiğini kontrol ediyor.
+- **RX 9070 XT üzerinde doğrulandı** — Uyanışta 4K ekran 160 Hz’e, 1080p ekran 165 Hz’e döndü. GPU, 1080p AV1 videoyu çözdü. 76 çekirdek testinin tamamı geçti.
+- **Deneysel yapılandırmalar** — Sürücü artık desteklenen diğer DP çıkış çiftlerini seçebiliyor ve ana ekran DP’ye bağlıyken ikinci HDMI ekranı geri getirebiliyor. Bu yeni bağlantılar ve RX 9060 XT bu sürümle fiziksel donanımda denenmedi. RX 9060 XT’nin mevcut uyku ayarları korunuyor. HDMI ana ekran ve üç ekranlı düzenler yeni uyanış yolunun dışında. Kullanılabilen hızlar monitöre ve bağlantıya bağlı.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.5.txt` ile doğrulayın, `RDNA4-macOS-0.10.5.dmg` paketini kurup yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+
+### 简体中文
+
+- **睡眠唤醒与 GPU 视频解码** — RX 9070 XT 连接两台 DisplayPort 显示器时，从 S3 睡眠唤醒后打开视频可能导致浏览器和桌面卡死。驱动现在会等到第一台显示器激活后再发送待处理的显示器数量和内存水位表，并在播放前加载视频固件，确认硬件已处理首条命令。
+- **RX 9070 XT 实测** — 唤醒后，4K 显示器恢复到 160 Hz，1080p 显示器恢复到 165 Hz，GPU 成功解码 1080p AV1 视频。全部 76 项内核主机测试均已通过。
+- **实验性配置** — 新增对其他兼容 DP 端口组合的支持，主屏使用 DP 时可尝试恢复 HDMI 副屏。本版本尚未在这些新连接方式或 RX 9060 XT 上进行实机验证。RX 9060 XT 原有的睡眠设置保持不变。新的唤醒流程不适用于 HDMI 主屏或三屏配置。可用刷新率取决于显示器和连接条件。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.5.txt` 校验下载文件，安装 `RDNA4-macOS-0.10.5.dmg` 后重启。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+
 ## 0.10.4
 
 ### English

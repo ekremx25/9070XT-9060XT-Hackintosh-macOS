@@ -1,3 +1,4 @@
+#include "vcn50_late_pure.h"   // d15
 // VCN50-BEGIN
 // REVIEW 960-BEGIN: the power hints of the VCN power transaction (vcn_hint_pure.h; 0.0.961: a list of up to four). The request
 // list is set from the NVRAM switch at start and from the root-only registry key; the "rest" list and the answers are written
@@ -5,6 +6,26 @@
 // Publish a complete registry update in one operation. x86_64 macOS supports CMPXCHG16B.
 struct alignas(16) V50HintList { uint32_t words[n48vhint::kMaxHints]; };
 static V50HintList gV50Hint;
+// The AUX0/AUX2 resume trace lost the PPSMC response to SetSoftMinByFreq
+// before PowerUpVcn. Leave both optional overrides in this profile to PMFW
+// after wake. Do not mutate user settings or alter outstanding restorations.
+static uint32_t gV50DualWake;
+static bool dualWakeProfile(const V50HintList &list) {
+ return list.words[0]==0x406407d0u && list.words[1]==0xa0000000u &&
+        !list.words[2] && !list.words[3];
+}
+bool vcn50DualWakeActive(){
+ V50HintList list{};
+ __atomic_load(&gV50Hint,&list,__ATOMIC_ACQUIRE);
+ return __atomic_load_n(&gV50DualWake,__ATOMIC_ACQUIRE) && dualWakeProfile(list);
+}
+bool vcn50ResumeDualProfile(){
+ V50HintList list{};
+ __atomic_load(&gV50Hint,&list,__ATOMIC_ACQUIRE);
+ const bool match=dualWakeProfile(list);
+ __atomic_store_n(&gV50DualWake,match?1u:0u,__ATOMIC_RELEASE);
+ return match;
+}
 static_assert(__atomic_always_lock_free(sizeof(V50HintList), &gV50Hint), "atomic hint list must be inline");
 static uint32_t gV50HintRest[n48vhint::kMaxHints];      // entries a power-up applied: the next power-down takes them back (0 = none)
 static uint32_t gV50HintAnswer[2][n48vhint::kMaxHints]; // [up / down][slot]: parameter << 8 | answer
@@ -60,6 +81,25 @@ void vcn50HintDescribe(char*text,size_t bytes){
   __atomic_load_n(&gV50HintCycles[1],__ATOMIC_RELAXED)));
 }
 // REVIEW 960-END
+// d15 (S3 wake, wake13.txt): the answer of the window's PowerUpVcn after its bound (vcn50_late_pure.h). READS ONLY: the message
+// register must still name PowerUpVcn and the response register is polled every kStepMs; nothing is written, nothing re-sent.
+// Every other PPSMC sender requires the response register to read OK before it writes, so none can start while this waits.
+n48v50late::Late vcn50AwaitPendingAnswer(const DeviceContext&dev,uint32_t&waitedMs,uint32_t&msgSeen,uint32_t&answer){
+ waitedMs=0;msgSeen=0;answer=0;
+ if(!dev.rmmio||!dev.ip.isResolved(IPBlock::MP1,1))return n48v50late::Late::NotPending;
+ const uint32_t mr=SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_66);
+ const uint32_t rr=SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_90);
+ if(mr!=n48dal::kPpsmcMsg||rr!=n48dal::kPpsmcResp||uint64_t(mr)*4+4>dev.rmmioSize||uint64_t(rr)*4+4>dev.rmmioSize)
+  return n48v50late::Late::NotPending;
+ msgSeen=RREG32(dev,mr);answer=RREG32(dev,rr);
+ const bool was=n48v50late::pending(msgSeen,answer);
+ while(was&&waitedMs<n48v50late::kBudgetMs&&!n48v50late::stopWaiting(msgSeen,answer)){
+  IOSleep(n48v50late::kStepMs);waitedMs+=n48v50late::kStepMs;
+  msgSeen=RREG32(dev,mr);answer=RREG32(dev,rr);
+  if(waitedMs%n48v50late::kWatchEveryMs==0u)n48dcn::vcn50PstateWatch("vcn-late-wait",waitedMs);
+ }
+ return n48v50late::classify(was,msgSeen,answer);
+}
 // Dedicated entry: no expansion of the generic PPSMC allowlist.
 n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,uint32_t&sent){
  using n48vcnrt::Code;response=sent=0;
@@ -79,7 +119,7 @@ n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,
  response=RREG32(dev,rr);
  if(response!=SMUResp::OK||dal[2]!=SMUResp::OK)return Code::Mailbox;
  const uint64_t serial=smu_traffic_serial(),begin=probe_now_us();
- if(serial==UINT64_MAX||begin>UINT64_MAX-2000000ull)return Code::Mailbox;
+
 // REVIEW 960-BEGIN: the power hints (vcn_hint_pure.h) go out in THIS transaction, before its power message, so that the power
 // message stays the last one (its answer is what the response register keeps, and what every later reader of it expects).
 // One traffic note for the whole bundle: the callers' receipt arithmetic (n48vcn50::transaction: after == before + 1) is
@@ -87,7 +127,15 @@ n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,
 // answers but refuses is recorded, nothing is taken as applied, and the power message follows.
  V50HintList request;
  __atomic_load(&gV50Hint,&request,__ATOMIC_ACQUIRE);
- const uint64_t end=begin+2000000ull;
+ // d16 (S3 wake, wake16.txt): PMFW is busy for seconds after a wake and answers every message of this transaction late,
+ // not lost (wake16: PowerUpVcn in ~1.1 s; a display-clock message in ~1.6 s). d13..d15 skipped the DCLK/DF hints here
+ // ("PowerUpVcn only") because SetSoftMinByFreq also lost its response then — but WITHOUT those hints the firmware never
+ // actually runs: wake16's ring test then timed out (RingTimeout, rptr 0->0). Send the full hint list again, with the same
+ // late-answer budget the power message gets. One send each, no retry or ownership change.
+ const bool lateWake=up && __atomic_load_n(&gV50DualWake,__ATOMIC_ACQUIRE) && dualWakeProfile(request);
+ const uint64_t bundleUs=lateWake?6000000ull:2000000ull;
+ if(serial==UINT64_MAX||begin>UINT64_MAX-bundleUs)return Code::Mailbox;
+ const uint64_t end=begin+bundleUs;
  auto deadlineFor=[&](uint32_t budgetUs){
   const uint64_t now=probe_now_us();
   return now<end-budgetUs?now+budgetUs:end;
@@ -101,7 +149,7 @@ n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,
   if(!sent){sent=1;smu_note_traffic();}
   WREG32(dev,rr,0);WREG32(dev,ar,param);WREG32(dev,mr,message);
   // One request, no retry, hard poll-count and wall-clock bounds.
-  for(unsigned i=0;i<1000;++i){answer=RREG32(dev,rr);if(answer||probe_now_us()>=deadline)break;IOSleep(1);}
+  for(unsigned i=0;i<(lateWake?6000u:1000u);++i){answer=RREG32(dev,rr);if(answer||probe_now_us()>=deadline)break;IOSleep(1);}
   if(reply&&answer==SMUResp::OK)*reply=RREG32(dev,ar);
   probe_mailbox_snapshot(dev,after,n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp);
   bool clean=answer!=0&&answer!=UINT32_MAX&&probe_now_us()<deadline&&smu_traffic_serial()==serial+1&&
@@ -142,7 +190,7 @@ n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,
    if(pending)continue;
   }
   const uint32_t mask=n48vhint::feature_mask(w);
-  const uint64_t deadline=deadlineFor(200000u);
+  const uint64_t deadline=lateWake?end:deadlineFor(200000u);
   uint32_t running=0;
   if(up&&mask){
    ok=readFeature(mask,deadline,gV50FeatureQuery,running);
@@ -159,7 +207,21 @@ n48vcnrt::Code vcn50Transport(const DeviceContext&dev,bool up,uint32_t&response,
   }
   if(!up&&(!mask||(running&mask)))__atomic_store_n(&gV50HintRest[i],0u,__ATOMIC_RELEASE);
  }
- if(ok)ok=send(msg,0u,deadlineFor(1000000u))&&answer==SMUResp::OK;
+ // d15: after a wake, what the display side holds when the power message goes out, and again if it gets no answer
+ if(ok&&lateWake)n48dcn::vcn50PstateWatch("vcn-up-wake",serial);
+ if(ok)ok=send(msg,0u,lateWake?end:deadlineFor(1000000u))&&answer==SMUResp::OK;
+ // d15 (S3 wake, wake13.txt): PMFW is busy for seconds after a wake, so the PowerUpVcn answer is late, not lost. Wait
+ // (reads only, never re-sent) for THAT answer and take an OK one as a successful power-up: hardware decode survives the wake
+ // instead of the VCN being quarantined and the display side excluded (the desktop freeze the wake showed). An error/silent
+ // answer keeps the existing failure and exclusion, unchanged.
+ if(lateWake&&sent&&answer==0u){
+  uint32_t lateMs=0,lateMsg=0,lateAnswer=0;
+  const auto late=vcn50AwaitPendingAnswer(dev,lateMs,lateMsg,lateAnswer);
+  SMU_LOG("VCNRT late answer: PowerUpVcn %s after %u ms more (message register %#x, response %#x)",
+          n48v50late::name(late),lateMs,lateMsg,lateAnswer);
+  if(late==n48v50late::Late::AnsweredOk){answer=lateAnswer;ok=true;}
+ }
+ if(lateWake&&sent&&answer==0u)n48dcn::vcn50PstateWatch("vcn-up-unanswered",serial);
  response=answer;
  if(sent)__atomic_add_fetch(&gV50HintCycles[direction],1u,__ATOMIC_RELAXED);
 // REVIEW 960-END

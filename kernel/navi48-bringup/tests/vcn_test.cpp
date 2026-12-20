@@ -24,6 +24,7 @@ static std::vector<uint8_t> discovery(){
 }
 struct Mock {
  std::map<uint32_t,uint32_t> reg;
+ unsigned advanceAt=0;
  unsigned reads=0,writes=0,power=0,routes=0,delay=0,mem=0,flush=0;
  bool accept=true,current=true,profile=true,ready=true,advance=true,published=false,staticPG=false;
  bool registerWptr=false;   // 912
@@ -41,7 +42,7 @@ struct Mock {
  [](void*p,unsigned i,uint32_t range,uint32_t db,uint32_t trap,uint32_t poison){auto&m=*(Mock*)p;m.routes++;m.events.push_back(2);assert(i==0&&range==0x100&&db==0x102&&trap==119&&poison==160);return true;},
  [](void*p,uint32_t a,uint32_t*v){auto&m=*(Mock*)p;m.reads++;
   if(a==m.base+regUVD_STATUS){*v=m.ready?2:0;return true;}
-  if(a==m.base+regUVD_RB_RPTR&&m.published){*v=m.advance?m.lastW:0;return true;}
+  if(a==m.base+regUVD_RB_RPTR&&m.published){*v=m.advance&&m.delay>=m.advanceAt?m.lastW:0;return true;}
   if(m.dpg&&a==m.base+regUVD_RB_WPTR&&m.published){*v=m.lastW;return true;}   // 913: the hardware's copy of the doorbell value
   *v=m.reg[a];return true;},
  [](void*p,uint32_t a,uint32_t v){auto&m=*(Mock*)p;m.writes++;m.reg[a]=v;
@@ -169,6 +170,15 @@ int main(int argc,char**argv){
   assert(m.reg[m.base+regUVD_RB_BASE_LO]==0x3000000&&(m.reg[m.base+regVCN_RB_ENABLE]&4)&&o.stopRptr==64&&o.stopWptr==64);
   // nothing of the static path: no tile request, no direct write of a table register
   assert(!m.reg.count(m.base+regUVD_IPX_DLDO_CONFIG)&&!m.reg.count(m.base+regUVD_VCPU_CNTL)&&!m.reg.count(m.base+regUVD_LMI_VCPU_CACHE_64BIT_BAR_LOW));}
+ for(unsigned after:{0u,1100000u,2100000u}){
+  Mock m;auto io=dpgIO(m);auto r=dpgResources();r.useDoorbell=false;r.keepRunning=true;
+  m.registerWptr=true;m.advanceAt=after;
+  r.wakeClockUs=[](void*p)->uint64_t{return static_cast<Mock*>(p)->delay;};
+  auto o=startDpgAndTest(r,io);
+  assert(m.published&&m.power==1&&m.sram==1);
+  if(after<2000000u)assert(o.error==RingError::Ok&&o.rptrAfter==64&&o.waitedUs==after);
+  else assert(o.error==RingError::RingTimeout&&o.waitedUs==2000000u);
+ }
  {Mock m;auto io=dpgIO(m);m.sramOk=false;auto o=startDpgAndTest(dpgResources(),io);     // PSP refuses the table: no ring work, the stop still runs
   assert(o.error==RingError::Sram&&!o.sramApplied&&!o.bootReady&&!m.published&&m.power==1&&o.powerAfterStop==0x101&&o.stopped);
   assert(!m.reg.count(m.base+regUVD_RB_BASE_LO));}

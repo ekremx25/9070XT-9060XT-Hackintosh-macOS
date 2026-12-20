@@ -42,6 +42,7 @@ bool fenceExpired();bool flightBegin();void flightEnd();
 bool cancelled(); // service cancellation, never mailbox IO
 void publish(IOService&,const Evidence&);
 }
+#include "vcn50_late_pure.h"
 namespace amdgpu {
 // VCN57-BEGIN
 void vcn57Evidence(n48vcn50::Evidence&);
@@ -68,9 +69,13 @@ bool vcn50ClockHeld(uint32_t);
 bool vcn50Owned(const DeviceContext&);
 bool vcn50Close();
 n48vcnrt::Code vcn50Power(const DeviceContext&,bool,n48vcn50::Evidence&);
+// d15 (S3 wake): reads only. Waits up to n48v50late::kBudgetMs for the answer of the window's pending PowerUpVcn.
+n48v50late::Late vcn50AwaitPendingAnswer(const DeviceContext&,uint32_t&waitedMs,uint32_t&msgSeen,uint32_t&answer);
 n48vcnrt::Code vcn50Transport(const DeviceContext&,bool,uint32_t&,uint32_t&);
 // REVIEW 960: the power hints of the VCN power transaction (vcn_hint_pure.h; vcn50_smu.inc). Set: the request list (an entry that
 // fails its check is no request); they take effect at the NEXT power-up. Describe: the request and the firmware's last answers.
+bool vcn50ResumeDualProfile();
+bool vcn50DualWakeActive();
 void vcn50HintSet(const uint32_t*words,unsigned count);   // A list of up to n48vhint::kMaxHints entries
 void vcn50HintDescribe(char*,size_t);
 }
@@ -91,6 +96,7 @@ n48vcnrt::Code vcn50DisplayAcquire(uint32_t&,uint32_t&,uint64_t&);
 void vcn50DisplayRelease();
 bool vcn50DisplayOwned(uint32_t);
 bool vcn50Sample(n48vcn50::Evidence&,bool);
+void vcn50PstateWatch(const char*tag,uint64_t arg);   // d15: the read-only p-state / mailbox watch (navi48_dcn.cpp pstateWatch)
 // VCNYIELD-BEGIN (hot-plug design, hotplug-hp1.md section 13): vcnHoldsDisplay() = a VCN power bracket holds the display owner
 // right now; vcnDisplayYield(true) asks the VCN to end its bracket through its ordinary power-down path (the DCLK / DF hints are
 // taken back there) even with video sessions open, and refuses new brackets while on; vcnDisplayYield(false) allows them again

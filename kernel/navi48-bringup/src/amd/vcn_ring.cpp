@@ -333,6 +333,22 @@ RingResult startDpgAndTest(const RingResources &r,const RingIO &io) {
         if (!e.read(Rptr,o.rptrBefore) || !io.ringWrite(io.ctx,r.ring,packet,64) || !io.flush(io.ctx) || !e.current() ||
             !(r.useDoorbell?io.publish(io.ctx,db,64):e.write(Wptr,64))) return false;
         o.wptr=64;
+        // Dual S3 only. Drain the posted MMIO write and observe this one END
+        // packet. Never resubmit or accept an arbitrary change in RPTR.
+        if (r.wakeClockUs && !r.useDoorbell && r.keepRunning) {
+            const uint64_t begin=r.wakeClockUs(io.ctx);
+            uint32_t posted=0;
+            if (!e.read(Wptr,posted) || posted!=64u || o.rptrBefore!=0u) return false;
+            for (unsigned i=0;i<2100u;++i) {
+                const uint64_t elapsed=r.wakeClockUs(io.ctx)-begin;
+                o.waitedUs=elapsed<2000000u?uint32_t(elapsed):2000000u;
+                if (elapsed>=2000000u) break;
+                if (!e.current() || !e.read(Rptr,o.rptrAfter)) return false;
+                if (o.rptrAfter==64u) {o.error=RingError::Ok;return true;}
+                io.delayUs(io.ctx,i<100u?100u:1000u);
+            }
+            o.error=RingError::RingTimeout;return false;
+        }
         // Linux waits 100 ms (adev->usec_timeout); 500 ms here, and the time it took is reported.
         for (unsigned i=0;i<5000;++i) {
             if (!e.read(Rptr,o.rptrAfter)) return false;

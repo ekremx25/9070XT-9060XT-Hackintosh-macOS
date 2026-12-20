@@ -28,6 +28,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "regs.hpp"
 #include "amd/amdgpu_discovery.h"
 #include "amd/vcn_stage.h"
+#include "amd/smu_dal.h"
 #include "amd/amdgpu_init.h"
 #include "amd/n48_vmfault_pure.h"   // roadmap-4k160 0.0.817 (C3d)
 #include "amd/amdgpu_regs.h"

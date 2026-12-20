@@ -87,7 +87,7 @@ bool mode(void*p,uint64_t mc,uint8_t value){auto&b=*static_cast<Backend*>(p);
 bool words(void*p,uint64_t mc,const uint32_t*w,uint32_t n){return n&&n<=1024&&copy(*static_cast<Backend*>(p),mc,w,n*4);}
 bool fence(void*p,uint64_t mc,uint32_t*v){auto&b=*static_cast<Backend*>(p);
  if(!mem(b,mc,4)||!flush(p))return false;*v=amdgpu::RBAR0_32(b.dev,mc-b.dev.vramMcBase);return true;}
-void delay(void*,unsigned us){IODelay(us);}
+void delay(void*,unsigned us){if(us==1000u) IOSleep(1); else IODelay(us);}
 bool power(void*p,unsigned inst){return inst==0&&current(p);} // ACK was established by R1; no SMU call here
 bool unusedRoutes(void*,unsigned,uint32_t,uint32_t,uint32_t,uint32_t){return false;}
 bool unusedPublish(void*,uint32_t,uint32_t){return false;} // Linux use_doorbell=false set_wptr path
@@ -121,6 +121,10 @@ Code prepare(amdgpu::BringupContext&ctx,const uint8_t*data,size_t bytes,Report&r
  for(const auto&a:areas)if(!a.gpu_va||a.gpu_va<d.vramMcBase||
     !n48psp::span(a.gpu_va-d.vramMcBase,a.size,d.bar0Size))return Code::Resources;
  resource={};
+ if(n48vcn50::mode2() && amdgpu::vcn50DualWakeActive())
+  resource.wakeClockUs=[](void*)->uint64_t{
+   uint64_t t=0,ns=0;clock_get_uptime(&t);absolutetime_to_nanoseconds(t,&ns);return ns/1000u;
+  };
  for(unsigned i=0;i<v.ip.numBases&&i<16;++i)resource.bases[i]=v.ip.bases[i];
  resource.numBases=v.ip.numBases;resource.mmioBytes=d.rmmioSize;
  resource.workspace=areas[0].gpu_va;resource.ring=areas[1].gpu_va;resource.sram=areas[2].gpu_va;

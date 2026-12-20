@@ -14,6 +14,9 @@ namespace {
 static thread_call_t gDpWantCall=nullptr;
 static uint32_t gDpWantArmed=0,gDpWantClosing=0,gDpWantLogged=0,gDpWantQueryMisses=0;
 static uint32_t gDpWantS3Hold=0;   // (S3 resume) the system sleeps or resumes: no look at RDNA4FB, the link or the HDR registers
+// S3 secondary DP only. The main tick waits for the completed live round, never
+// for a requested rate, and cannot consume retries while that round runs.
+static uint64_t gWakePairDeadlineNs=0;
 static uint64_t gDpCoordSerial=0,gDpCoordHeldToken=0;
 static IOService*gDpCoordHeldFb=nullptr;
 static n48dpwant::Reconciler gDpWant;
@@ -505,6 +508,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    dpBootTick(w,dpWantLink());                                       // 851 (N3): the first transition of this boot
    if(gDpBootDone)scanFmtBootHold(false,"the boot rate transition is over");   // 0.1.138
    const auto link=dpWantLink();
+   uint64_t wakeDeadline=__atomic_load_n(&gWakePairDeadlineNs,__ATOMIC_ACQUIRE);
    const bool high=w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u;
    bootRatePending=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&link==n48dpwant::Link::Boot60&&high;
    if(__atomic_exchange_n(&gDpWantRetrain,0u,__ATOMIC_ACQ_REL)){gDpWant.retrain();N48LOG("DP want: the monitor's cable is back at a high rate: the link is trained again (return to 60 Hz, then the wanted rate)");}
@@ -542,6 +546,12 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
     if(traced){char t[72];snprintf(t,sizeof(t),back?"7 the return to 60 Hz ended rc %u":"9 the round ended rc %u%s",rc,(!back&&rc==0u)?": the link is LIVE on the new connector, move COMPLETE":"");
      gDpWantTrace(t);if(!back&&rc!=2u&&rc!=4u)__atomic_store_n(&gDpWantTraceOn,0u,__ATOMIC_RELEASE);}
     gDpWant.result(act,rc,::now_ns());
+    if(wakeDeadline && dp2EngineTarget() && n48s3arm::pair_complete(!back,rc,
+       dpWantLink()==n48dpwant::Link::Live160,__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE)) &&
+       __atomic_compare_exchange_n(&gWakePairDeadlineNs,&wakeDeadline,0ull,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+     N48LOG("S3 secondary DP: 160 Hz confirmed, primary rate change released");
+     if(gDcn.owner)gDcn.owner->setProperty("Navi48,S3RateOrder","secondary DP live at 160 Hz; primary released");
+    }
     N48LOG("DP want: %s rc %u (0 done, 2 busy, 4 not ready: repeated; 3 failed: ended for this boot; other: request dropped); attempts %u, refusals in a row %u%s%s",
      back?"return":"round",rc,gDpWant.attempts(),gDpWant.refusals(),gDpWant.ended()?"; ENDED for this boot":"",gDpWant.dropped()?"; request DROPPED":"");
     char text[96];
@@ -661,7 +671,7 @@ uint32_t dpS3Return60(char*note,size_t cap){
   const bool safeRest=dp4k?(stBefore==n48dp4k::LinkState::Boot60||stBefore==n48dp4k::LinkState::Returned60):(link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60);
   if(note)snprintf(note,cap,"link \"%s\": nothing to return",nameBefore);N48LOG("s3resume: before the sleep: link \"%s\", no return needed",nameBefore);
   return safeRest?0u:900u;}
- {static char wnote[260];(void)coldSinkWake(wnote,sizeof wnote);}   // The monitor out of D3 first (macOS put the displays to sleep before the sleep notice)
+ {static char wnote[260];(void)coldSinkWake(wnote,sizeof wnote,dp2EngineTarget());}   // The monitor out of D3 first (macOS put the displays to sleep before the sleep notice)
  gDpHpdGraceHits=gDpHpdGraceMisses=gDpHpdGraceMaxUs=0;__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // 0.1.43
  uint32_t rc=2u;Navi48Dp160TrialReport out{};
  const uint32_t retRate=(dp4k&&hzBefore)?hzBefore:160u;

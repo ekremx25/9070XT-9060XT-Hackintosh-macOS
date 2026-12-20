@@ -179,3 +179,5 @@ bool vcn50Sample(n48vcn50::Evidence&e,bool measure){
 // VCN55-END
 }
 // VCN50-END
+// d15 (S3 wake): the read-only p-state / DMUB / mailbox watch for the VCN power path (no write, no SMU message).
+void vcn50PstateWatch(const char*tag,uint64_t arg){pstateWatch(tag,arg);}

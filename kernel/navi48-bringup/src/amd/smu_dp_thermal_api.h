@@ -10,6 +10,8 @@ bool dal_dp_thermal_observe(DeviceContext&,uint32_t token,n48thermal::State*,uin
 uint32_t dal_dp_thermal_owned_why(const DeviceContext&,uint32_t token);   // (issue #27 diagnostics) 0 = owned; else the first false term
 bool dal_dp_thermal_owned(const DeviceContext&,uint32_t token);
 uint32_t dal_dp_thermal_token(const DeviceContext&);
+// Read-only S3 handoff. Takes the display clock writer and mailbox sequence internally.
+bool dal_dp_wake_thermal_copy(const DeviceContext&,uint32_t token,uint64_t issued,n48thermal::State*);
 // Shared mailbox sequence must be held. Current is CPU-only.
 bool smu_dp_thermal_capture(const DeviceContext&,uint32_t,n48thermal::State*,uint64_t);
 bool smu_dp_thermal_current(const DeviceContext&,uint32_t);

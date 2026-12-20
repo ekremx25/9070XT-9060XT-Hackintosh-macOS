@@ -33,7 +33,7 @@ static bool span(uint64_t off,uint64_t bytes,uint64_t end) {
 // Uses the existing append allocator and LOAD_IP_FW transport unchanged.
 // NO setup-TMR, RLC autoload, SMU message, VCPU start, or reload of another IP.
 static bool load(IOService &service,amdgpu::DeviceContext &dev,amdgpu::PSPContext &psp,
-                 const Discovery &d,const Firmware &f) {
+                 const Discovery &d,const Firmware &f,bool wake=false) {
     if (!psp.sosAlive || !psp.ringCreated || !psp.tmrSetUp || !dev.bar0 ||
         !dev.ip.isResolved(amdgpu::IPBlock::MP0)) {
         stop(service,2,"existing-psp-not-ready");return false;
@@ -67,7 +67,24 @@ static bool load(IOService &service,amdgpu::DeviceContext &dev,amdgpu::PSPContex
         const uint32_t fenceBefore=psp.fenceCounter;
         VLOG("VCN_STAGE=2 LOAD instance=%u type=%u payload=%u mc=%#llx",inst,type,
              f.payloadBytes,(unsigned long long)mc);
+        if (wake) {
+            OSSynchronizeIO();
+            amdgpu::amdgpu_hdp_flush(dev);
+        }
         kr=amdgpu::psp_load_ip_fw(dev,psp,mc,f.payloadBytes,type);
+        if (wake) {
+            // Keep the transport exclusively owned until the new TMR is verified.
+            const uint64_t addr=__atomic_load_n(&psp.tmr_fw_addr_by_type[type],__ATOMIC_ACQUIRE);
+            if (kr!=kIOReturnSuccess || psp.fenceCounter==fenceBefore ||
+                addr<dev.vramMcBase || (addr&4095u) ||
+                !span(addr-dev.vramMcBase,f.cacheBytes,dev.vramSizeBytes)) {
+                n48psp::poison();
+                stop(service,2,"S3 PSP load uncertain; no retry");
+                return false;
+            }
+            VLOG("S3 firmware accepted before video power-up: type %u tmr %#llx",type,(unsigned long long)addr);
+            return true;
+        }
         const bool completed=psp.fenceCounter!=fenceBefore &&
             amdgpu::RBAR2_32(dev,psp.fenceVRAMOffset)==psp.fenceCounter;
         // Snapshot ALL 96 raw response bytes, including on timeout. Only a
@@ -221,6 +238,20 @@ void stage3(IOService &service,amdgpu::DeviceContext &dev,amdgpu::PSPContext &ps
              x.tableDwords,x.sramApplied?1u:0u,x.powerAfterStart,x.powerAfterTest,x.powerAfterStop,x.statusAfterTest,x.stopped?1u:0u);
     VLOG("%s",s); service.setProperty("Navi48,VCNStatus",s);
 }
+}
+// The resume ladder clears the prior TMR list. Prepare only instance zero
+// while the display still holds video submissions. No queue or SMU writes.
+bool preloadS3(IOService &service,const uint8_t *data,size_t bytes,amdgpu::BringupContext &ctx) {
+    if (!ctx.dev || !data || !ctx.gmc.mmhub.inited || !ctx.gmc.mmhub.gart_enabled ||
+        !n48psp::enabled() || n48psp::poisoned()) return false;
+    Discovery d{}; Firmware f{};
+    if (discover(data,bytes,d) || loadEligibility(d) || d.count!=1 ||
+        d.instance[0].ip.instance!=0 || d.instance[0].harvest!=Harvest::Active ||
+        validate(fw_vcn_5_0_0,fw_vcn_5_0_0_size,f)!=FirmwareError::Ok ||
+        f.version!=0x0910d021 || f.fileBytes!=440400 || f.payloadOffset!=256) return false;
+    n48psp::Guard guard(true);
+    if (!guard.held || n48psp::poisoned()) return false;
+    return load(service,*ctx.dev,ctx.psp,d,f,true);
 }
 void runStages(IOService &service,unsigned stage,const uint8_t *data,size_t bytes,
                amdgpu::DeviceContext *dev,amdgpu::PSPContext *psp,bool displayEstablished,amdgpu::BringupContext *ctx) {

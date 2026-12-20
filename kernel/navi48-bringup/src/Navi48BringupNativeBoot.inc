@@ -1165,6 +1165,8 @@ void Navi48Bringup::nativeBoot() {
 	if (second4k) n48dcn::dpWantBootArm(1u);
 	n48dcn::vrrArm();      // Variable refresh on every DisplayPort monitor that announces it (navi48_vrr_tick.inc)
 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
+	if (gS3Resume && !mainHdmi && !dp2 && !third && !amdgpu::gPortsIrregular && (hdmi || hdmic))
+		n48dcn::s3RememberHdmi(hdmi ? 3u : hdmicB ? 1u : 2u);
 	if (gS3Resume) s3ResumeArm();      // NVRAM navi48-s3=1: this boot may sleep; the driver brings the card back itself (s3_resume.inc)
 	if (amdgpu::card().kind == amdgpu::CardKind::Navi44) {
 		// Only the RX 9060 XT sensor trial sets this personality property.

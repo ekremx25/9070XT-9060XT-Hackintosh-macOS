@@ -1200,7 +1200,7 @@ void smu_resume_rearm()
     g704Attempted = 0; g704Blocked = 0; g704Initializing = false; g704PolicyAdmitted = false; g704Table = 0;
     g704ToolsAttempted = false; g704ToolsMC = 0; g704IdleClampAck = false; g704ClampWaived = false;
     g704FixedMemoryAttempted = false;
-    gEarlyUclkAttempted = 0; gEarlyDalAttempted = 0; gEarlyDalBlocked = 0; s3_pristine(gEarlyDalState);
+    gEarlyUclkAttempted = 0; gEarlyDalAttempted = 0; gEarlyDalBlocked = 0; s3_pristine(gEarlyDalState); gWakeDisplay.epoch=0;
     gClockCaptureAttempted = 0; gClockCaptureBlocked = 0; gBootDpmPowerChanged = 0;
     gDisplayClockRefreshAttempted = 0;      // The display clock refresh of the start is one attempt per start
     // The reports of the start's table steps are "one per start" too (their functions refuse when the report is not Absent, which

@@ -5,12 +5,74 @@
 #include <cstring>
 #include <initializer_list>
 #include "n48_s3_arm_pure.h"
+#include "smu_early_dal.h"
 #include "source_text.h"
 #include <string>
 using namespace n48s3arm;
 static int checks = 0, failed = 0;
 static void expect(bool ok, const char *what) { checks++; if (!ok) { failed++; std::printf("FAIL: %s\n", what); } }
 int main() {
+    for(unsigned bits=0;bits<64;++bits){
+        n48earlydal::DeferredDisplay ticket{};
+        ticket.capture(bits&1,bits>>2,bits&2,48);
+        expect(ticket.take()==(bits==3?48u:0u),"only dark readable S3 can defer DAL");
+        expect(ticket.take()==0,"never replay a notification twice");
+    }
+    for (unsigned b=0;b<16;b++) {
+        expect(wait_for_pair(b&1?20:0,b&2?19:20,b&4,b&8?160000:60000)==(b==15),"S3 must wait only for selected secondary DP 160");
+        expect(pair_complete(b&1,b&2?0:3,b&4,b&8?160:60)==(b==15),"release on real live pair only");
+        expect(retry_primary(b&1,b&2?2:4,!(b&4),b&8?19:20)==(b==15),"retry only bounded, unmodified busy requests");
+    }
+    unsigned attempts=0;
+    for (unsigned tick=0;tick<32;tick++)
+        if (!wait_for_pair(20000,tick*100,true,160000)) ++attempts;
+    expect(attempts==0 && !wait_for_pair(0,3200,true,160000),"long 160 Hz round leaves all primary tries available");
+    const auto dal=n48test::read_file("src/amd/smu_dal.cpp");
+    const auto trial=n48test::read_file("src/dcn/navi48_dp160_trial.inc");
+    const auto begin=dal.find("bool dal_dp_wake_thermal_copy(");
+    const auto writer=dal.find("DpClockOperation operation(token)",begin);
+    const auto seq=dal.find("SmuSeq sequence",writer);
+    const auto read=dal.find("smu_dp_thermal_copy(dev,token,&snapshot)",seq);
+    const auto end=dal.find("bool dal_dp_thermal_observe(",begin);
+    expect(begin<writer && writer<seq && seq<read && read<end && end!=std::string::npos,
+           "wake sample must be read inside DAL clock writer and SMU sequence");
+    expect(trial.find("amdgpu::dal_dp_wake_thermal_copy(")!=std::string::npos &&
+           trial.find("amdgpu::smu_dp_thermal_copy(")==std::string::npos &&
+           trial.find("amdgpu::smu_dp_thermal_current(")==std::string::npos,
+           "display code never reads the thermal owner outside DAL locks");
+    expect(trial.find("if(!t.wakeThermal(issued,t.thermal))") <
+           trial.find("__atomic_compare_exchange_n(&gWakeSampleUs"),
+           "a busy wake check does not consume the timestamp");
+    for(unsigned b=0;b<256;++b){
+        const bool allow=wake_permit(b&1,(b&2)?160:144,(b&4)?100:99,100,
+            (b&8)?101:90,(b&16)?2000101:2000100,b&32,(b&64)?2:1,b&128);
+        expect(allow==(b==127),"S3 two fresh samples, second DP only, time left for clock transition");
+    }
+    expect(!wake_permit(true,160,0,0,1,5000000,true,2,false),"no wake token");
+    expect(!wake_permit(true,160,10,10,5000011,5000010,true,2,false),"expired wake permit");
+    for (unsigned a=0;a<5;++a) for(unsigned b=0;b<5;++b){
+        for(unsigned flags=0;flags<32;flags++){
+            const bool permit=a<3&&b<3&&a!=b&&flags==7;
+            expect(second_layout(flags&1,flags&2,a,b,flags&4,flags&8,flags&16)==permit,
+                   "distinct DP pair, valid card and live routes only");
+            const auto route=mixed(a,b,flags&1,flags&2,flags&4,flags&8,flags&16);
+            Mixed expected=Mixed::None;
+            if(a<3&&a!=b){
+                if(flags==25&&b==3)expected=Mixed::SlotD;
+                if(flags==26&&b==1)expected=Mixed::AdoptedB;
+                if(flags==26&&b==2)expected=Mixed::AdoptedC;
+            }
+            expect(route==expected,"HDMI must belong to a single distinct live route");
+        }
+    }
+    for(unsigned i=0;i<4;++i){
+        expect(template_id(Mixed::AdoptedB,i)==(i<3?16+2*i:0),"PHY B commands");
+        expect(template_id(Mixed::AdoptedC,i)==(i<3?3+2*i:0),"PHY C commands");
+        expect(template_id(Mixed::BootD,i)==(i<3?8+2*i:0),"boot PHY D commands");
+        expect(!template_id(Mixed::SlotD,i)&&!template_id(Mixed::None,i),"no template on slot or inactive route");
+    }
+    for (unsigned bits = 0; bits < 16; ++bits)
+        expect(second_replay(bits & 1, bits & 2, bits & 4, bits & 8) == (bits == 15), "no replay on partial resume");
     for (int ready = 0; ready < 2; ready++) {
         expect(decide(false, 0u, ready) == Arm::Yes, "the reference monitor arms the resume");
         expect(decide(false, 1u, ready) == Arm::Yes, "the trial switch changes nothing for the reference monitor");
@@ -62,6 +124,11 @@ int main() {
                      reo = s.find("if (ns == n48s3arm::NotSleep::Reopen) {", wns), hpo = s.find("case kIOMessageSystemHasPoweredOn:", wns);
         expect(wns != std::string::npos && ns < res && res < clr && clr < reo && reo < hpo, "WillNotSleep reads the wake flag before clearing it, resumes before it may reopen");
         expect(s.find("n48s3arm::schedule_on_power_on(gS3DarkDefer, capsSeen, capsNow,") != std::string::npos, "HasPoweredOn defers only when dp4k-armed");
+        const size_t stageVCN=s.find("n48vcn::preloadS3(");
+        expect(stageVCN!=std::string::npos && s.find("n48dcn::s3SecondRelight(")<stageVCN &&
+               stageVCN<s.find("n48dcn::dpWantS3Hold(false)",stageVCN) &&
+               s.find("n48dcn::dpWantS3Hold(false)",stageVCN)<s.find("n48dcn::vcnDisplayYield(false)",stageVCN),
+               "S3 VCN image precedes rate ticks and video release");
         const size_t arm = s.find("void Navi48Bringup::s3ResumeArm() {"), dk = s.find("gS3DarkDefer = true;", arm), rsv = s.find("if (!s3_save_reserve(used))", arm),
                      dfr = s.find("if (gS3DarkDefer) amdgpu::smu_boot_dpm_set_s3_defer(true);", arm);
         expect(arm != std::string::npos && dk != std::string::npos && rsv < dfr && dfr != std::string::npos, "the boot-DPM deferral is set only when dp4k-armed, after the last veto");

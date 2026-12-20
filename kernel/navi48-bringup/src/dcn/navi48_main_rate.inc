@@ -31,6 +31,8 @@ volatile uint32_t gMainBusy = 0;                     // a change is running: no 
 thread_call_t gMainCall = nullptr;
 volatile uint32_t gMainClosing = 0;
 volatile uint32_t gMainS3Hold = 0;                   // A system sleep / resume runs: the tick changes nothing (mainS3Hold)
+static uint32_t gWakePrimaryWaits = 0;
+static uint64_t gWakePrimaryRetryUntil = 0;
 uint32_t gMainS3ClockLow = 0;                        // After a resume the display clocks came back lower than at boot: the boot mode stays
 constexpr uint32_t kMainConn = 1u;                   // the main display's VIRTUAL connector (n48_portswap exchanges it with the real one)
 constexpr uint32_t kOtg0Control = 0x1b43u, kOtg0Frame = 0x1b4du, kHubp0Cntl = 0x05f4u, kDto0Modulo = 0x82u;
@@ -301,7 +303,17 @@ namespace {
 void mainRatesTick(thread_call_param_t, thread_call_param_t) {
     if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
     uint32_t delayMs = 500u;
-    const bool held = __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE) != 0u;      // Registers fenced or the resume runs
+    bool held = __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE) != 0u;
+    uint64_t deadlineNs = __atomic_load_n(&gWakePairDeadlineNs, __ATOMIC_ACQUIRE);
+    if (!held && deadlineNs) {
+        // No display lock is held while waiting. Leave a working main display
+        // independent if the user changes modes or the secondary never returns.
+        held = n48s3arm::wait_for_pair(deadlineNs, ::now_ns(), dp2EngineTarget(), dp2EngSelGet().milliHz);
+        if (held) delayMs = 100u;
+        else if (__atomic_compare_exchange_n(&gWakePairDeadlineNs, &deadlineNs, 0ull, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if (gDcn.owner) gDcn.owner->setProperty("Navi48,S3RateOrder","pair wait expired or selection changed; primary independent");
+        }
+    }
     auto *q = held ? nullptr : IONew(n48mainrates::Msg, 1), *r = held ? nullptr : IONew(n48mainrates::Msg, 1);
     if (q && r) {
         *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
@@ -314,7 +326,11 @@ void mainRatesTick(thread_call_param_t, thread_call_param_t) {
                 if (rep) {
                     N48LOG("main rates: macOS selected mode %u (change %u); OTG0 scans %u: changing", r->wanted, r->changes, gMain.rate);
                     mainRateSet(r->wanted, rep);
-                    ++gMain.tries;
+                    const bool deferred = now < gWakePrimaryRetryUntil &&
+                        n48s3arm::retry_primary(rep->rc == N48DP2_BUSY, rep->reason, rep->rate_mutated, gWakePrimaryWaits);
+                    if (deferred) ++gWakePrimaryWaits;
+                    else ++gMain.tries;
+                    if (rep->rc == N48DP2_OK) gWakePrimaryRetryUntil = 0;
                     if (rep->rc == N48DP2_OK) main_publish_now(gMain.rate, rep->rate_mhz);
                     else {
                         if (rep->rate_mutated || gMain.tries >= n48mainrates::MaxTries) gMain.gaveUp = 1u;   // undone (or tried enough): not again for this request
@@ -512,6 +528,7 @@ bool mainS3Ready() {
 void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
     if (on) {
         __atomic_store_n(&gMainS3Hold, 1u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&gWakePairDeadlineNs, 0ull, __ATOMIC_RELEASE);
         if (gMain.ready) vrrSuspendPipe(0u, "the system sleep");      // the OTG0 range off before the registers are fenced (the VRR tick programs it again)
         uint32_t waited = 0;
         while (__atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) && waited < 3000u) { IOSleep(10); waited += 10u; }
@@ -521,6 +538,15 @@ void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
     if (gMain.ready && lit) {
         const uint32_t before = gMain.rate, oldLink = gMain.linkKhz, oldLanes = gMain.lanes;
         if (linkKhz && lanes) { gMain.linkKhz = linkKhz; gMain.lanes = lanes; }
+        // Arm before clearing the main S3 hold. The DSC reconciler is
+        // released by s3_resume.inc only after this function returns.
+        const bool order = dp2EngineTarget() && dp2EngSelGet().milliHz == 160000u &&
+                           __atomic_load_n(&gDpWantS3Hold,__ATOMIC_ACQUIRE);
+        const uint64_t wakeNow = ::now_ns();
+        gWakePrimaryWaits = 0;
+        gWakePrimaryRetryUntil = order ? wakeNow + 40000000000ull : 0;
+        __atomic_store_n(&gWakePairDeadlineNs, order ? wakeNow + 20000000000ull : 0ull, __ATOMIC_RELEASE);
+        if (order && gDcn.owner) gDcn.owner->setProperty("Navi48,S3RateOrder","waiting for secondary DP 160 Hz");
         gMain.rate = 1u;
         gMain.seenChanges = 0u; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u;
         // The cold light's stream is 8 bpc (the plan's own consistent pair). With a firmware depth above that, every change from here on

@@ -5,7 +5,15 @@
 namespace {
 bool dp160_armed(){uint32_t value=0;return (PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1)||dp4kActive();}
 bool dp160_diag_armed(){uint32_t value=0;return PE_parse_boot_argn("navi48-smu-transport-diag",&value,sizeof(value))&&value==1;}
+static uint64_t gWakeSampleUs;
 struct Dp160Trial : DpLinkTest {
+ uint64_t wakeSampleUs=0;
+ bool wakeThermal(uint64_t issued,n48thermal::State &receipt) {
+  if(!issued || !gDcn.dev || !dp2EngineTarget() || !lease ||
+     !amdgpu::dal_dp_wake_thermal_copy(*gDcn.dev,lease,issued,&receipt))return false;
+  return n48s3arm::wake_permit(s3SecondReady(),gDpPairHz,issued,receipt.lastUs,now_us(),
+      receipt.validUntil,receipt.qualified&&!receipt.stopped,receipt.samples,receipt.bootSeeded);
+ }
  n48thermal::State thermal{};n48fixed::State policy{};
  n48return60::Saved saved{};n48return60::Report returned{};
  uint64_t originalBytes=0;bool clockOnly=false;
@@ -161,6 +169,14 @@ struct Dp160Trial : DpLinkTest {
   N48LOG("DP160 round adopt: owner %u pins %u policy %u clock-free %u scan %u fresh %u; lease %u generation %u",
    (unsigned)owner,(unsigned)pins,(unsigned)floors,(unsigned)clockFree,(unsigned)scan,(unsigned)fresh,lease,gen);
   if(!(now_us()<end&&!abort()&&owner&&pins&&floors&&clockFree&&scan&&fresh))return false;
+  // No extra SMU table export while WindowServer is reacquiring its planes.
+  // Revalidate ownership, lifetime and expiry after the round reset as well.
+  if(wakeSampleUs){
+   const uint64_t issued=wakeSampleUs;wakeSampleUs=0;
+   const bool valid=wakeThermal(issued,thermal);
+   N48LOG("DP160 S3: wake samples revalidated %u",unsigned(valid));
+   return valid && now_us()<end && !abort();
+  }
   bool first=false,apart=false,second=false;
   for(unsigned tries=0;tries<4u&&now_us()<end&&!abort();++tries){
    if(tries){amdgpu::smu_s3_dp_thermal_reset();thermal={};IOSleep(300);}
@@ -300,6 +316,7 @@ uint32_t gS3PgCfg[10],gS3PgSt[10],gS3Proof[8];bool gS3RoundHave=false;
 // owner token. Every step goes through the existing owned senders; a refusal leaves the round refused as before (60 Hz).
 static uint32_t gS3DmFlagWas;   // The flag the return transport kept before the sleep (given back at the end of the resume)
 uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
+ __atomic_store_n(&gWakeSampleUs,0ull,__ATOMIC_RELEASE);
  if(note&&cap)note[0]=0;
  auto&t=gDp160Trial;
  uint32_t foreignToken=0u;
@@ -322,6 +339,11 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
   if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;
  }
  amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
+ if(!restFloorsDone && dp2EngineTarget() && dpMainForeign() &&
+    !amdgpu::smu_s3_finish_display_notice(*gDcn.dev)){
+  if(note)snprintf(note,cap,"deferred S3 DAL notification failed; no retry");
+  return 2u;
+ }
  // The rest floors of DISPCLK / DPPCLK to the new PMFW start (no DP owner exists here), then the shared clock controller is
  // rebased on what PMFW gave for them (600000 or 620689) and the DENTIST fields agree again.
  if(!restFloorsDone){
@@ -369,10 +391,15 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
  // (both Restored and Fresh states) and update the VCN57 DCF record.
  if(ok){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn),gDcn.seg[1]);
   N48LOG("s3resume: round policy: shared clock %s after the DCF policy: %s",rb?"rebased":"NOT rebased",cn);}
- // The round's adopt step starts its own thermal permit with a NEW baseline (sample 1 = Baseline, then sample 2). Our two
- // samples are less than MaxSeparationUs old when the round comes right after the resume, so its first sample became the third one
- // (qualified, not Baseline) and the round stopped before the mark. Forget our samples; the DCF policy and the memory hold stay.
- amdgpu::smu_s3_dp_thermal_reset();
+ // Keep the new, already qualified pair only on the S3 secondary DP path. No
+ // lifetime extension: the SMU owner still enforces its original expiry.
+ // Publish only the timestamp from the completed wake policy. The caller
+ // must reacquire both locks and verify the actual sample before using it.
+ if(ok && dp2EngineTarget() && t.lease==token && th.samples==2 && th.qualified &&
+    !th.stopped && !th.bootSeeded && th.owner.token==token && th.lastUs){
+  __atomic_store_n(&gWakeSampleUs,th.lastUs,__ATOMIC_RELEASE);
+  N48LOG("DP160 S3: wake sample queued for lease %u at %llu us",token,(unsigned long long)th.lastUs);
+ }else amdgpu::smu_s3_dp_thermal_reset();
  if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u)%s; %llu ms",
   ok?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
   wantExt?(extOk?", ext 720 MHz ok":", ext 720 MHz FAILED"):"",
@@ -381,17 +408,22 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
  return ok?0u:2u;
 }
 void s3RoundCaptureImpl(){
+ gS3RoundHave=false;
  if(!gDcn.dev||!gDcn.armed)return;
- if(gDpView.on)return;   // stage 5: these words are written back raw at the engine's addresses: never with the view on (the sleep is vetoed there)
+ if(gDpView.on && (!dp2EngineTarget() || !dpViewValid()))return;
  for(unsigned i=0;i<10u;i++){gS3PgCfg[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Pg[i]);gS3PgSt[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Pg[i]+1u);}
- for(unsigned i=0;i<8u;i++)gS3Proof[i]=dcn_rreg(&gDcn,gDcn.seg[2]+kS3Proof[i]);
+ for(unsigned i=0;i<8u;i++)gS3Proof[i]=dpvRead(gDcn.seg[2]+kS3Proof[i]);
+ if(gDpView.on){
+  for(unsigned i=0;i<10;i++)if(gS3PgCfg[i]==UINT32_MAX||gS3PgSt[i]==UINT32_MAX)return;
+  for(unsigned i=0;i<8;i++)if(gS3Proof[i]==UINT32_MAX)return;
+ }
  gS3RoundHave=true;
  N48LOG("s3resume: round: captured before the sleep: PG_CONFIG/STATUS d0 %x/%x d16 %x/%x d17 %x/%x; 16d8 %x 16ce %x",
   gS3PgCfg[0],gS3PgSt[0],gS3PgCfg[4],gS3PgSt[4],gS3PgCfg[5],gS3PgSt[5],gS3Proof[2],gS3Proof[0]);
 }
 uint32_t s3RoundPrepImpl(char*note,size_t cap){
  if(note&&cap)note[0]=0;
- if(gDpView.on){if(note)snprintf(note,cap,"not with the 4K as the second display (stage 5: nothing written)");return 1u;}
+ if(gDpView.on&&!dp2EngineTarget()){if(note)snprintf(note,cap,"invalid second display view");return 1u;}
  if(!gS3RoundHave||!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no capture before the sleep");return 1u;}
  const char*savedTag=gDcn.tag;gDcn.tag="s3round";
  uint32_t pgW=0,pgOk=0,prW=0,snW=0,snSame=0,snBad=0;
@@ -403,11 +435,14 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
   if(t<1000u)pgOk++;
   N48LOG("s3resume: round: DOMAIN PG_CONFIG seg2+0x%x %08x -> %08x, status %08x (before the sleep %08x)%s",kS3Pg[i],cur,gS3PgCfg[i],st,gS3PgSt[i],t<1000u?"":" NOT reached in 10 ms");
  }
+ // Power domains above use physical numbering. Guard and snapshot words below
+ // use the same pipe, connector and value translation as the live DSC transport.
+ if(gDpView.on && pgOk!=pgW){gDcn.tag=savedTag;if(note)snprintf(note,cap,"power domains not ready");return 2u;}
  for(unsigned i=0;i<8u;i++){
-  const uint32_t a=gDcn.seg[2]+kS3Proof[i],cur=dcn_rreg(&gDcn,a);
+  const uint32_t a=gDcn.seg[2]+kS3Proof[i],cur=dpvRead(a);
   if(cur==0xffffffffu||cur==gS3Proof[i])continue;
-  dcn_wreg(&gDcn,a,gS3Proof[i]);prW++;
-  N48LOG("s3resume: round: boot-proof seg2+0x%x %08x -> %08x (reads %08x)",kS3Proof[i],cur,gS3Proof[i],dcn_rreg(&gDcn,a));
+  if(!dpvWrite(a,gS3Proof[i])){snBad++;continue;}prW++;
+  N48LOG("s3resume: round: boot-proof seg2+0x%x %08x -> %08x (reads %08x)",kS3Proof[i],cur,gS3Proof[i],dpvRead(a));
  }
  const auto&t=gDp160Trial;const unsigned words=dcn41_dp160_modeset_snapshot_count();
  bool dp4kBootPrep=false;
@@ -417,15 +452,15 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
    if(!dcn41_dp160_modeset_snapshot_word(i,&seg,&o,&mask)||seg>=DCN41_NUM_SEGS){snBad++;continue;}
    const uint32_t a=gDcn.seg[seg]+o;
    if((uint64_t)a>=gDcn.dev->rmmioSize/4u){snBad++;continue;}
-   const uint32_t cur=dcn_rreg(&gDcn,a);
+   const uint32_t cur=dpvRead(a);
    if(cur==0xffffffffu){snBad++;continue;}
    if((cur&mask)==t.snapshot.value[i]){snSame++;continue;}
    const uint32_t want=(cur&~mask)|t.snapshot.value[i];
-   dcn_wreg(&gDcn,a,want);snW++;
-   if(snW<=48u)N48LOG("s3resume: round: saved word %u seg%u+0x%x %08x -> %08x (mask %08x, reads %08x)",i,seg,o,cur,want,mask,dcn_rreg(&gDcn,a));
+   if(!dpvWrite(a,want)){snBad++;continue;}snW++;
+   if(snW<=48u)N48LOG("s3resume: round: saved word %u seg%u+0x%x %08x -> %08x (mask %08x, reads %08x)",i,seg,o,cur,want,mask,dpvRead(a));
   }
  }else{
-  snBad=0xffffu;
+  if(!gDpView.on || t.snapshot.valid)snBad=0xffffu;
   dp4kBootPrep=dp4kActive();
  }
  gDcn.tag=savedTag;
@@ -452,6 +487,7 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
    flagBack,rt.completedReturnMissing(),(unsigned)gDp160ReturnHardware.bound,(unsigned)gDp160ReturnHardware.started,(unsigned)gDp160ReturnHardware.failed);}
  if(note)snprintf(note,cap,"power domains %u written (%u reached), boot-proof registers %u written, round words %u written / %u equal / %u unreadable",pgW,pgOk,prW,snW,snSame,snBad);
  N48LOG("s3resume: round: %s",note?note:"");
+ if(gDpView.on && (snBad || flagBack==2 || !dp2EngineTarget()))return 3u;
  return 0u;
 }
 }
@@ -894,7 +930,24 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   // Pre-check thermal/power BEFORE rearm_after_return(): right after S3 wake, app/WindowServer redraws can
   // briefly push socket power > 150 W (reason 8). Returning rc 4 here mutates nothing and lets the reconciler
   // retry cleanly once power settles, instead of entering run_round() and permanently ending rounds with rc 3.
-  if(gDcn.dev){
+  const uint64_t issued=__atomic_load_n(&gWakeSampleUs,__ATOMIC_ACQUIRE);
+  t.wakeSampleUs=0;
+  // Contention while the wake receipt is still fresh is retryable. Do not
+  // issue a competing metrics export or consume the receipt on a busy lock.
+  const uint64_t wakeNow=t.now_us();
+  if(issued && dp2EngineTarget() && hz==160u && wakeNow>=issued &&
+     wakeNow-issued<=n48thermal::PermitUs-2000000ull){
+   if(!t.wakeThermal(issued,t.thermal)){
+    out->rc=4;N48LOG("DP160 S3: wake sample not ready, retry before rearm");return 0;
+   }
+   uint64_t expected=issued;
+   if(!__atomic_compare_exchange_n(&gWakeSampleUs,&expected,0ull,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+    out->rc=4;return 0;
+   }
+   t.wakeSampleUs=issued;
+   N48LOG("DP160 S3: using fresh wake permit, %llu us remaining",(unsigned long long)(t.thermal.validUntil-t.now_us()));
+  }else if(gDcn.dev){
+   __atomic_store_n(&gWakeSampleUs,0ull,__ATOMIC_RELEASE);
    amdgpu::smu_s3_dp_thermal_reset();
    n48thermal::State preTh{};
    const uint64_t preEnd=t.now_us()+1000000ull;
@@ -920,6 +973,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
    if(ok)dpWantArm();   // 834 (A1b)
    if(ok){gDpLiveHz=gDpPairHz;dp4kOnLive(gDpLiveHz);}   // 835
   }
+  t.wakeSampleUs=0;
   dp160_fill(gDp160Cached);gDp160Cached.op=6;gDp160Cached.rc=ok?0u:3u;
   if(rearm){gDp160Cached.result=static_cast<uint32_t>(n48dp160::Result::Failed);gDp160Cached.modeStep=rearm;}
   *out=gDp160Cached;

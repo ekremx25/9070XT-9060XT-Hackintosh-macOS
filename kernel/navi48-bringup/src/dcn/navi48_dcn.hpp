@@ -367,6 +367,9 @@ bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMod
 bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id);
 // Option 4 (4b): the 4K's 120 / 144 / 160 Hz rows of the second display (navi48_dp2_engine_rows.inc). Inert unless dp2EngineTarget().
 bool dp2EngineTarget();
+void s3RememberHdmi(unsigned phy);
+bool s3MixedReady();
+bool s3SecondReady();
 uint32_t dp2EngineViewBoot(uint32_t port);   // stage 5: the native boot turns the engine's view on (0 = on)
 void dp2EngineSetMaxHz(uint32_t hz);         // the second display's own top rate (its EDID): engine rows above it are not listed
 bool dp2EngineRow(const struct N48DispSnap *s, uint32_t k, struct N48DispMode4 *out);
@@ -388,7 +391,7 @@ bool dp2RateBusy();
 void dpWantArm();
 void dpWantBootArm(uint32_t displays);   // 851 (N3)
 void scanS3Hold(bool on);                // (S3 resume) the scan watchdogs stand still / run again (navi48_dcn.cpp)
-uint32_t coldSinkWake(char *note, size_t cap);   // The main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
+uint32_t coldSinkWake(char *note, size_t cap, bool second = false);   // The main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
 uint32_t coldLinkKhz();   // The link (x 4 lanes) the last cold light trained; 0 = none (navi48_coldlight.inc)
 bool mainS3Ready();   // A foreign DisplayPort main display the cold light can light in its own boot mode (navi48_main_rate.inc)
 void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes);   // The foreign rate engine around a system sleep
