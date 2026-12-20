@@ -82,7 +82,9 @@ static bool vcn55Raster(unsigned pipe,uint32_t&h,uint32_t&v){
  if(c==UINT32_MAX||ht==UINT32_MAX||vt==UINT32_MAX)return false;
  h=(c&1u)?(ht&0x7fffu)+1u:0u;v=(c&1u)?(vt&0x7fffu)+1u:0u;return true;
 }
+#include "vcn_dp_dual.inc"
 static n48vcn55::Layout vcn55CurrentLayout(){
+ if(gDpView.on)return dualTimingHeld()?n48vcn55::Pipe1Dp165:n48vcn55::Unknown;
  uint32_t h1=0,v1=0,h2=0,v2=0;
  if(!gDcn.dev||!gDcn.armed||!vcn55Raster(1,h1,v1)||!vcn55Raster(2,h2,v2))return n48vcn55::Unknown;
  // The pixel clock of the mode the dp2 engine is scanning with these totals (0 = no verified mode / unknown raster)
@@ -115,8 +117,8 @@ static bool vcn55MainOwner(uint32_t token){
   c.prepared&&!c.failed&&!c.returning&&!c.desktopScanOpen&&!c.desktopHdmiOpen&&!c.desktopProviderOpen&&
   c.report.state==n48shared::State::Held&&c.report.first==n48shared::Fault::None&&
   c.lease.token==token&&t.lease==token&&c.lease.generation&&c.lease.generation==t.gen&&c.lease.epoch&&
-  gScan.gen==c.lease.generation&&gScan.dpHold.generation==c.lease.generation&&gScan.dpLeaseToken==token&&
-  !__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE)&&gScan.dpHold.held&&gScan.dpPair.live&&gScan.dpPrivateTable&&
+  (vcnDualView()?dualScans():(gScan.gen==c.lease.generation&&gScan.dpHold.generation==c.lease.generation&&gScan.dpLeaseToken==token&&
+  !__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE)&&gScan.dpHold.held&&gScan.dpPair.live&&gScan.dpPrivateTable))&&
   gHdmiLease.presentation_owner(token)&&amdgpu::dal_hdmi_owned(token);
 }
 static bool vcn55PresentationIdentity(){
@@ -144,6 +146,7 @@ static bool vcn55VariantOwned(uint32_t t){
  if(!n48vcn50::mode2()||!n48vcn55::qualified(gV55Layout)||!vcn55MainOwner(t))return false;
  if(gV55Layout!=n48vcn55::Hdmi165&&(gDp160ClockConnection.producer.epoch!=gV55PresentationEpoch||
     gDp160ClockConnection.producer.request!=gV55PresentationRequest))return false;
+ if(vcnDualView())return gV55Layout==n48vcn55::Pipe1Dp165&&dpOneDisplay()&&dpSecondPipe1();
  switch(gV55Layout){
  case n48vcn55::Hdmi165:
   // Keep BOTH original HDMI checks, with no alternate authority for HDMI.
@@ -163,6 +166,7 @@ static bool vcn55VariantOwned(uint32_t t){
  }
 }
 bool vcn55RegistersHeld(uint32_t reference){
+ if(vcnDualView())return dualRegisters(reference);
 // VCN60-BEGIN
  if(amdgpu::vcn60Active()&&n48vcn50::window()&&n48vcn55::pipe1(gV55Layout)){n48vcn60::Failure f{};const bool ok=vcn60RegistersHeld(reference,f);
   if(!ok)amdgpu::vcn60Defer(f.id,f.raw);return ok;}
@@ -214,6 +218,26 @@ static void vcn55Drop(){
  __atomic_store_n(&gV55SecondaryToken,0u,__ATOMIC_RELEASE);
  if(gV55MutationToken)(void)gV55Pipe1Mutators.cancel_before_mutation(gV55MutationToken);
  gV55MutationToken=0;gV55Layout=n48vcn55::Unknown;gV55Parked=false;gV55LinkDown=false;   // v4 / v6
+}
+static bool dualCapture(uint32_t token){
+ if(!amdgpu::vcn60Active()||!dualTimingHeld()||!gSXLock[1]||!gScan.lock||
+    dp2e::gBusy||mainRateBusy()||gDp2RateBusy||gDp2Resizing||!dualProducer())return false;
+ gV55Layout=n48vcn55::Pipe1Dp165;
+ gV55MutationToken=gV55Pipe1Mutators.begin();
+ if(!gV55MutationToken||!gV55Pipe1Mutators.ready(gV55MutationToken))return false;
+ IOLockLock(gScan.lock);dualMainGen=gScan.gen;IOLockUnlock(gScan.lock);
+ IOLockLock(gSXLock[1]);
+ const auto&x=gSX[1];
+ gV55ScanGeneration=x.gen;gV55BufA=x.bufA;gV55BufB=x.bufB;
+ for(unsigned i=0;i<3;++i){gV55SlotMc[i]=x.tbl.s[i].mc;gV55SlotBytes[i]=x.tbl.s[i].bytes;gV55SlotUsed[i]=x.tbl.s[i].used;}
+ IOLockUnlock(gSXLock[1]);
+ gV55ScanSession=amdgpu::vcn55ScanOwner();
+ gV55PresentationEpoch=gDp160ClockConnection.producer.epoch;
+ gV55PresentationRequest=gDp160ClockConnection.producer.request;
+ __atomic_store_n(&gV55SecondaryToken,gV55MutationToken,__ATOMIC_RELEASE);
+ if(!gV55ScanGeneration||!vcn55VariantOwned(token)||dpprod::pairState2()!=3u)return false;
+ const auto raw=dcn_rreg(&gDcn,n48dal::kRegDfs1);
+ return n48vcn55::dppDidOk(raw,false)&&dualRegisters(n48dal::did_khz(4500000u,raw));
 }
 static bool vcn55Capture(uint32_t token){
  __atomic_store_n(&gV55CaptureStep,0u,__ATOMIC_RELEASE);   // v5

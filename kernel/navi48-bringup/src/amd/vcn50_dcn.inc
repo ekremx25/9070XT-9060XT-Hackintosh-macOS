@@ -78,6 +78,9 @@ n48vcnrt::Code vcn50DisplayAcquire(uint32_t&t,uint32_t&gen,uint64_t&cap){
     !gHdmiLease.presentation_owner(c.lease.token)||!amdgpu::dal_hdmi_owned(c.lease.token)||
     !__atomic_load_n(&gDmBusy,__ATOMIC_ACQUIRE))return refuse(2u);
  auto*ring=dp2e::ring_owner();if(!ring||ring!=&gDpTransport.ring)return refuse(3u);
+ if(vcnDualView()){
+  if(!dualCapture(c.lease.token)){N48LOG("VCN DP2: 160/165 capture refused");return refuse(11u);}
+ }else{
  if(!scanDpPrivateHealthy(c.lease.generation,c.lease.token))return refuse(4u);
  IOLock*l=gScan.lock;if(!l)return refuse(5u);IOLockLock(l);
  const bool settled=!gScan.dpOriginal.returning&&!gScan.restoring&&!gScan.wantRestore&&!gScan.restoreFailed&&
@@ -94,6 +97,7 @@ n48vcnrt::Code vcn50DisplayAcquire(uint32_t&t,uint32_t&gen,uint64_t&cap){
 // VCN55-BEGIN
  if(!vcn55Capture(c.lease.token))return refuse(10u);
 // VCN55-END
+ }
  __atomic_store_n(&gV50RefuseStep,0u,__ATOMIC_RELEASE);   // v5
  t=c.lease.token;gen=c.lease.generation;cap=c.lease.epoch;
  gV50Ring=ring;gV50Wptr=ring->wptr;gV50Rptr=ring->rptr;
@@ -148,6 +152,11 @@ bool vcn50Sample(n48vcn50::Evidence&e,bool measure){
  e.elapsedUs=uint32_t(::now_ns()/1000ull-start);e.frames0=(xx-x)&0xffffffu;
  const auto delta=(yy-y)&0xffffffu;
  if(e.secondaryPipe==1u)e.frames1=delta;else if(e.secondaryPipe==2u)e.frames2=delta;
+ if(vcnDualView()){
+  e.secondaryPipe=0u;
+  return gV55Layout==n48vcn55::Pipe1Dp165&&x!=UINT32_MAX&&xx!=UINT32_MAX&&y!=UINT32_MAX&&yy!=UINT32_MAX&&
+   n48vcn55::frames(e.frames0,e.elapsedUs,165)&&n48vcn55::frames(delta,e.elapsedUs,160);
+ }
  return n48vcn55::qualified(gV55Layout)&&x!=UINT32_MAX&&xx!=UINT32_MAX&&y!=UINT32_MAX&&yy!=UINT32_MAX&&
   n48vcn55::frames(e.frames0,e.elapsedUs,__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE))&&   // The live pair rate (was 160)
  (!secondary||n48vcn55::frames(delta,e.elapsedUs,e.secondaryPipe==1u?vcn55Pipe1Hz():165u));   // Pipe 1 at its own rate

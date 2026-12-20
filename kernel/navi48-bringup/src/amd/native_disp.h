@@ -21,6 +21,8 @@ void     n48disp_on_hung(void);                    // (K2) the HUNG latch was se
 void     n48disp_on_withdraw(void);                // the nub was withdrawn / the kext stops: forget the pipes, disarm the mirror, release the accelerator reference
 
 // Pipeadopt succeeded this boot (gD.adopted); one atomic load. fbpublish refuses while it is true (and the display nub's presence refuses pipeadopt / pipearm 1: n48disp::fb_interlock_refuses).
+void n48disp_arrival_enable(bool enabled);
+void n48disp_arrival(uint32_t inst);
 bool     n48disp_pipe_adopted(void);
 // Navi48DisplayNub.cpp: a Navi48DisplayNub is published (never withdrawn in M5). One atomic load.
 bool     n48fb_nub_exists(void);

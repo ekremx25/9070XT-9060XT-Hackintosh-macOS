@@ -78,7 +78,14 @@ struct State { bool enabled, powered, quarantined, reserved; uint64_t lastUs; };
 struct Snapshot {
  uint32_t dfsF,dfsD,pll,power,status,vcpu,mainMilliHz,activity,lit;
  uint32_t frames[4],position[4],delta[4],elapsedUs;
+ bool staticDpLease;
 };
+// At the fixed 750 MHz floor, the observed DCF divider is 0x18 instead of
+// 0x19. Require the same idle state on entry and after the power-down.
+inline bool idleDivider(const Snapshot&s){
+ if(!s.staticDpLease)return s.dfsD==25u;
+ return s.dfsD==24u&&s.dfsF==25u&&s.pll==0x2du&&s.lit==3u&&s.activity==4u;
+}
 struct Report {
  Code code; Op op; uint32_t flags, discovery, firmware, response, sent;
  Snapshot before,after;
@@ -152,7 +159,7 @@ template<class E> Code execute(State&s,Op op,E&e,Report&r) {
  auto c=e.snapshot(r.before,true);
  if(c!=Code::Ok)return fail(c,!up);
  c=displayReason(r.before);if(c!=Code::Ok)return fail(c,!up);
- if(up&&r.before.dfsD!=25u)return fail(Code::Divider,false);
+ if(up&&!idleDivider(r.before))return fail(Code::Divider,false);
  const auto sentCode=e.send(up,r.response,r.sent);
  // Capture evidence even after an uncertain answer; never send cleanup/retry.
  if(up&&sentCode==Code::Ok)s.powered=true;
@@ -160,7 +167,7 @@ template<class E> Code execute(State&s,Op op,E&e,Report&r) {
  if(sentCode!=Code::Ok)return fail(sentCode,r.sent||!up||sentCode==Code::Mailbox);
  if(c!=Code::Ok)return fail(c,true);
  if(displayReason(r.after)!=Code::Ok||r.after.lit!=r.before.lit)return fail(Code::Frames,true);
- if(!up&&r.after.dfsD!=25u)return fail(Code::Divider,true);
+ if(!up&&!idleDivider(r.after))return fail(Code::Divider,true);
  if(!up){s.powered=false;e.release();s.reserved=false;}
  s.lastUs=e.now();return finish(Code::Ok);
 }

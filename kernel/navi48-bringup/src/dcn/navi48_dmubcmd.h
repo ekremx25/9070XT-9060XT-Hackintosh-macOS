@@ -202,7 +202,8 @@ static inline uint32_t n48dm_replay_unarg(uint64_t a, uint32_t *off)
 enum { N48DM_TPL_NONE = 0, N48DM_TPL_PCLK_OTG3_ON = 1, N48DM_TPL_PCLK_OTG3_OFF = 2, N48DM_TPL_PCLK_OTG1_ON = 3, N48DM_TPL_PCLK_OTG1_OFF = 4, N48DM_TPL_PHYC_ENABLE_DVI = 5, N48DM_TPL_PHYC_DISABLE = 6, N48DM_TPL_DIGC_SETUP_DVI = 7,
        N48DM_TPL_PCLK_OTG2_ON = 8, N48DM_TPL_PCLK_OTG2_OFF = 9, N48DM_TPL_PHYD_ENABLE_DVI = 10, N48DM_TPL_PHYD_DISABLE = 11, N48DM_TPL_DIGD_SETUP_DVI = 12,
        N48DM_TPL_PCLK_OTG2_1440_ON = 13, N48DM_TPL_PHYD_ENABLE_DVI_1440 = 14, N48DM_TPL_DIGD_SETUP_DVI_1440 = 15,
-       N48DM_TPL_PCLK_OTG1B_ON = 16, N48DM_TPL_PCLK_OTG1B_OFF = 17, N48DM_TPL_PHYB_ENABLE_DVI = 18, N48DM_TPL_PHYB_DISABLE = 19, N48DM_TPL_DIGB_SETUP_DVI = 20, N48DM_TPL_COUNT = 20 };
+       N48DM_TPL_PCLK_OTG1B_ON = 16, N48DM_TPL_PCLK_OTG1B_OFF = 17, N48DM_TPL_PHYB_ENABLE_DVI = 18, N48DM_TPL_PHYB_DISABLE = 19, N48DM_TPL_DIGB_SETUP_DVI = 20,
+       N48DM_TPL_PCLK_OTG2C_ON = 21, N48DM_TPL_PHYC2_ENABLE_DVI = 22, N48DM_TPL_DIGC2_SETUP_DVI = 23, N48DM_TPL_COUNT = 20 };
 // (issue #15) templates 16..20 = the monitor A's 3..7 for instance 1 on ROUTE B, the HDMI connector on PHY B of the Sapphire RX 9060 XT (VBIOS route HDMI-A / 0x320c /
 // 0x221e / ddc 1 / hpd 2). The firmware gets REAL instance numbers (the port exchange is a register-accessor layer, it never rewrites a DMUB command), so these carry the hardware's:
 //   16 / 17 pclk-otg1b-on / -off : set_pixel_clock_parameter_v1_7 as 3 / 4 but pll_id 0x15 = ATOM_COMBOPHY_PLL1 (the PLL number equals the PHY it feeds, the rule of 3 and 8) and
@@ -232,6 +233,12 @@ static const struct n48dm_tpl n48dm_tpls[N48DM_TPL_COUNT] = {
     { "phyb-enable-dvi", { N48DM_HDR_XMIT, 0x04020101u, 0x00003A02u, 0x000C0002u, 0u } },
     { "phyb-disable",    { N48DM_HDR_XMIT, 0x04020001u, 0x00003A02u, 0x000C0002u, 0u } },
     { "digb-setup-dvi",  { N48DM_HDR_DIGENC, 0x04020F01u, 0x00003A02u, 0x00000000u, 0u } },
+};
+// Private to the Navi44 third display sender. Keep the public verb allowlist unchanged.
+static const struct n48dm_tpl n48dm_tpls_c2[3] = {
+    { "pclk-otg2c-on",    { N48DM_HDR_PCLK, 0x0016A8C8u, 0x00022016u, 0x00000002u, 0u } },
+    { "phyc2-enable-dvi", { N48DM_HDR_XMIT, 0x04020102u, 0x00003A02u, 0x000C0003u, 0u } },
+    { "digc2-setup-dvi",  { N48DM_HDR_DIGENC, 0x04020F02u, 0x00003A02u, 0x00000000u, 0u } },
 };
 static inline const struct n48dm_tpl *n48dm_tpl_get(uint32_t id) { return (id >= 1u && id <= N48DM_TPL_COUNT) ? &n48dm_tpls[id - 1u] : (const struct n48dm_tpl *)0; }
 /* 0.0.652 (M5), widened in 0.0.653: while the monitor B's plane is HELD (disp2 fbhold 2) the DMUB must not touch what the framebuffer scans. 0.0.652 refused only the two monitor B TEARDOWN templates (pclk-otg2-off, phyd-disable); the M5 review found the

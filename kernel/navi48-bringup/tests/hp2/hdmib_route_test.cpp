@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
         // ---- 7. (tester report 2026-12-16 19:36) every route-B hardware step passed; fbpublish read the EDID over line 2 (PHY C's) and got a NACK.
         //      On route B the EDID is on DDC line 1 ("EDID,DDC1"), allowed ONLY while route B is set.
         const std::string nub = slurp(src + "/Navi48DisplayNub.cpp");
-        CHECK(count(nub, "const uint32_t edidLine = routeB ? 1u : geom.ddcLine;") == 1u && count(nub, "n48dcn::fbEdid(edidLine, edid)") == 1u && count(nub, "n48dcn::fbEdid(geom.ddcLine") == 0u);
+        CHECK(count(nub, "const uint32_t edidLine = routeB ? 1u : (index == N48_DISP_INDEX && ::n48d2_monb_on_c) ? 2u : geom.ddcLine;") == 1u && count(nub, "n48dcn::fbEdid(edidLine, edid)") == 1u && count(nub, "n48dcn::fbEdid(geom.ddcLine") == 0u);
         CHECK(count(nub, "routeB ? \"EDID,DDC1\"") == 1u);
         CHECK(count(dcn, "const bool line1 = ddcLine == 1u && n48d2_mona_route() == N48D2_ROUTE_B;") == 1u && count(dcn, "n48dr::ddc_read_ex(env, ddcLine, block, line1)") == 1u);
     } else { std::printf("FAIL hdmib_route_test: no source directory argument\n"); ++bad; }

@@ -118,7 +118,11 @@ int main(int argc, char **argv) {
     // One place sets it, after the third display is decided.
     {   const size_t d3 = br.find("bool hdmi3 = hdmiParked && dp2 &&"), set = br.find("if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32(\"navi48-dp2hdmi\") == 1u && !hdmi3);");
         CHECK(d3 != std::string::npos && set != std::string::npos && d3 < set);
-        CHECK(count(br, "bool hdmi3 = ") == 1u && count(br, "hdmi3 = ") == 1u);      // decided once, never changed afterwards
+        CHECK(count(br, "bool hdmi3 = ") == 1u && count(br, "hdmi3 = ") == 2u);
+        CHECK(count(br, "bool hdmi3 = hdmiParked && dp2 && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()") == 1u);
+        const size_t gate = br.find("amdgpu::card().kind == amdgpu::CardKind::Navi44 && !hdmi3");
+        const size_t route = br.find("if (plug && edid) { hdmi3 = true; ::n48d2_monb_on_c = 1u;");
+        CHECK(d3 < gate && gate < route && route < set);
         size_t calls = 0;
         for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp" }) calls += count(n48test::source_with_parts(src + part), "dp2SetHdmiAllowed(");
         CHECK(calls == 1u);

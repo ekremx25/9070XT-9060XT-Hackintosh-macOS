@@ -424,6 +424,7 @@ void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // The nub: macOS sel
 bool dp2VrrWanted();
 void dp2HdrWant(bool on, const uint8_t *sdp);   // The nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
 bool dp2HdrWanted();
+bool dp2LinkLive();
 void dp2HotplugStart();              // Declared here for single-display boot arming (navi48_dp2_hotplug.inc)
 void dp2HotplugPause(bool paused);   // Declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // (global monitor modes, Navi48MainRates.h) the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.

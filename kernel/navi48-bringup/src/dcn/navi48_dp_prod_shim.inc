@@ -21,15 +21,14 @@ bool sxEngineSingleOn(uint64_t a);
 // NOT for the shared clock controller: its registers and its plan are in the hardware's frame (dpvClockPlan below).
 inline uint32_t dpvRead(uint32_t a) {
     if (!gDcn.dev || (uint64_t)a >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
-    if (gDpView.on && amdgpu::gPortSwap.on) return 0xffffffffu;
+    if (!dpViewValid()) return 0xffffffffu;
     const uint32_t h = n48view::hw_addr(gDpView, a);
     if ((uint64_t)h >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
-    return n48view::engine_word(gDpView, a, dcn_rreg(&gDcn, h));
+    return n48view::engine_word(gDpView, a, dpViewRead(h));
 }
 inline bool dpvWrite(uint32_t a, uint32_t v) {
-    if (!gDcn.dev || (uint64_t)a >= gDcn.dev->rmmioSize / 4 || (gDpView.on && amdgpu::gPortSwap.on)) return false;
-    amdgpu::WREG32(*gDcn.dev, n48view::hw_addr(gDpView, a), n48view::hw_word(gDpView, a, v));
-    return true;
+    if (!gDcn.dev || (uint64_t)a >= gDcn.dev->rmmioSize / 4 || (!dpViewValid())) return false;
+    return dpViewWrite(n48view::hw_addr(gDpView, a), n48view::hw_word(gDpView, a, v));
 }
 // The shared clock plan names HARDWARE pipes; the engine's plan (pipes 0 + 3 the pair, pipe 1 the other display) through the view.
 template <class P> inline void dpvClockPlan(P &p) {

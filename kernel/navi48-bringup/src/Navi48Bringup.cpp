@@ -414,30 +414,8 @@ bool Navi48Bringup::consoleWrite(uint64_t consoleOff, const void *src, size_t le
 }
 
 
-// Role swap (dcn/navi48_roleswap_pure.h; NVRAM navi48-roleswap=1, a ONE-boot switch written back to 0 when it is read, so a boot that
-// goes wrong is followed by an ordinary one). Stage 2: the firmware lit another display on the lowest connector; this driver lights the 4K
-// on pipe 0 and the boot goes on as in the qualified layout. Read in captureBootFramebuffer (the console must be sized for the 4K
-// before RDNA4FB and this driver's own VRAM plan use it), decided in nativeBoot from the EDIDs, lit after the DAL firmware start.
-static bool gRoleSwapArmed = false, gRoleSwapConsole = false;
-static uint32_t gRoleSwapFrom = 0xffu, gRoleSwapTo = 0xffu;
 namespace { uint32_t nb_nvram_u32(const char *name); }
-static bool nb_roleswap_take() { return gRoleSwapArmed; }
-bool n48_roleswap_active() { return gRoleSwapTo < n48port::kDpConnectors; }      // the S3 arming refuses a swapped boot
-static bool nb_roleswap_disarm() {
-	if (nb_nvram_u32("navi48-roleswap") != 1u) return false;
-	bool wr = false;
-	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
-		if (OSData *zero = OSData::withBytes("0", 1)) {
-			wr = options->setProperty("navi48-roleswap", zero);
-			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-roleswap");
-			zero->release();
-		}
-		options->release();
-	}
-	const bool ok = wr && nb_nvram_u32("navi48-roleswap") == 0u;
-	N48LOG("roleswap: NVRAM navi48-roleswap=1 read and %s", ok ? "written back to 0 (one boot)" : "NOT written back: ignored");
-	return ok;
-}
+bool n48_roleswap_active() { return false; }
 
 bool Navi48Bringup::captureBootFramebuffer() {
 	PE_Video video {};
@@ -445,32 +423,6 @@ bool Navi48Bringup::captureBootFramebuffer() {
 	if (!platform || platform->getConsoleInfo(&video) != kIOReturnSuccess) {
 		N48LOG("vram: getConsoleInfo failed — boot framebuffer location unknown");
 		return false;
-	}
-	// Role swap: the firmware lit a display on the lowest connector and another DisplayPort connector has a sink. The console becomes
-	// 3840 x 2160 (same base, 32 bpp) BEFORE RDNA4FB reads it and before this driver places its own VRAM above it: the 4K that the
-	// native boot lights on pipe 0 scans that size. The EDIDs are checked later (nativeBoot); a mismatch there stops the activation.
-	if (!gRoleSwapArmed && nb_roleswap_disarm()) {
-		gRoleSwapArmed = true;
-		uint32_t be[n48port::kDpConnectors] = {}, hpd[n48port::kDpConnectors] = {}; uint32_t others = 0u;
-		IpDiscovery::IpEntry e {};
-		const bool regs = ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) && e.numBases >= 3;
-		for (uint32_t i = 0; regs && i < n48port::kDpConnectors; ++i) {
-			be[i] = regRead32((e.bases[2] + n48port::kDigBeEn0 + n48port::kEncStride * i) * 4u);
-			hpd[i] = regRead32((e.bases[2] + n48port::kHpdStatus0 + 8u * i) * 4u);
-		}
-		const uint32_t lit = regs ? n48port::discover(be, hpd) : 0xffu;
-		for (uint32_t i = 0; regs && i < n48port::kDpConnectors; ++i) if (i != lit && hpd[i] != 0xffffffffu && (hpd[i] & 2u)) ++others;
-		const bool small = video.v_width != 3840u || video.v_height != 2160u;
-		if (regs && lit < n48port::kDpConnectors && others >= 1u && small && video.v_depth == 32u) {
-			PE_Video big = video;
-			big.v_width = 3840u; big.v_height = 2160u; big.v_rowBytes = 3840u * 4u; big.v_length = 3840u * 4u * 2160u;
-			const IOReturn rc = platform->setConsoleInfo(&big, kPEBaseAddressChange);
-			PE_Video now {};
-			if (rc == kIOReturnSuccess && platform->getConsoleInfo(&now) == kIOReturnSuccess && now.v_width == 3840u && now.v_height == 2160u) {
-				N48LOG("roleswap: the console %lux%lu (rowBytes %lu) is now 3840x2160 (rowBytes 15360) at the same base: the 4K is lit on pipe 0 later in this boot", video.v_width, video.v_height, video.v_rowBytes);
-				video = now; gRoleSwapConsole = true;
-			} else N48LOG("roleswap: the console could not be resized (rc %#x): the swap is off for this boot", rc);
-		} else N48LOG("roleswap: the console is not resized here (lit connector %u, other sinks %u, console %lux%lu depth %lu; RDNA4FB, which starts first, may have done it)", lit, others, video.v_width, video.v_height, video.v_depth);
 	}
 	// v_baseAddr carries flag bits in its low bits on this platform (RDNA4FB
 	// observed 0x840000001); the base itself is page aligned.

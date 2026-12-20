@@ -62,6 +62,14 @@ int main() {
         f = ok; f.foreign = false; CHECK(boot(f) == Boot::MainNotForeign);          // the 4K is the main display: its own engine, no view
         f = ok; f.mainHdmi = true; CHECK(boot(f) == Boot::MainHdmi);
         f = ok; f.portSwap = true; CHECK(boot(f) == Boot::MainExchange);            // two exchanges cannot be stacked
+        for (unsigned p=0;p<3;++p) for(unsigned q=0;q<3;++q) {
+            f=ok; f.primary=f.primaryAux=p; f.secondConnector=q; f.portSwap=p!=1; f.maxRefresh=160;
+            CHECK((boot(f)==Boot::On)==(p!=q));
+            if(f.portSwap){
+                f.primaryAux=(p+1)%3; CHECK(boot(f)!=Boot::On);
+                f.primaryAux=p; f.maxRefresh=60; CHECK(boot(f)!=Boot::On);
+            }
+        }
         f = ok; f.irregular = true; CHECK(boot(f) == Boot::Irregular);
         f = ok; f.second = false; CHECK(boot(f) == Boot::NoSecond);
         f = ok; f.secondIdle = true; CHECK(boot(f) == Boot::SecondIdle);
@@ -92,11 +100,11 @@ int main() {
         N48DispMode4 d{};
         CHECK(!row(on, 3u, &d) && !offered_mode(on, kId160 | (2u << 8)));            // sizes off: the three rows only
         CHECK(offered_mode(on, kId160) && offered_mode(sz, kId160));
-        static const uint32_t kWs[3] = { 5120u, 6016u, 6720u }, kHs[3] = { 2880u, 3384u, 3780u };
+        static const uint32_t kWs[] = { 5120u, 6016u, 6720u, 4608u, 5760u, 6400u }, kHs[] = { 2880u, 3384u, 3780u, 2592u, 3240u, 3600u };
         for (uint32_t k = 0; k < kRowsMax; ++k) {
             CHECK(row(sz, k, &d));
             const uint32_t step = k / 3u, rate = n48dp2m::rate_of(d.id);
-            CHECK(n48dp2m::size_of(d.id) == step && is_engine(rate) && rate == kRows[k % 3u].id && d.flags == N48_DM4_VALID);
+            CHECK(n48dp2m::size_of(d.id) == n48dp2m::draw_step(step) && is_engine(rate) && rate == kRows[k % 3u].id && d.flags == N48_DM4_VALID);
             CHECK(d.w == (step ? kWs[step - 1u] : 3840u) && d.h == (step ? kHs[step - 1u] : 2160u) && d.pitchBytes == d.w * 4u);
             CHECK(d.htotal == kRows[k % 3u].htotal && d.vtotal == kRows[k % 3u].vtotal);     // the timing is the plane-size row's
             CHECK(((d.refresh1616 + 0x8000u) >> 16) == hz_of(rate));
@@ -136,7 +144,7 @@ int main() {
         CHECK(row(g, 2u, &m) && m.id == n48dp2m::mode_id(kId120, 1u) && m.w == 5120u);       // the next row is the first drawing size, not 160 Hz
         CHECK(row(g, 3u, &m) && m.id == n48dp2m::mode_id(kId144, 1u));
         uint32_t n = 0u; while (row(g, n, &m)) { CHECK(hz_of(n48dp2m::rate_of(m.id)) <= 144u); ++n; }
-        CHECK(n == 2u * (1u + n48dp2m::kDrawSteps));
+        CHECK(n == 2u * (1u + n48dp2m::kUhdCount));
         CHECK(offered_mode(g, kId144) && !offered_mode(g, kId160) && !offered_mode(g, n48dp2m::mode_id(kId160, 1u)) && offered_mode(g, n48dp2m::mode_id(kId120, 2u)));
         g.maxHz = 120u; CHECK(rates(g) == 1u && row(g, 0u, &m) && m.id == kId120 && row(g, 1u, &m) && m.id == n48dp2m::mode_id(kId120, 1u) && !offered_mode(g, kId144));
         g.maxHz = 75u; CHECK(rates(g) == 0u && !row(g, 0u, &m) && !offered_mode(g, kId120));

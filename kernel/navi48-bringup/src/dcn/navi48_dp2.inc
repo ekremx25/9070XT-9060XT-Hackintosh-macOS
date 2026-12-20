@@ -824,7 +824,8 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
     (void)ctx_mode(*c, 1u);      // `up` always starts the pipe at 60 Hz
     bool ok = false;
     if (tpl) {      // (third display) the monitor B's template through THIS sender (the ring of whichever firmware runs)
-        const n48dm_tpl *t = n48dm_tpl_get(tpl);
+        const n48dm_tpl *t = ::n48d2_monb_on_c && tpl >= N48DM_TPL_PCLK_OTG2C_ON && tpl <= N48DM_TPL_DIGC2_SETUP_DVI
+            ? &n48dm_tpls_c2[tpl - N48DM_TPL_PCLK_OTG2C_ON] : n48dm_tpl_get(tpl);
         out->stage = 240u + (tpl & 15u);
         if (!t) ok = stop(*c, N48DP2_BAD_ARG, 247, tpl);
         else if (disp2Held() || dp2e::gHdmiLive) ok = stop(*c, N48DP2_STATE, 248, tpl, dp2e::gHdmiLive);      // the monitor B's plane is held, or the slot's HDMI row owns PHY D / DIG3 / PLL3
@@ -889,6 +890,7 @@ uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu:
 // (third display, stage 1) the three firmware commands of the boot HDMI stage (pixel clock for OTG2 on PLL3, PHY D on, DIG3 stream setup; 1920x1080@60 DVI)
 // when the second DisplayPort display's firmware is already loaded: verb 95 speaks the pre-OS ring only and refuses there (status 22). 1 = bad template.
 uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) {
-    if (tpl != N48DM_TPL_PCLK_OTG2_ON && tpl != N48DM_TPL_PHYD_ENABLE_DVI && tpl != N48DM_TPL_DIGD_SETUP_DVI) return 1;
+    if (tpl != N48DM_TPL_PCLK_OTG2_ON && tpl != N48DM_TPL_PHYD_ENABLE_DVI && tpl != N48DM_TPL_DIGD_SETUP_DVI &&
+        !(::n48d2_monb_on_c && tpl >= N48DM_TPL_PCLK_OTG2C_ON && tpl <= N48DM_TPL_DIGC2_SETUP_DVI)) return 1;      // local 3display
     return dp2x(N48DP2_OP_PROBE, N48DP2_MAGIC, out, ctx, tpl);
 }

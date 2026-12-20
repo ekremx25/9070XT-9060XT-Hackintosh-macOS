@@ -12,7 +12,9 @@ namespace n48vcn48 {
 // allocator that is never returned). 0.1.171: every slot (was 4): a decoder in slots 4..7 had only the BO output path, the CPU
 // reading the picture out of VRAM (~1 s for a 4K Main10 picture: Resolve, 12 Dec 2026, froze on 4K once it held more than four
 // decoders). 8 x 40 MiB of windows leave the surface arena ~150 MiB of the 512 MiB GART (arenaWant) instead of 256.
-constexpr uint64_t Budget=4096ull*1024*1024,VisibleBudget=512ull*1024*1024;
+// 19 Dec 2026: 16 slots, an 8 GiB total (the device-only pool is 14.5 GiB); the CPU-visible bound stays 512 MiB, so it is memory that
+// stops a session past ~12 of the largest kind, not the slot count.
+constexpr uint64_t Budget=8192ull*1024*1024,VisibleBudget=512ull*1024*1024;
 constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=kDecodeSlots;
 static_assert(kDecodeSlots>=kSysSlots&&kDecodeSlots<=16u,"decoder session slots");
 constexpr uint32_t align(uint32_t n,uint32_t a){return (n+a-1)&~(a-1);}
@@ -182,9 +184,9 @@ inline uint64_t minRequiredVis(const Layout&l,bool requireVisArena4){
  return sz[0]+sz[1]+sz[2]+(need4?sz[4]:0ull)+sz[5];
 }
 // Admission of a new session before anything is allocated.
-inline bool admits(unsigned active,uint64_t allocated,uint64_t allocatedVisible,const Layout&l,bool requireVisArena4=true){
+inline bool admits(unsigned active,uint64_t allocated,uint64_t allocatedVisible,const Layout&l,bool requireVisArena4=true,uint64_t limit=Budget){
  const uint64_t tot=bytes(l),vis=minRequiredVis(l,requireVisArena4);
- return active<kDecodeSlots&&allocated<=Budget&&tot<=Budget-allocated&&allocatedVisible<=VisibleBudget&&vis<=VisibleBudget-allocatedVisible;
+ return active<kDecodeSlots&&limit<=Budget&&allocated<=limit&&tot<=limit-allocated&&allocatedVisible<=VisibleBudget&&vis<=VisibleBudget-allocatedVisible;
 }
 constexpr int kArenaPlaced=-1,kArenaReserveRefused=-2;
 // Pure 6-arena placement shared by kernel allocate() and host allocator models:
@@ -502,11 +504,12 @@ struct Sessions {
  Session s[kDecodeSlots];uint32_t generation;
  unsigned count()const{unsigned n=0;for(const auto&v:s)n+=v.live;return n;}
  Session*find(uint64_t owner,uint32_t handle){for(auto&v:s)if(v.live&&v.owner==owner&&v.handle==handle)return &v;return nullptr;}
- Session*claim(uint64_t owner,const n48v_create&c){
+ Session*claim(uint64_t owner,const n48v_create&c,unsigned capacity=kDecodeSlots){
   if(!owner||!createValid(c)||generation==UINT32_MAX)return nullptr;
   // An encoder needs a slot with the system-memory view (0..kSysSlots-1); a decoder takes any free slot.
   // So does AV1 (its frame record and tile data come through the view).
-  const unsigned lim=(enc(c)||av1(c))?kSysSlots:kDecodeSlots;
+  const unsigned maxSlots=(enc(c)||av1(c))?kSysSlots:kDecodeSlots;
+  const unsigned lim=capacity<maxSlots?capacity:maxSlots;
   for(unsigned i=0;i<lim;++i){auto&v=s[i];if(!v.live&&!v.uncertain){v={};v.config=c;v.owner=owner;v.handle=++generation;v.live=true;return &v;}}return nullptr;
  }
 };

@@ -73,7 +73,9 @@ int dp2EngineSetMode(const struct N48DispSnap *s, uint32_t mode, uint32_t *now) 
 // hardware here. 0 = on; otherwise nothing was changed.
 uint32_t dp2EngineViewBoot(uint32_t port){
  if(!gDcn.dev||!gDcn.seg[1]||!gDcn.seg[2]||!gDcn.seg[3])return 1u;
- if(port>2u||port==n48port::kHome||amdgpu::gPortSwap.on||gDpView.on||dcn41_dmub_port()!=n48port::kHome)return 2u;
+ const uint32_t primary=amdgpu::gPortSwap.on?amdgpu::gPortSwap.port:n48port::kHome;
+ if(gDpView.on||amdgpu::gPortsIrregular||dcn41_dmub_port()!=primary||dp2e::gConnReal!=port||
+    !n48e2r::distinct_dp(primary,amdgpu::main_aux_real(),port))return 2u;
  if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=0u||gDpTransport.touched)return 3u;   // the engine already ran in this boot
  // Stage 6: this layout stands on the foreign main display's clock hold (the second display's 4K60 runs on its floors). The engine can only
  // run under that owner and from those floors: without the hold, or when the shared clock controller cannot take the floors as its rest
@@ -84,6 +86,7 @@ uint32_t dp2EngineViewBoot(uint32_t port){
   if(!ok)return 6u;}
  n48view::View v{};
  v.pipes=true;v.port=port;v.aux=port;v.seg[1]=gDcn.seg[1];v.seg[2]=gDcn.seg[2];v.seg[3]=gDcn.seg[3];v.on=true;
+ viewPrimary=primary;
  gDpView=v;
  dcn41_dmub_set_port(port);
  __atomic_store_n(&gDp2EngRoute,1u,__ATOMIC_RELEASE);

@@ -45,9 +45,9 @@ struct DpCursorRuntime {
   if(!out||!guard(v)||!dcn41_dp_cursor_mask(seg,off,false)||seg>=DCN41_NUM_SEGS)return false;
   const uint64_t a=(uint64_t)gDcn.seg[seg]+off;if(a>=gDcn.dev->rmmioSize/4)return false;
   // The engine's frame -> the hardware's (option 4: HUBP0 / CM_CUR0 / OTG0 are the 4K's HUBP1 / CM_CUR1 / OTG1 with the view on; identity off).
-  if(gDpView.on&&amdgpu::gPortSwap.on)return false;
+  if(!dpViewValid())return false;
   const uint32_t h=n48view::hw_addr(gDpView,(uint32_t)a);if(h>=gDcn.dev->rmmioSize/4)return false;
-  *out=n48view::engine_word(gDpView,(uint32_t)a,dcn_rreg(&gDcn,h));return *out!=UINT32_MAX&&!s.failed;
+  *out=n48view::engine_word(gDpView,(uint32_t)a,dpViewRead(h));return *out!=UINT32_MAX&&!s.failed;
  }
  static bool write(void*v,uint32_t seg,uint32_t off,uint32_t value){
   auto&s=*static_cast<DpCursorRuntime*>(v);uint32_t before=0;
@@ -55,7 +55,7 @@ struct DpCursorRuntime {
   if(!mask||!gScan.dpHold.touched||!read(v,seg,off,&before)||((before^value)&~(mask|ro))||(value&ro))return false;
   const uint32_t e=gDcn.seg[seg]+off,a=n48view::hw_addr(gDpView,e),hv=n48view::hw_word(gDpView,e,value);   // read() refused a stacked exchange
   if(!dcn41_allow_write(&gDcn.allow,a,hv,"dp120-cursor")||!guard(v))return false;
-  s.hw.mutation_attempted=true;amdgpu::WREG32(*gDcn.dev,a,hv);return guard(v);
+  s.hw.mutation_attempted=true;return dpViewWrite(a,hv)&&guard(v);
  }
  static void delay(void*,uint32_t us){IODelay(us);}
  // why: 1 provider / producer 2 hardware state 3 pull or ownership 4 split 5 upload 6 move or submit 7 generation 8 disable 9 retire 10 activate

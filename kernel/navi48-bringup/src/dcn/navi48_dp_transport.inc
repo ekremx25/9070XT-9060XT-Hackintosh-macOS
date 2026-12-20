@@ -123,7 +123,7 @@ struct DpTransport {
   if(!gDcn.dev||!gDcn.armed)return stopReject(StopDevice);
   // Option 4: with the engine view on, the firmware commands the engine builds (PHY / hot-plug of "connector 1") must name the 4K's
   // connector too (dcn41_dmub_set_port): otherwise a transmitter command would reach the firmware's display. Every step passes here.
-  if(gDpView.on&&(dcn41_dmub_port()!=gDpView.port||amdgpu::gPortSwap.on))return stopReject(StopState);
+  if(!dpViewValid())return stopReject(StopState);
   if(!dm_latched_on())return stopReject(StopLatched);
   if(__atomic_load_n(&gTrialClosing,__ATOMIC_ACQUIRE))return stopReject(StopClosing);
   if(__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE))return stopReject(StopTrialBusy);
@@ -240,10 +240,10 @@ struct DpTransport {
   if(!guard())return fail();
   if(a>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,a);
   // `a` is in the engine's frame; the view (off = identity) names the register and the word the hardware really has.
-  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopReadRange,a);   // two connector exchanges must never stack
+  if(!dpViewValid())return stopFailure(StopReadRange,a);   // two connector exchanges must never stack
   const uint32_t h=n48view::hw_addr(gDpView,a);
   if(h>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,h);
-  v=n48view::engine_word(gDpView,a,dcn_rreg(&gDcn,h));
+  v=n48view::engine_word(gDpView,a,dpViewRead(h));
   if(v==0xffffffffu)return stopFailure(StopReadAllOnes,a,0,v);
   return guard()?true:fail();
  }
@@ -253,9 +253,9 @@ struct DpTransport {
   if(!dcn41_allow_write(&gDcn.allow,a,v,"dp120-private")){lastWriteAbsReason=2;return stopFailure(StopWriteAllow,a,v);}
   if(!mutation()){lastWriteAbsReason=3;return stopFailure(StopMutation,a,v);}
   if(a<gDcn.seg[2]||!auxReg(a-gDcn.seg[2],true))nonAuxWriteAttempted=true;
-  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopWriteAllow,a,v);   // two connector exchanges must never stack
+  if(!dpViewValid())return stopFailure(StopWriteAllow,a,v);   // two connector exchanges must never stack
   // The allow list and the engine's contract are in the engine's frame (`a`); the hardware gets the view's register and word.
-  lastWriteAbsIssued=true;amdgpu::WREG32(*gDcn.dev,n48view::hw_addr(gDpView,a),n48view::hw_word(gDpView,a,v));
+  lastWriteAbsIssued=true;if(!dpViewWrite(n48view::hw_addr(gDpView,a),n48view::hw_word(gDpView,a,v)))return stopFailure(StopWriteAllow,a,v);
   if(!guard()){lastWriteAbsReason=4;return fail();}
   return true;
  }

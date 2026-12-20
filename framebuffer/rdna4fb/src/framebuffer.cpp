@@ -790,15 +790,6 @@ void RDNA4FB::probeEDID() {
 	bool any = false;
 	bool cacheChosen = edidLen != 0;
 	bool cacheFitsFb = true, cacheRetaken = false;      // the role swap's retake (below)
-	// Role swap (Navi48Bringup, NVRAM navi48-roleswap=1, one boot): the kernel driver lights the 4K on pipe 0 although the firmware lit
-	// another display. This driver usually starts before it, so the switch is still 1 here (the kernel driver writes it back to 0).
-	bool swapArmed = false;
-	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
-		if (OSData *v = OSDynamicCast(OSData, options->getProperty("navi48-roleswap")))
-			swapArmed = v->getLength() >= 1 && static_cast<const char *>(v->getBytesNoCopy())[0] == '1';
-		options->release();
-	}
-	if (swapArmed) FBLOG("edid: NVRAM navi48-roleswap=1: a later DisplayPort 4K sink may become the main display");
 	bool dp4kArmed = false;
 	{
 		uint32_t safe = 0, dv = 0;
@@ -869,13 +860,9 @@ void RDNA4FB::probeEDID() {
 
 		// Choose the first valid base only once. An incomplete primary AUX
 		// cache must not silently substitute a later HDMI connector's EDID.
-		// Role swap (the kernel's NVRAM navi48-roleswap=1, stage 2): the kernel driver sized the console for the display it lights
-		// as the main one. When the first EDID's preferred size is not the console's and a LATER DisplayPort sink's is, that sink is the
-		// main display: its EDID replaces the first choice (once). Any other layout keeps the first valid EDID, as before.
 		const bool is4k = t.hActive == 3840u && t.vActive == 2160u;
-		const bool roleSwapResize = swapArmed && cacheChosen && viaAux && is4k && !cacheRetaken && cacheFitsFb && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u);
 		bool dp4kPromoteResize = false;
-		if (!roleSwapResize && dp4kArmed && viaAux && is4k && !cacheRetaken && inst < 3u && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u)) {
+		if (dp4kArmed && viaAux && is4k && !cacheRetaken && inst < 3u && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u)) {
 			const uint32_t beEn = regReadDmu(2, rdna4dp4k::kBeEnCntl[inst]);
 			const uint32_t hpd = regReadDmu(2, rdna4dp4k::kHpdStatus[inst]);
 			const bool lit = rdna4dp4k::boot_connector_lit(inst, beEn, hpd);
@@ -912,7 +899,7 @@ void RDNA4FB::probeEDID() {
 			FBLOG("edid: dp4k: AUX%u beEn=0x%x hpd=0x%x lit=%u fitsBar0=%u vramOk=%u dpcdOk=%u -> resize=%u",
 			      (unsigned)inst, beEn, hpd, (unsigned)lit, (unsigned)fitsBar0, (unsigned)vramOk, (unsigned)dpcdOk, (unsigned)dp4kPromoteResize);
 		}
-		if (roleSwapResize || dp4kPromoteResize) {
+		if (dp4kPromoteResize) {
 			// The console becomes 3840 x 2160 at the same base before macOS or the kernel driver use its size: the 4K scans it on pipe 0.
 			PE_Video video {};
 			IOPlatformExpert *platform = getPlatform();
@@ -1015,7 +1002,7 @@ void RDNA4FB::probeEDID() {
 				if (resized) {
 					FBLOG("edid: role swap: the console %ux%u is now 3840x2160 (stride 15360) at the same base", (unsigned)fbWidth, (unsigned)fbHeight);
 					fbWidth = 3840u; fbHeight = 2160u; fbRowBytes = 3840u * 4u; fbLength = static_cast<uint64_t>(fbRowBytes) * fbHeight;
-					if (roleSwapResize || (dp4kPromoteResize && cacheChosen)) cacheFitsFb = false;      // the first choice (the firmware's / unlit display) no longer fits the console
+					if (dp4kPromoteResize && cacheChosen) cacheFitsFb = false;      // the first choice (the firmware's / unlit display) no longer fits the console
 					setProperty("Console,Width", static_cast<uint64_t>(fbWidth), 32);
 					setProperty("Console,Height", static_cast<uint64_t>(fbHeight), 32);
 					setProperty("Console,RowBytes", static_cast<uint64_t>(fbRowBytes), 32);
@@ -3164,7 +3151,7 @@ bool RDNA4FB::start(IOService *provider) {
 			FBLOG("start: drawing sizes of this %u x %u panel (any monitor): %s", (unsigned)fbWidth, (unsigned)fbHeight, t);
 		}
 		if (dpHiDpiRequested) {
-			rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // One aperture, sized for the largest PUBLISHED drawing size
+			rdna4modes::Size big = dpHiDpiRequested == 2u ? rdna4modes::largest_size() : rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // One aperture, sized for the largest PUBLISHED drawing size
 			if (fbWidth != 3840u || fbHeight != 2160u) big = rdna4modes::Size{0u, 0u};   // The fixed table is only ever published for a 3840 x 2160 panel
 			const rdna4hidpi::Size gen = dpHiDpiRequested == 1u && genSizes.count ? genSizes.size[0] : rdna4hidpi::largest(genSizes);
 			if ((uint64_t)gen.width * gen.height > (uint64_t)big.width * big.height) big = rdna4modes::Size{gen.width, gen.height};

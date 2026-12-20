@@ -78,7 +78,7 @@ namespace n48dcn {
 // VCN55-BEGIN
 // VCN60-BEGIN
 bool vcn60Pipe1Generation(uint32_t);
-bool vcn60Candidate();bool vcn60DisplayOwned(uint32_t,n48vcn60::Failure&);
+bool vcnDualView();bool vcn60Candidate();bool vcn60DisplayOwned(uint32_t,n48vcn60::Failure&);
 bool vcn60RegistersHeld(uint32_t,n48vcn60::Failure&);void vcn60Health();
 // VCN60-END
 bool vcn55Pipe1Retained();

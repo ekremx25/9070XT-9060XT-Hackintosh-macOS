@@ -129,7 +129,10 @@
                 | ((((uint32_t)(val)) << (reg##__##field##__SHIFT))          \
                    & ((uint32_t)(reg##__##field##_MASK)))))
 
+#include "vcn_card_policy.h"
 namespace amdgpu {
+static VcnCardPolicy gVideoPolicy=vcnPolicy(CardKind::Unknown,0);
+VcnCardPolicy activeVcnPolicy(){return gVideoPolicy;}
 
 // ----- Constants -----
 //
@@ -138,7 +141,8 @@ namespace amdgpu {
 // (see Deviation 4); these are only the fallbacks.
 constexpr uint64_t kFallbackVisibleVRAM  = 256ULL * 1024 * 1024;  // BAR0 default
 // 512 MiB, upstream amdgpu's default GART size (was 256 MiB: the video decoder's per-surface ranges need the room).
-constexpr uint64_t kGARTInitialSize      = 512ULL * 1024 * 1024;  // 512 MB
+// 1 GiB (19 Dec 2026, was 512 MiB): room for a GART window per video decoder session for 16 sessions (40 MiB each) plus the surface arena.
+constexpr uint64_t kGARTInitialSize      = 1024ULL * 1024 * 1024;  // 1 GiB
 //: window reserved at the TOP of the aperture for this driver's own buffers,
 // clear of Apple's bottom-up allocations (~2218 pages, 8.7 MiB). Our measured
 // footprint is 0x38000 (224 KiB); 4 MiB leaves ample headroom.
@@ -157,12 +161,12 @@ constexpr uint64_t kGARTAlignment        = 0x0000000100000000ULL;
 //   +0x00000000  fw_pri            1 MiB   PSP staging
 //   +0x00100000  PSP ring/cmd/fence       48 KiB
 //   +0x00200000  TMR               4 MiB
-//   +0x00700000  GART page table   1 MiB = 131072 PTEs = 512 MiB aperture (0.1.2; ends at +0x800000)
-//   +0x00800000  PDB0 (optional)   4 KiB
+//   +0x00700000  GART page table   2 MiB = 262144 PTEs = 1 GiB aperture (19 Dec 2026; ends at +0x900000)
+//   +0x00900000  PDB0 (optional)   4 KiB
 //   +0x01000000  fw_buf            8 MiB
 //   +0x01800000  VRAM allocator …  up to dev.vramLimit
 constexpr uint64_t kGMCGartPTVRAMOffset = 0x00700000;
-constexpr uint32_t kGMCGartPTBytes      = 1024 * 1024;   // Was 512 KiB
+constexpr uint32_t kGMCGartPTBytes      = 2 * 1024 * 1024;   // Was 1 MiB (512 MiB GART)
 // Replaces the reference's kPspReservedTopBytes heuristic with the fixed
 // layout above (Deviation 3).
 constexpr uint64_t kGMCVRAMAllocOffset  = 0x01800000;
@@ -175,7 +179,7 @@ static_assert(kGMCVRAMAllocOffset == n48rebar::kVisAllocOffset, "rebar_pure.h's 
 // and the SMU driver table (+0xE00000, amdgpu_smu.h:158). Nothing else claims
 // it, so the address is deterministic in every log — better for a page the
 // GMC walker fetches on every VMID-0 access than an allocator slot that moves.
-constexpr uint64_t kGMCPDB0VRAMOffset = 0x00800000;   // from dev.vramBase (0.1.2: was 0x780000, now behind the 1 MiB page table)
+constexpr uint64_t kGMCPDB0VRAMOffset = 0x00900000;   // from dev.vramBase (19 Dec 2026: behind the 2 MiB page table; was 0x800000)
 static_assert(kGARTInitialSize / 4096 * 8 == kGMCGartPTBytes, "the reserved page table must hold exactly the GART (review 0.1.2: a mismatch is a boot without GPU)");
 static_assert(kGMCGartPTVRAMOffset + kGMCGartPTBytes <= kGMCPDB0VRAMOffset && kGMCPDB0VRAMOffset + 4096 <= 0x00E00000, "GART page table, PDB0 and the SMU driver table (+0xE00000) must not overlap");
 constexpr uint32_t kGMCPDB0Bytes      = 4096;         // 512 entries x 8 B
@@ -289,7 +293,8 @@ gmc_mc_init(DeviceContext &dev, GMCContext &gmc)
     // uses ALIGN(mc->vram_end + 1, four_gb); the reference used a 16 KiB
     // align, which coincides on its hardware but not on ours — see
     // Deviation 5.
-    gmc.gart_size  = kGARTInitialSize;
+    gVideoPolicy = vcnPolicy(card().kind,dev.vramSizeBytes);
+    gmc.gart_size = gVideoPolicy.gart;
     gmc.gart_start = (gmc.vram_end + 1 + kGARTAlignment - 1)
                      & ~(kGARTAlignment - 1);
     gmc.gart_end   = gmc.gart_start + gmc.gart_size - 1;
@@ -662,13 +667,13 @@ gmc_alloc_resources(DeviceContext &dev, GMCContext &gmc)
     if (pt_bytes < kAMDGPUGPUPageSize) pt_bytes = kAMDGPUGPUPageSize;
     pt_bytes = (pt_bytes + kAMDGPUGPUPageSize - 1) &
                ~((uint64_t)kAMDGPUGPUPageSize - 1);
-    if (pt_bytes > kGMCGartPTBytes) {
+    if (pt_bytes > activeVcnPolicy().ptBytes()) {
         // The fixed layout reserves exactly kGMCGartPTBytes at
         // dev.vramBase + kGMCGartPTVRAMOffset; growing past it would run
         // into fw_buf at +0x1000000.
         GMC_LOG("alloc_resources: PT needs %llu B but only %u B reserved "
                 "at vram+%#llx",
-                (unsigned long long)pt_bytes, (unsigned)kGMCGartPTBytes,
+                (unsigned long long)pt_bytes, (unsigned)activeVcnPolicy().ptBytes(),
                 (unsigned long long)kGMCGartPTVRAMOffset);
         return kIOReturnNoSpace;
     }
@@ -1294,7 +1299,7 @@ gmc_pdb0_build(DeviceContext &dev, GMCContext &gmc)
         return kIOReturnUnsupported;
     }
 
-    const uint64_t pdb0_vram_off = dev.vramBase + kGMCPDB0VRAMOffset;
+    const uint64_t pdb0_vram_off = dev.vramBase + activeVcnPolicy().pdb;
     if (pdb0_vram_off + kGMCPDB0Bytes > dev.vramLimit) {
         GMC_LOG("pdb0: REFUSING — PDB0 page at vram+%#llx is outside the BAR0 "
                 "aperture (limit %#llx)",

@@ -11,6 +11,7 @@
 // in a safe boot. Every wait is bounded. A failed step stops the sequence and leaves what was already published (there is no
 // withdraw); the property Navi48,NativeBoot tells the service which case it is ("active" = verify only; "failed:<step>" = nothing
 // more can be done on this boot).
+#include "amd/m6_order.h"
 namespace {
 // 845: read ONCE and kept (the one-trial guard removes the NVRAM variable while this start() is still running: 844's second read
 // found it gone and skipped the activation).
@@ -403,53 +404,6 @@ void Navi48Bringup::nativeBoot() {
 	if (!switchOn) { setProperty("Navi48,NativeBoot", "off"); return; }
 	// 879: from here on the rate engines know whose pipe 0 this is (before anything can ask them)
 	n48dcn::dpSetMainForeign(foreign);
-	if (nb_roleswap_take()) {      // Role swap: which connector carries the qualified 4K, from the EDIDs RDNA4FB read and the hot-plug pins
-		bool typed[n48port::kDpConnectors] = {}, sensed[n48port::kDpConnectors] = {};
-		uint8_t *ed = (uint8_t *)IOMalloc(256);
-		for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) {
-			sensed[i] = hpdY != 0xffffffffu && ((hpdY >> (8u * i)) & 1u) != 0u;
-			if (!ed || !fb) continue;
-			char key[16]; snprintf(key, sizeof(key), "EDID,AUX%u", i);
-			n48role::Info inf {};
-			typed[i] = n48role::classify(ed, nb_framebuffer_edid(pci, key, ed, 256u), inf) == n48role::Main::Typed;
-		}
-		if (ed) IOFree(ed, 256);
-		const uint32_t lit = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome;
-		const n48swap::Decision d = n48swap::decide(true, switchOn, mainHdmi, amdgpu::gPortsIrregular != 0u, lit, mainKind == n48role::Main::Foreign, typed, sensed);
-		// The console must already be the 4K's size (this driver at its start, or RDNA4FB, which usually starts first and reads the console then)
-		if (!gRoleSwapConsole && nb_framebuffer_ready(pci, "RDNA4,ConsoleResized")) gRoleSwapConsole = true;
-		const bool go = d.why == n48swap::Why::Go && gRoleSwapConsole;
-		char rs[220];
-		snprintf(rs, sizeof(rs), "%s (lit connector %u; qualified EDID on 0/1/2: %u/%u/%u; hot-plug %u/%u/%u; console resized %u)%s", n48swap::why_name(d.why), lit,
-		         typed[0], typed[1], typed[2], sensed[0], sensed[1], sensed[2], gRoleSwapConsole, go ? "; waiting for the DAL firmware start" :
-		         d.why == n48swap::Why::Go ? "; the console is still the firmware's size: nothing changed" : "; nothing changed");
-		setProperty("Navi48,RoleSwap", rs);
-		N48LOG("roleswap: %s", rs);
-		if (go) {
-			gRoleSwapFrom = d.from; gRoleSwapTo = d.to;
-			// From here on the boot is the qualified layout: the exchange names the 4K's connector (every engine's "connector 1"), its EDID
-			// is the main display's, the 1080p is a second DisplayPort display. The hardware still shows the firmware's display until the
-			// light after the DAL firmware start; until then nothing writes a display register.
-			IpDiscovery::IpEntry e {};
-			if (ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) && e.numBases >= 3) { amdgpu::gPortSwap.seg1 = e.bases[1]; amdgpu::gPortSwap.seg2 = e.bases[2];
-				amdgpu::gPortSwap.lo = e.bases[1] + n48port::kWindowLo1; amdgpu::gPortSwap.hi = e.bases[2] + n48port::kWindowHi2; }
-			amdgpu::gPortSwap.port = d.to; amdgpu::gPortSwap.aux = d.to; amdgpu::gPortSwap.edidPort = d.to;
-			dcn41_dmub_set_port(d.to);
-			__atomic_store_n(&amdgpu::gPortSwap.on, n48port::active(d.to) ? 1u : 0u, __ATOMIC_RELEASE);
-			setProperty("Navi48,DpConnector", static_cast<uint64_t>(d.to), 32);
-			setProperty("Navi48,DpConnectorExchange", n48port::active(d.to) ? kOSBooleanTrue : kOSBooleanFalse);
-			uint8_t *e4 = (uint8_t *)IOMalloc(256);
-			if (e4) { mainKind = n48role::classify(e4, nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), e4, 256u), mainInfo); IOFree(e4, 256); }
-			foreign = false;
-			n48dcn::dpSetMainForeign(false);
-			setProperty("Navi48,NativeBootMain", "qualified (role swap)");
-			N48LOG("roleswap: the boot goes on as the qualified layout: main display %s %ux%u on connector %u (EDID %s), second display on connector %u",
-			       n48role::main_name(mainKind), mainInfo.w, mainInfo.h, d.to, amdgpu::dp_edid_key(), d.from);
-		}
-	} else if (gRoleSwapConsole) {      // the console was sized for a swap that is not happening: stop cleanly (restart: the switch is 0)
-		setProperty("Navi48,RoleSwap", "stage 2: the console was sized for the 4K but the EDIDs do not show the swap layout: activation stopped");
-	}
-	if (gRoleSwapConsole && gRoleSwapTo >= n48port::kDpConnectors) { fail("roleswap-layout", 0, 0, 0); return; }
 	// stage 1b: a second DisplayPort display beside the foreign one. A tester switch until 10 Dec 2026 (NVRAM navi48-foreign2=1); now on unless it is set to 0 (the foreign display alone)
 	const bool foreignSecond = foreign && nb_switch_on("navi48-foreign2");
 	setProperty("Navi48,NativeBootMain", foreign ? (foreignSecond ? "foreign + second" : "foreign") : "qualified");
@@ -580,6 +534,29 @@ void Navi48Bringup::nativeBoot() {
 		if (k != n48dcn::kDp2NoConnector) { dp2 = true; dp2Idle = true; dp2Conn = k; }
 		N48LOG("native-boot: no second display and navi48-dp2idle=1: the second display's slot comes up idle (parked on connector %u)%s", k, dp2Idle ? "" : " - REFUSED: no connector may carry a second link");
 	}
+
+	// Issue #29: two real DisplayPort links plus HDMI-C. Never claim an AUX2 link.
+	auto pciId = [&](const char *key) -> uint32_t {
+		auto *data = OSDynamicCast(OSData, pci->getProperty(key));
+		uint16_t id = 0;
+		if (data && data->getLength() >= sizeof(id)) memcpy(&id, data->getBytesNoCopy(), sizeof(id));
+		return id;
+	};
+	if (amdgpu::card().kind == amdgpu::CardKind::Navi44 && !hdmi3 && !hdmi && !mainHdmi &&
+	    dp2Allowed && dp2 && !dp2Idle && dp2Conn < 2 && !strcmp(amdgpu::dp_edid_key(), kAuxKey[1-dp2Conn]) &&
+	    nb_nvram_u32("navi48-nohdmi3") != 1 && nb_nvram_u32("navi48-nohdmi3c") != 1 &&
+	    n48order::eligible(true, pciId("device-id"), pciId("subsystem-vendor-id"), pciId("subsystem-id"), nb_nvram_u32("navi48-hdmi3c") == 1)) {
+		const n48ports::Port *h = nullptr;
+		for (unsigned i = 0; portTable.ok && i < portTable.count; ++i) {
+			const auto &q = portTable.port[i];
+			if (q.kind == n48ports::Kind::HDMI && q.link == 2 && q.hpdPin == 3u && q.ddc == 2u) h = &portTable.port[i];
+		}
+		const bool plug = h && hpdY != 0xffffffffu && n48ports::plugged(*h, hpdY);
+		bool edid = false;
+		for (unsigned i = 0; plug && i < 30 && !edid; ++i) { if ((edid = nb_framebuffer_ready(pci, "EDID,DDC2"))) break; IOSleep(100); }
+		if (plug && edid) { hdmi3 = true; ::n48d2_monb_on_c = 1u; n48disp_arrival_enable(nb_switch_on("navi48-m6arrive")); }
+		N48LOG("native-boot: local 3display: HDMI on PHY C as the third display: %s", !h ? "no HDMI port on PHY C in the route table" : !plug ? "the connector is empty" : !edid ? "plugged, no EDID over DDC2" : "yes (instance 2 on PHY C)");
+	}
 	// (ports step 3a, navi44/ports/PLAN.md) an HDMI monitor on the connector that is the upstream "monitor A" route - HDMI on UNIPHY C,
 	// DDC line 2, hot-plug pin 3 (the RX 9060 XT's third connector) - is driven as the second display through instance 1 (OTG1 / DIG2 / PHY C),
 	// whose firmware command templates (3 / 5 / 7) and display ops exist unchanged. Only with the tester switch NVRAM navi48-hdmic=1, only when no
@@ -611,7 +588,9 @@ void Navi48Bringup::nativeBoot() {
 			n48dcn::dp2BaseInfo(bi);
 			f.secondW = bi[0]; f.secondH = bi[1]; f.secondKhz = bi[2];
 		}
-		const n48e2r::Boot b4k = n48e2r::boot(f);
+		f.primary = f.portSwap ? amdgpu::gPortSwap.port : 1u;
+        f.primaryAux = amdgpu::main_aux_real(); f.maxRefresh = max4k;
+        const n48e2r::Boot b4k = n48e2r::boot(f);
 		uint32_t vrc = 0u;
 		if (b4k == n48e2r::Boot::On) { n48dcn::dp2EngineSetMaxHz(max4k); vrc = n48dcn::dp2EngineViewBoot(dp2Conn); second4k = vrc == 0u; }
 		char s4[200];
@@ -728,6 +707,11 @@ void Navi48Bringup::nativeBoot() {
 		{ 98, 0x202, "disp2-connect" }, { 98, 0x208, "disp2-plane" }, { 98, 0x209, "disp2-show" }, { 98, 0x20b, "disp2-crc" }, { 98, 0x20e, "disp2-fbhold" },
 		{ 105, 0x2, "fbpublish" } };
 	// The same stage for the HDMI monitor on PHY C (instance 1, templates 3 / 5 / 7 = pclk-otg1-on, phyc-enable-dvi, digc-setup-dvi)
+	// local 3display: the third display's stage on PHY C (templates 21 / 22 / 23 = pclk-otg2c-on, phyc2-enable-dvi, digc2-setup-dvi; verbs as `seq`)
+	static const NbStep seq3c[] = {
+		{ 95, 0x15314c5054ull, "pclk-otg2c-on" }, { 98, 0x201, "disp2-timing" }, { 95, 0x16314c5054ull, "phyc2-enable" }, { 95, 0x17314c5054ull, "digc2-setup" },
+		{ 98, 0x202, "disp2-connect" }, { 98, 0x208, "disp2-plane" }, { 98, 0x209, "disp2-show" }, { 98, 0x20b, "disp2-crc" }, { 98, 0x20e, "disp2-fbhold" },
+		{ 105, 0x2, "fbpublish" } };
 	static const NbStep seqC[] = {
 		{ 95, 0x3314c5054ull, "pclk-otg1-on" }, { 98, 0x101, "disp2c-timing" }, { 95, 0x5314c5054ull, "phyc-enable" }, { 95, 0x7314c5054ull, "digc-setup" },
 		{ 98, 0x102, "disp2c-connect" }, { 98, 0x108, "disp2c-plane" }, { 98, 0x109, "disp2c-show" }, { 98, 0x10b, "disp2c-crc" }, { 98, 0x10e, "disp2c-fbhold" },
@@ -835,29 +819,7 @@ void Navi48Bringup::nativeBoot() {
 			fail("dp2-firmware-start", d3r.stage, d3r.rc, 0); return;
 		}
 		N48LOG("native-boot: DAL firmware loaded and started after %llu ms", ms());
-		if (gRoleSwapTo < n48port::kDpConnectors) {      // Role swap: the display clock floor, the firmware's display off, the 4K on pipe 0, then the boot goes on
-			// The firmware left 163.6 MHz for the 1080p; the 4K needs the 600 MHz it leaves when it lights the 4K itself. NOT the foreign
-			// clock floor: that one keeps the HDMI lease / DP memory owner for the boot and pins DCF at 750, and the 160 Hz round needs both free.
-			static char fc[600]; fc[0] = 0;
-			const uint32_t frc = n48dcn::roleSwapClocks(fc, sizeof(fc));
-			setProperty("Navi48,RoleSwapClocks", fc[0] ? fc : "not run");
-			N48LOG("roleswap: display clocks to 600 MHz rc %u after %llu ms: %s", frc, ms(), fc);
-			if (frc != 0u) {
-				setProperty("Navi48,RoleSwap", "the display clocks were not raised: the 4K was not lit, nothing of the displays changed");
-				fail("roleswap-clock", frc, gRoleSwapFrom, gRoleSwapTo); return;
-			}
-			static char rnote[600];
-			const uint32_t rrc = n48dcn::roleSwapLight(gRoleSwapFrom, gRoleSwapTo, rnote, sizeof(rnote));
-			char rs[640];
-			snprintf(rs, sizeof(rs), "stage 2 %s after %llu ms (rc %u): %s", rrc == 0u ? "lit, the activation goes on" : "STOPPED", ms(), rrc, rnote);
-			setProperty("Navi48,RoleSwap", rs);
-			N48LOG("roleswap: %s", rs);
-			if (rrc != 0u) { fail("roleswap-light", rrc, gRoleSwapFrom, gRoleSwapTo); return; }
-			n48dcn::roleSwapRoundPrep();
-			const uint32_t g = n48dcn::coldLightGoldenRetake();
-			N48LOG("roleswap: pipe 0 re-created, golden copies again (%u): continuing into the native activation (second display on connector %u)", g, gRoleSwapFrom);
-		}
-		if (gRoleSwapTo >= n48port::kDpConnectors && foreign && !mainHdmi && dp2 && !third && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
+		if (foreign && !mainHdmi && dp2 && !third && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
 			uint8_t *ped = (uint8_t *)IOMalloc(1024);
 			if (ped) {
 				uint32_t pn = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ped, 1024u);
@@ -986,8 +948,10 @@ void Navi48Bringup::nativeBoot() {
 				if (kr != kIOReturnSuccess || !verb_ok(98)) { stop = "status page"; sv = x[0]; break; }
 			}
 			bool published3 = false;
-			for (size_t i = 0; !stop && i < sizeof(seq) / sizeof(seq[0]); ++i) {
-				const auto &s = seq[i];
+			const NbStep *sq3 = ::n48d2_monb_on_c ? seq3c : seq;      // local 3display
+			const size_t sq3n = ::n48d2_monb_on_c ? sizeof(seq3c) / sizeof(seq3c[0]) : sizeof(seq) / sizeof(seq[0]);
+			for (size_t i = 0; !stop && i < sq3n; ++i) {
+				const auto &s = sq3[i];
 				if (i != 0) changed = true;
 				bool ok = false;
 				if (s.action == 95) {      // The firmware commands go through the second-display engine's sender (verb 95 is the pre-OS ring protocol only: status 22 under the loaded DAL firmware)
@@ -1066,7 +1030,7 @@ void Navi48Bringup::nativeBoot() {
 	}
 	// Safety invariant: if RDNA4FB resized the boot console to 4K for dp4k (not role swap) but OTG0 was not promoted (e.g. unsupported
 	// multi-display layout or missing EDID), stop cleanly before starting Metal rather than scanning a mismatched 4K console on a <4K pipe.
-	if (foreign && !gRoleSwapConsole && n48dcn::dp4kLevel() >= 1u && pci && nb_framebuffer_ready(pci, "RDNA4,ConsoleResized")) {
+	if (foreign && n48dcn::dp4kLevel() >= 1u && pci && nb_framebuffer_ready(pci, "RDNA4,ConsoleResized")) {
 		(void)n48dcn::bind(this);
 		if (!n48dcn::dp4kOtgActive4k()) { fail("dp4k-promote-unpromoted", 99, 0, 0); return; }
 	}

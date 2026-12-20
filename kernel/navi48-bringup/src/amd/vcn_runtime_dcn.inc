@@ -1,5 +1,26 @@
 // Included at the end of navi48dcn. All hardware accesses here are READS.
 static uint32_t gVcnrtDisplayHeld;
+// Called under the display transaction. DP memory ownership stays with the display.
+uint32_t vcnStaticDpToken(){
+ if(!vcnrtDisplayHeld()||!gDcn.dev||!gDcn.armed||!n48vcn50::mode2()||!dpMainForeign())return 0;
+ uint32_t t=0,b[6]={};
+ if(!dpForeignHold(&t,nullptr,nullptr)||!t||!amdgpu::dal_hdmi_owned(t))return 0;
+ dp2BaseInfo(b);
+ return n48dpvideo::eligible(true,true,dp2e::gUp&&dp2e::gLinkLive,
+   dp4kActive()||dp4kPromoted()||modeTrialBusy()||gDp160ForwardOwner||gTrialGate.phase()==1u,
+   dp2e::gHdmiLive,b[0],b[1],b[2],t)?t:0;
+}
+bool vcnStaticDpClocks(bool capture){
+ static n48fclk::Clocks baseline;
+ n48fclk::Clocks c{};
+ if(!vcnStaticDpToken()||!gFclkIO.readClocks(c)||
+    !n48dpvideo::floors(c.dispKhz,c.dppKhz,c.dcfKhz,c.enabledMask))return false;
+ if(capture){baseline=c;return true;}
+ // DCF may rise autonomously on PowerUpVcn. Never accept a lower floor.
+ // Power-down may return from a transient boost to the verified 750 MHz floor.
+ c.dcfKhz=baseline.dcfKhz;
+ return c.dispKhz==baseline.dispKhz&&c.dppKhz==baseline.dppKhz&&n48fclk::same_rest(baseline,c);
+}
 // VCN48-BEGIN
 bool vcnrtDisplayHeld(){return __atomic_load_n(&gVcnrtDisplayHeld,__ATOMIC_ACQUIRE)!=0;}
 // VCN48-END

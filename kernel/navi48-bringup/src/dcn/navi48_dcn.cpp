@@ -2238,7 +2238,28 @@ static uint32_t gDp2EngRoute=0;   // stage 5: set once by the native boot (dp2En
 static uint32_t gDp2EngMaxHz=0;   // the 4K's own top rate (n48e2r::max_hz of its EDID), set by the native boot before the view
 void dp2EngineSetMaxHz(uint32_t hz){__atomic_store_n(&gDp2EngMaxHz,hz,__ATOMIC_RELEASE);}
 static bool dp2EngineRoute(){return __atomic_load_n(&gDp2EngRoute,__ATOMIC_ACQUIRE)!=0u;}
-bool dp2EngineTarget(){return dp2EngineRoute()&&gDpView.on&&!amdgpu::gPortSwap.on&&dcn41_dmub_port()==gDpView.port;}
+static uint32_t viewPrimary = 1u;
+static bool dpViewValid(){
+ if(!gDpView.on)return true;
+ const uint32_t primary=amdgpu::gPortSwap.on?amdgpu::gPortSwap.port:1u;
+ return primary==viewPrimary&&!amdgpu::gPortsIrregular&&gDpView.aux==gDpView.port&&
+        n48e2r::distinct_dp(primary,amdgpu::main_aux_real(),gDpView.port)&&dcn41_dmub_port()==gDpView.port;
+}
+// hw_addr/hw_word already name the physical port. Never run the primary's
+// exchange a second time. Outside the view the ordinary path stays unchanged.
+static uint32_t dpViewRead(uint32_t h){
+ if(!dpViewValid()||!gDcn.dev||!gDcn.dev->rmmio||h>=gDcn.dev->rmmioSize/4)return UINT32_MAX;
+ if(!gDpView.on)return dcn_rreg(&gDcn,h);
+ dcn41_allow_note_read(&gDcn.allow);
+ return amdgpu::RREG32_raw(*gDcn.dev,h);
+}
+static bool dpViewWrite(uint32_t h,uint32_t v){
+ if(!dpViewValid()||!gDcn.dev||!gDcn.dev->rmmio||h>=gDcn.dev->rmmioSize/4)return false;
+ if(gDpView.on)amdgpu::WREG32_raw(*gDcn.dev,h,v);
+ else amdgpu::WREG32(*gDcn.dev,h,v);
+ return true;
+}
+bool dp2EngineTarget(){return dp2EngineRoute()&&gDpView.on&&dpViewValid();}
 static n48e2r::Selection gDp2EngSel;
 static bool gDp2EngLock=false;   // a leaf spin lock over gDp2EngSel (held for a copy)
 static n48e2r::Selection dp2EngSelGet(){
@@ -2865,3 +2886,4 @@ namespace n48dcn {
 #include "navi48_ownership_diag.inc"
 
 #include "navi48_owned_clock_diag.inc"
+extern "C" { uint32_t n48d2_monb_on_c = 0; }      // local 3display: see navi48_disp2.h (instance 2 on PHY C)

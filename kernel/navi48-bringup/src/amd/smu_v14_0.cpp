@@ -1,3 +1,4 @@
+#include "vcn_card_policy.h"
 // VCN50-BEGIN
 #include "vcn50.h"
 // VCN50-END

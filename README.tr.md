@@ -29,21 +29,18 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.3
+## Güncel sürüm — 0.10.4
 
-Sürüm sayfasından **RDNA4-macOS-0.10.3.dmg** ve **SHA256SUMS-0.10.3.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.3)
+Sürüm sayfasından **RDNA4-macOS-0.10.4.dmg** ve **SHA256SUMS-0.10.4.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.4)
 
-0.10.3; #15 ve #27 için testerların doğruladığı HDMI ikinci ekran ve yenileme hızı düzeltmelerini, geliştiricinin RX 9070 XT sisteminde doğrulanan HDMI video çözümüyle birleştirir. Kernel 0.1.182 ve Metal 298 içerir. Önceki Simulator, duvar kâğıdı ve shader süresi düzeltmeleri de korunur.
+- **RX 9070 XT** — DisplayPort kablolarının yerleri değiştiğinde veya yüksek yenileme hızı seçildiğinde GPU ile video çözme iyileştirildi. Kullanılabilen modlar ekrana ve bağlantıya bağlı. Yeniden başlatmanın ardından iki ekran 160 Hz ve 165 Hz’de çalışırken 3840×2160 AV1 videonun GPU’da çözüldüğünü doğruladık. Sekiz oturum sınırı korundu.
+- **RX 9060 XT (deneysel)** — Her video çözücüye ayrı bağlantı eklendi ve hata sonrası toparlanma iyileştirildi. 16 GiB Navi 44 profili 16 oturuma kadar destek, 8 GiB video belleği bütçesi ve otomatik video saat hızları sunuyor. Diğer profillerde sınır sekiz oturum.
+- **Üç ekran** — İki DP monitör ve HDMI-C üzerinden 1080p60 ekran bağlı ASRock 1849:5407 kartlarda sürücü ekranların hazır olma sırasını izliyor. Böylece ikinci DP bağlantısı yeniden kurulurken görüntülerin yer değiştirmesi önleniyor. Yeni HDMI yolunu kapatmak için NVRAM’de `navi48-nohdmi3c=1`, sıralama düzeltmesini kapatmak için `navi48-m6arrive=0` kullanılabilir.
+- 75 çekirdek testinin tamamı geçti. Bu sürüm henüz gerçek RX 9060 XT üzerinde doğrulanmadı. Güncellemeden önce açılış yapabilen bir EFI yedeği alın. Ana DMG’yi kurup yeniden başlatın. İki ek DMG isteğe bağlıdır ve 0.10.3’ten beri değişmedi.
 
-- Kernel 0.1.182, RDNA4FB 0.0.65, Metal 298, video köprüsü 0.5.14 ve AV1/VP9 eklentisi 0.2.3.
-- #17–#23'ten DisplayPort kurtarma, kapanış/DPMS, WebGPU/MSAA, IOSurface okuma, compute bağımlılıkları, bellek ayırma ve video oturumu düzeltmeleri.
-- Shader önbelleğinde atomik yayımlama ve doğrulama. xlat12 ana dosyası 532 satır, en büyük uygulama parçası 771 satır.
-- RX 9070 XT'de 85/85 Metal GPU testi, Safari WebGPU hesaplaması ve PNG piksel okuması geçti. Sürümün kaynak ağacı #25 üzerinden dört CI kontrolünü de geçti.
+#31’deki HEVC ve VCN çalışmaları ile #29’daki üç ekran raporları ve düzeltmeleri için @haxnz-commits’e teşekkürler.
 
-DMG, denenmiş RADV ikililerini kullanır. #16'nın Navi44 Mesa tanımlama değişikliği kaynakta bulunur ve bu ikililere henüz derlenmemiştir. GPU'nun yazdığı dolaylı dispatch argümanlarında ThreadsDynamic sınırı devam ediyor. #15 ve #27 ekran yolları testerların kartlarında doğrulandı; diğer RX 9060 XT yapılandırmaları ve uyku/uyanma tam donanım doğrulamasını tamamlamadı. Diğer video ve IRQ bulguları sürüm notlarında açıklanıyor.
-
-Önceki sürümler ve test sonuçları değişiklik günlüğünde kayıtlıdır. [Değişiklik günlüğü](CHANGELOG.md)
 
 ## Gereksinimler
 

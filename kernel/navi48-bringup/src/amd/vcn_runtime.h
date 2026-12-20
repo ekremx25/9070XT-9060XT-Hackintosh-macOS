@@ -1,4 +1,5 @@
 #pragma once
+#include "vcn_dp4k_pure.h"
 #include "vcn_runtime_pure.h"
 // VCN45-BEGIN
 #include "psp_owner.h"
@@ -25,6 +26,8 @@ void yieldWait(uint32_t op);   // VCNYIELD v3 (vcn_service_runtime.inc): a call 
 void control(IOService &, amdgpu::BringupContext &, const uint8_t *,size_t,uint64_t,uint64_t *);
 }
 namespace n48dcn {
+uint32_t vcnStaticDpToken();
+bool vcnStaticDpClocks(bool capture);
 n48vcnrt::Code vcnrtDisplayAcquire();
 // VCN48-BEGIN
 bool vcnrtDisplayHeld();
@@ -38,6 +41,9 @@ void vcnrtPstateReport(char *out,size_t n);
 }
 namespace amdgpu {
 bool vcnrtOwnerAcquire();
+bool vcnDpBorrow(const DeviceContext&);
+uint32_t vcnDpBorrowed();
+n48vcnrt::Code vcnDpSend(const DeviceContext&,bool,uint32_t&,uint32_t&);
 void vcnrtOwnerRelease();
 bool vcnrtOwnerHeld();
 n48vcnrt::Code vcnrtSend(const DeviceContext &,bool,uint32_t &,uint32_t &);

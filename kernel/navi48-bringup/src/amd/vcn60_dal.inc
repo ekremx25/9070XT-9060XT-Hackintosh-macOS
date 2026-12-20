@@ -105,10 +105,11 @@ static bool vcn60ReadSnapshot(n48shared::Snapshot&s,bool window,n48vcn60::Failur
 #define C60(c,id,raw) if(!check((c),id,uint32_t(raw),f))return false
  C60(p.dcf750,PlanDcf750,p.dcf750);
  C60(p.ownerMask==11u,PlanOwners,p.ownerMask);
- C60(p.mainMask==9u,PlanMain,p.mainMask);
+ const bool dual=n48dcn::vcnDualView();
+ C60(dual?n48dpvideo::dualPlan(p.ownerMask,p.mainMask,p.requiredKHz[0],p.requiredKHz[2]):p.mainMask==9u,PlanMain,p.mainMask);
  C60(p.noSecondary,PlanNoSecondary,p.noSecondary);
  C60(!p.hdmiMask,PlanHdmi,p.hdmiMask);
- C60(!p.requiredKHz[1],PlanRequired1,p.requiredKHz[1]);
+ C60(!p.requiredKHz[dual?0:1],PlanRequired1,p.requiredKHz[dual?0:1]);
  C60(!p.requiredKHz[2],PlanRequired2,p.requiredKHz[2]);
 #undef C60
  n48shared::Registers io{&f,gSharedClock.binding.dcnSegment1,gV50Device->rmmioSize/4,vcn60Guard,vcn60Read,nullptr};

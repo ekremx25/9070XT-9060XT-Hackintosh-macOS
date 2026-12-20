@@ -29,25 +29,22 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.3
+## Current release — 0.10.4
 
-Download **RDNA4-macOS-0.10.3.dmg** and **SHA256SUMS-0.10.3.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.3)
+Download **RDNA4-macOS-0.10.4.dmg** and **SHA256SUMS-0.10.4.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.4)
 
 > **After installation:** Restart. In EFI `config.plist`, set OpenCore `UEFI → Output → Resolution` to `3840x2160` for a 4K monitor or `2560x1440` for a 1440p monitor, using a supported mode. Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-0.10.3 combines the tester-confirmed HDMI second-display and refresh-rate fixes (#15, #27) with HDMI video decode on the developer's RX 9070 XT. Kernel 0.1.182 and Metal 298 are included. Earlier Simulator, wallpaper, and shader deadline fixes remain included.
+- **RX 9070 XT** — Improved GPU video decoding when DisplayPort cables are exchanged or high refresh rates are selected. Supported modes depend on the display and link. After reboot, we verified 3840×2160 AV1 hardware decoding with two displays running at 160 Hz and 165 Hz. The eight-session limit remains unchanged.
+- **RX 9060 XT (experimental)** — Added separate decoder connections and recovery improvements. The 16 GiB Navi 44 profile supports up to 16 sessions, an 8 GiB video budget and automatic video clocks. Other profiles retain eight sessions.
+- **Three displays** — On ASRock 1849:5407 with two DP monitors and HDMI-C at 1080p60, the driver uses display readiness to prevent swapped images when the second DP link retrains. Set NVRAM `navi48-nohdmi3c=1` to disable the new HDMI path or `navi48-m6arrive=0` to disable ordering correction.
+- All 75 kernel host tests passed. This integrated build still needs RX 9060 XT hardware validation. Keep a bootable EFI backup before updating. Install the main DMG and restart. Both extra DMGs are optional and unchanged from 0.10.3.
 
-- Kernel 0.1.182, RDNA4FB 0.0.65, Metal 298, video bridge 0.5.14 and AV1/VP9 plug-in 0.2.3.
-- DisplayPort recovery, shutdown/DPMS, WebGPU/MSAA, IOSurface readback, compute dependencies, memory allocation and video-session fixes from #17–#23.
-- Atomic shader-cache publication and validation. The xlat12 entry file is 532 lines; its largest implementation part is 771 lines.
-- On the RX 9070 XT, 85/85 Metal GPU tests, Safari WebGPU compute and PNG readback passed. The release source tree passed all four CI jobs through #25.
+Thanks to @haxnz-commits for the HEVC and VCN work in #31 and the three-display reports and fixes in #29.
 
-The DMG retains the tested RADV binaries. #16's Navi44 Mesa identification change is included in source and has not been compiled into those binaries. GPU-written indirect dispatch arguments still have a ThreadsDynamic limitation. The #15 and #27 display paths were confirmed on the testers' cards; other RX 9060 XT configurations and sleep/wake have not completed full hardware validation. See the release notes for the remaining video and IRQ findings.
-
-Earlier releases and test results are recorded in the [changelog](CHANGELOG.md).
 
 ## Requirements
 

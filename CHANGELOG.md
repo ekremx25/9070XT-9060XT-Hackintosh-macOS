@@ -3,6 +3,35 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.4
+
+### English
+
+- **RX 9070 XT** — Improved GPU video decoding when DisplayPort cables are exchanged or high refresh rates are selected. Supported modes depend on the display and link. After reboot, we verified 3840×2160 AV1 hardware decoding with two displays running at 160 Hz and 165 Hz. The eight-session limit remains unchanged.
+- **RX 9060 XT (experimental)** — Added separate decoder connections and recovery improvements. The 16 GiB Navi 44 profile supports up to 16 sessions, an 8 GiB video budget and automatic video clocks. Other profiles retain eight sessions.
+- **Three displays** — On ASRock 1849:5407 with two DP monitors and HDMI-C at 1080p60, the driver uses display readiness to prevent swapped images when the second DP link retrains. Set NVRAM `navi48-nohdmi3c=1` to disable the new HDMI path or `navi48-m6arrive=0` to disable ordering correction.
+- All 75 kernel host tests passed. This integrated build still needs RX 9060 XT hardware validation. Keep a bootable EFI backup before updating. Install the main DMG and restart. Both extra DMGs are optional and unchanged from 0.10.3.
+
+Thanks to @haxnz-commits for the HEVC and VCN work in #31 and the three-display reports and fixes in #29.
+
+### Türkçe
+
+- **RX 9070 XT** — DisplayPort kablolarının yerleri değiştiğinde veya yüksek yenileme hızı seçildiğinde GPU ile video çözme iyileştirildi. Kullanılabilen modlar ekrana ve bağlantıya bağlı. Yeniden başlatmanın ardından iki ekran 160 Hz ve 165 Hz’de çalışırken 3840×2160 AV1 videonun GPU’da çözüldüğünü doğruladık. Sekiz oturum sınırı korundu.
+- **RX 9060 XT (deneysel)** — Her video çözücüye ayrı bağlantı eklendi ve hata sonrası toparlanma iyileştirildi. 16 GiB Navi 44 profili 16 oturuma kadar destek, 8 GiB video belleği bütçesi ve otomatik video saat hızları sunuyor. Diğer profillerde sınır sekiz oturum.
+- **Üç ekran** — İki DP monitör ve HDMI-C üzerinden 1080p60 ekran bağlı ASRock 1849:5407 kartlarda sürücü ekranların hazır olma sırasını izliyor. Böylece ikinci DP bağlantısı yeniden kurulurken görüntülerin yer değiştirmesi önleniyor. Yeni HDMI yolunu kapatmak için NVRAM’de `navi48-nohdmi3c=1`, sıralama düzeltmesini kapatmak için `navi48-m6arrive=0` kullanılabilir.
+- 75 çekirdek testinin tamamı geçti. Bu sürüm henüz gerçek RX 9060 XT üzerinde doğrulanmadı. Güncellemeden önce açılış yapabilen bir EFI yedeği alın. Ana DMG’yi kurup yeniden başlatın. İki ek DMG isteğe bağlıdır ve 0.10.3’ten beri değişmedi.
+
+#31’deki HEVC ve VCN çalışmaları ile #29’daki üç ekran raporları ve düzeltmeleri için @haxnz-commits’e teşekkürler.
+
+### 简体中文
+
+- **RX 9070 XT** — 改进了交换 DisplayPort 线缆或选择高刷新率后的 GPU 视频解码。可用模式取决于显示器和连接能力。重启后，我们确认两台显示器分别以 160 Hz 和 165 Hz 运行时，GPU 可硬件解码 3840×2160 AV1 视频。会话上限仍为 8 个。
+- **RX 9060 XT（实验性）** — 为每个解码器提供独立连接，并改进故障恢复。16 GiB Navi 44 配置支持最多 16 个会话、8 GiB 视频内存预算和自动视频时钟调节。其他配置仍限制为 8 个会话。
+- **三屏显示** — 在 ASRock 1849:5407 显卡上连接两台 DP 显示器和一台 HDMI-C 1080p60 显示器时，驱动会根据显示器就绪顺序分配画面，避免第二条 DP 链路重新训练时画面互换。在 NVRAM 中设置 `navi48-nohdmi3c=1` 可关闭新的 HDMI 路径，设置 `navi48-m6arrive=0` 可关闭顺序修正。
+- 75 项内核主机测试全部通过。此集成版本尚未在 RX 9060 XT 实机上验证。更新前请备份可启动的 EFI。安装主 DMG 后请重启。两个可选 DMG 与 0.10.3 版本相同。
+
+感谢 @haxnz-commits 在 #31 中对 HEVC 和 VCN 的贡献，以及在 #29 中提供的三屏测试报告和修复方案。
+
 ## 0.10.3 (2026-12-17)
 
 The HDMI and refresh-rate fixes below are included with the HDMI video-decode admission fix. The video path had been confirmed on the developer's RX 9070 XT with both displays attached; this release rebuilds that fix together with kernel 0.1.181's display changes as kernel 0.1.182. Metal driver 298 is retained.

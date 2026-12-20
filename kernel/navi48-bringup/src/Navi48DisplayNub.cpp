@@ -467,8 +467,8 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		static const char *const kAuxKey[3] = { "EDID,AUX0", "EDID,AUX1", "EDID,AUX2" };      // 866: the connector the second link was brought up on
 		// (issue #15) instance 1 on route B drives the HDMI connector on PHY B: its EDID is on DDC line 1 ("EDID,DDC1"), not the geometry's line 2 (PHY C's)
 		const bool routeB = index == N48_DISPA_INDEX && !dpSrc && n48d2_mona_route() == N48D2_ROUTE_B;
-		const uint32_t edidLine = routeB ? 1u : geom.ddcLine;
-		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : routeB ? "EDID,DDC1" : n48fb::edid_prop_name(geom.ddcLine);
+		const uint32_t edidLine = routeB ? 1u : (index == N48_DISP_INDEX && ::n48d2_monb_on_c) ? 2u : geom.ddcLine;
+		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : routeB ? "EDID,DDC1" : n48fb::edid_prop_name(edidLine);
 		uint32_t es;
 		bool dpFull = false;
 		// hp1 (live hot-plug, stage P1): the slot came up WITHOUT a display (op UPIDLE). There is no EDID to read or to compare: the snapshot carries the stand-in
@@ -589,6 +589,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 	FBLOG("fbpublish: nub published (id %llu), Navi48DisplayIndex %u (instance %u), aperture %#llx + %#llx, A %#llx B %#llx, %ux%u refresh %#x: the aux framebuffer may now match it",
 	      (unsigned long long)out[1], index, inst, (unsigned long long)out[2], (unsigned long long)out[3], (unsigned long long)out[4], (unsigned long long)out[5], geom.w, geom.h, (unsigned)geom.refresh1616);
 	nub->registerService();                                                           // outside the lock: matching runs the aux kext's start, which calls the ops
+	if (::n48d2_monb_on_c && (inst == 2 || (inst == 1 && n48dcn::dp2LinkLive()))) n48disp_arrival(inst);
 	nub->release();                                                                   // the extra reference taken above
 	out[0] = n48fb::kOk;
 	return n48fb::kOk;

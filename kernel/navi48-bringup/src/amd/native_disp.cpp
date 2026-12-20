@@ -36,6 +36,18 @@ bool navi48_bar0_write_combined(void); // Navi48Bringup.cpp (0.0.615, W1): the B
 
 static volatile uint32_t gRwEverOpened;   // roadmap-4k160: the operator restart window was EVER opened this boot
 
+#include "m6_order.h"
+// 0 disabled, 3 waiting, 1/2 first announced live output. Rearmed only at boot.
+static uint32_t gArrival, gReverse;
+void n48disp_arrival_enable(bool enabled) {
+    __atomic_store_n(&gArrival, enabled ? 3u : 0u, __ATOMIC_RELEASE);
+}
+void n48disp_arrival(uint32_t inst) {
+    uint32_t waiting = 3;
+    if (inst == 1 || inst == 2)
+        __atomic_compare_exchange_n(&gArrival, &waiting, inst, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
 namespace {
 
 // ---- the latch ----------------------------------------------------------------------------------------------------------------------------------------
@@ -189,7 +201,7 @@ struct KernelEnv {
     uint32_t pipe_inst(uint64_t pipe) {                                  // pipe+0x98 is the pipe's framebuffer; the map was recorded by adopt from the verified pipes
         uint64_t fb = 0;
         if (!rd64(pipe + n48disp::kPipeFb, &fb)) return n48m6::kInstNone;
-        return n48m6::inst_of_fb(gD.m6Fb, fb);
+        return n48order::route(__atomic_load_n(&gReverse, __ATOMIC_ACQUIRE), n48m6::inst_of_fb(gD.m6Fb, fb));
     }
     n48m6::Look m6_lookup(uint32_t id) { return n48m6::lookup_surface(gD.m6Surf, id); }
     // (S2) the table out as a property of the Metal nub (the bundle reads it). Two pipes' submit hooks can both change the table and both publish: n48m6::publish_serialised lets ONE caller publish at a time
@@ -509,6 +521,21 @@ struct KernelEnv {
         if (ok) __atomic_store_n(&gD.capsDone, 1u, __ATOMIC_RELEASE);
         return ok;
     }
+    bool hdmi_first(const n48m6::FbMap &map) {
+        const uint32_t first = __atomic_load_n(&gArrival, __ATOMIC_ACQUIRE);
+        if (first != 2) return false;
+        uint64_t dm = 0;
+        uint32_t count = 0, ids[3] = {};
+        if (!rd64(accel_addr() + n48disp::kAccelDm, &dm) || !class_is(dm, "Navi48DisplayMachine") ||
+            !rd32(dm + n48disp::kDmCount, &count) || count != 3) return false;
+        for (unsigned i = 0; i < 3; ++i) {
+            uint64_t pipe = 0, fb = 0;
+            if (!rd64(dm + n48disp::kDmPipes + i*8, &pipe) || !class_is(pipe, "Navi48DisplayPipe") ||
+                !rd64(pipe + n48disp::kPipeFb, &fb) || !fb) return false;
+            ids[i] = n48m6::inst_of_fb(map, fb);
+        }
+        return n48order::reversed(first, count, ids);
+    }
     void m6_record_map() {                                               // the framebuffer -> instance map the hooks use, re-resolved NOW (adopt just verified the same registry state) and kept referenced until withdraw
         n48m6::FbMap map; IOService *refs[n48m6::kInstCount];
         m6_collect_fbs(&map, refs);                                        // (S7) the references come from the collection itself; a slot already recorded gives its fresh reference back
@@ -520,6 +547,11 @@ struct KernelEnv {
             __atomic_store_n(&gD.m6Fb.fb[i], map.fb[i], __ATOMIC_RELEASE);
         }
         (void)Navi48MetalNub::setPublishedNumber(N48M6_PROP_LATCH, 1ull);   // tells the bundle the latch is ON (its other channel is the scan_query flag)
+        const uint32_t reverse = hdmi_first(map);
+        if (__atomic_exchange_n(&gReverse, reverse, __ATOMIC_ACQ_REL) != reverse) {
+            m6_reset();
+            DLOG("m6: issue 29 HDMI-first routing %u", reverse);
+        }
         n48disp_xgeom_publish();                                               // 872: and the geometry of the HDMI-class instances, before the bundle classifies its first surface
         m6_publish();
         DLOG("m6: framebuffer map recorded: DP %#llx, monitor A %#llx, monitor B %#llx", (unsigned long long)gD.m6Fb.fb[0], (unsigned long long)gD.m6Fb.fb[1], (unsigned long long)gD.m6Fb.fb[2]);

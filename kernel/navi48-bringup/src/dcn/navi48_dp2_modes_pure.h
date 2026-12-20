@@ -216,7 +216,17 @@ inline uint32_t mst(uint32_t rateNow, bool busy) { return (busy ? N48_MST_BUSY :
 constexpr uint32_t kDrawSteps = 3u, kDrawShift = 8u, kDrawMinPlaneW = 2560u;
 constexpr uint64_t kDrawCapBytes = 128ull << 20;
 struct DrawSize { uint32_t w, h; };
+// IDs 4..7 stay reserved for smaller modes so saved selections are stable.
+constexpr uint32_t kUhdFirst = 8u, kUhdEnd = 11u;
+constexpr uint32_t kUhdCount = kDrawSteps + kUhdEnd - kUhdFirst;
+constexpr uint32_t draw_step(uint32_t ordinal) {
+    return ordinal <= kDrawSteps ? ordinal : kUhdFirst + ordinal - kDrawSteps - 1u;
+}
 constexpr DrawSize draw_size(uint32_t w, uint32_t h, uint32_t k) {
+    if (w == 3840u && h == 2160u && k >= kUhdFirst && k < kUhdEnd) {
+        const uint32_t x = k == 8u ? 4608u : k == 9u ? 5760u : 6400u;
+        return DrawSize{x, x / 16u * 9u};
+    }
     const uint64_t num = k == 1u ? 4u : k == 2u ? 47u : k == 3u ? 7u : 0u, den = k == 1u ? 3u : k == 2u ? 30u : 4u;
     if (num == 0u || w < kDrawMinPlaneW || h == 0u) return DrawSize{ 0u, 0u };
     const uint64_t dw = (uint64_t)w * num, dh = (uint64_t)h * num;
@@ -228,13 +238,13 @@ constexpr DrawSize draw_size(uint32_t w, uint32_t h, uint32_t k) {
 constexpr uint32_t rate_of(uint32_t id) { return id & 0xffu; }
 constexpr uint32_t size_of(uint32_t id) { return id >> kDrawShift; }
 constexpr uint32_t mode_id(uint32_t rate, uint32_t step) { return rate == 0u ? 0u : (rate | (step << kDrawShift)); }
-constexpr bool step_ok(uint32_t w, uint32_t h, uint32_t step) { return step == 0u || (step <= kDrawSteps && draw_size(w, h, step).w != 0u); }
+constexpr bool step_ok(uint32_t w, uint32_t h, uint32_t step) { return step == 0u || (step < kUhdEnd && draw_size(w, h, step).w != 0u); }
 // ---- 0.1.112: SMALLER drawing sizes of the second display (the DisplayPort row and the HDMI row), as RDNA4FB 0.0.47 lists them on the main display --------------------------------
 // 4 Dec 2026 (owner: "HDMI'de de göstersin, tüm monitörlerde"): a 1920 x 1080 second display listed its own size only. Steps kDownFirst .. kDownFirst + kDownSteps - 1 are the usual
 // smaller sizes of the plane's EXACT aspect (1920x1080 -> 1600x900, 1280x720); macOS draws that many pixels and the Metal bundle (247: n48x_inst_scaled_ok -> n48x_down_ok) brings
 // them UP to the plane. Nothing of the plane, the link or the timing changes; the aux kext takes such a row as an ordinary one (it fits the aperture). A size the table already
 // has as a REAL mode (the HDMI row's 1280x720 from the EDID) is not listed again as a drawing. Rule = the Metal bundle's n48x_down_ok.
-constexpr uint32_t kDownFirst = 4u, kDownSteps = 4u, kStepEnd = kDownFirst + kDownSteps;
+constexpr uint32_t kDownFirst = 4u, kDownSteps = 4u, kStepEnd = kUhdEnd;
 struct DownStd { uint16_t w, h; };
 constexpr DownStd kDownStd[] = {
     {3200, 1800}, {2560, 1440}, {2048, 1152}, {1920, 1080}, {1600, 900}, {1280, 720}, {1024, 576},     // 16:9
@@ -277,8 +287,8 @@ inline bool has_size(const n48dp2r::Table &tb, uint32_t w, uint32_t h) {
 }
 // the drawing size of a step: 1..kDrawSteps = the larger HiDPI steps (884, `up`), kDownFirst.. = the smaller sizes (`down`); {0,0} = not listed
 inline DrawSize step_size(const n48dp2r::Table &tb, uint32_t w, uint32_t h, uint32_t step, bool up, bool down) {
-    if (step >= 1u && step <= kDrawSteps) return up ? draw_size(w, h, step) : DrawSize{ 0u, 0u };
-    if (step >= kDownFirst && step < kStepEnd && down) { const DrawSize d = down_size(w, h, step - kDownFirst); if (d.w != 0u && !has_size(tb, d.w, d.h)) return d; }
+    if ((step >= 1u && step <= kDrawSteps) || (step >= kUhdFirst && step < kUhdEnd)) return up ? draw_size(w, h, step) : DrawSize{ 0u, 0u };
+    if (step >= kDownFirst && step < kDownFirst + kDownSteps && down) { const DrawSize d = down_size(w, h, step - kDownFirst); if (d.w != 0u && !has_size(tb, d.w, d.h)) return d; }
     return DrawSize{ 0u, 0u };
 }
 // The list with drawing sizes: ordinals 0 .. n-1 are the table's rows exactly as row() gives them; then, for every step the plane has, the rows again at that size.

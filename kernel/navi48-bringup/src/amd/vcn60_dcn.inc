@@ -46,6 +46,12 @@ bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
  C60(t0.lease==t,MainTrialToken,t0.lease);
  C60(c.lease.generation&&c.lease.generation==t0.gen,MainGeneration,c.lease.generation);
  C60(c.lease.epoch,MainEpoch,c.lease.epoch);
+ if(vcnDualView()){
+  C60(gHdmiLease.presentation_owner(t),MainPresentationLease,t);
+  C60(amdgpu::dal_hdmi_owned(t),MainDalLease,t);
+  C60(vcn55VariantOwned(t),SecondaryLayout,gV55ScanGeneration);
+  return true;
+ }
  C60(gScan.gen==c.lease.generation,MainScanGeneration,gScan.gen);
  C60(gScan.dpHold.generation==c.lease.generation,MainHoldGeneration,gScan.dpHold.generation);
  C60(gScan.dpLeaseToken==t,MainScanToken,gScan.dpLeaseToken);
@@ -137,6 +143,7 @@ bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
 bool vcn60RegistersHeld(uint32_t reference,n48vcn60::Failure&f){
  using namespace n48vcn60;
  if(!check(n48vcn55::pipe1(gV55Layout),Layout,uint32_t(gV55Layout),f))return false;
+ if(vcnDualView())return check(dualRegisters(reference),Pipe1DtoRatio,reference,f);
  const auto a=gDcn.seg[1],b=gDcn.seg[2];
  // DET_SIZE_CURRENT (12:8) is the stable hardware allocation. The low five
  // bits are the request, not the live size. Plane shadow/pending words, raster
@@ -154,6 +161,7 @@ bool vcn60RegistersHeld(uint32_t reference,n48vcn60::Failure&f){
 }
 void vcn60Health(){
  // Worker context only. Exercise the actual health consumer during a dry run.
+ if(vcnDualView()){if(dpprod::pairState2()!=3u)amdgpu::vcn60Defer(n48vcn60::SecondaryLayout,0);return;}
  (void)scanDpPrivateHealthMask(gDp160ClockConnection.lease.generation,gV50DisplayToken);
 }
 // VCN60-END

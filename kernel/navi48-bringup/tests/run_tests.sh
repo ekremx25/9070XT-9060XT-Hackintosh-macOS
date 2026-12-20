@@ -63,6 +63,8 @@ TESTS=(
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
   "tests/vcn_contract_test.cpp|"
+  "tests/m6_arrival_test.cpp|"
+  "tests/vcn_dp4k_test.cpp|"
   "tests/vcn_foreign_test.cpp|"
   "tests/vcn_hint_test.cpp|"
   "tests/vcn_hint_transport_test.cpp|"

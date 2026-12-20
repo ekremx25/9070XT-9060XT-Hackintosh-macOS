@@ -29,21 +29,17 @@
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.2
+## 当前版本 — 0.10.4
 
-从版本页面下载 **RDNA4-macOS-0.10.2.dmg** 和 **SHA256SUMS-0.10.2.txt**。
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.2)
+从版本页面下载 **RDNA4-macOS-0.10.4.dmg** 和 **SHA256SUMS-0.10.4.txt**。
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.4)
 
-0.10.2 为 CoreSimulator 主服务及 GPU 辅助进程添加标准精确路径访问权限，修复 iPhone 模拟器无法发现 Metal 设备的问题。已在 RX 9070 XT、Xcode 26.5 / iOS 26.5 上验证 Liquid Glass 显示和按钮交互。保留 0.10.1 壁纸及着色器时限修复和 0.10.0 驱动二进制文件；下方较广的验证范围对应基础版本。
+- **RX 9070 XT** — 改进了交换 DisplayPort 线缆或选择高刷新率后的 GPU 视频解码。可用模式取决于显示器和连接能力。重启后，我们确认两台显示器分别以 160 Hz 和 165 Hz 运行时，GPU 可硬件解码 3840×2160 AV1 视频。会话上限仍为 8 个。
+- **RX 9060 XT（实验性）** — 为每个解码器提供独立连接，并改进故障恢复。16 GiB Navi 44 配置支持最多 16 个会话、8 GiB 视频内存预算和自动视频时钟调节。其他配置仍限制为 8 个会话。
+- **三屏显示** — 在 ASRock 1849:5407 显卡上连接两台 DP 显示器和一台 HDMI-C 1080p60 显示器时，驱动会根据显示器就绪顺序分配画面，避免第二条 DP 链路重新训练时画面互换。在 NVRAM 中设置 `navi48-nohdmi3c=1` 可关闭新的 HDMI 路径，设置 `navi48-m6arrive=0` 可关闭顺序修正。
+- 75 项内核主机测试全部通过。此集成版本尚未在 RX 9060 XT 实机上验证。更新前请备份可启动的 EFI。安装主 DMG 后请重启。两个可选 DMG 与 0.10.3 版本相同。
 
-- 内核 0.1.174、RDNA4FB 0.0.65、Metal 297、视频桥接 0.5.14、AV1/VP9 插件 0.2.3。
-- #17–#23 带来的 DisplayPort 恢复、关机/DPMS、WebGPU/MSAA、IOSurface 回读、计算依赖、内存分配和视频会话修复。
-- 着色器缓存支持原子发布和验证。xlat12 主文件为 532 行，最大的实现文件为 771 行。
-- RX 9070 XT 通过了 85/85 Metal GPU 测试、Safari WebGPU 计算和 PNG 像素回读检查。该版本的源码树通过了 #25 的全部四项 CI 检查。
-
-DMG 保留经过测试的 RADV 二进制文件。#16 的 Navi44 Mesa 识别修改已包含在源码中，尚未编译进这些二进制文件。GPU 写入间接 dispatch 参数时，ThreadsDynamic 的限制仍然存在。独立的 #15 HDMI-B 试验在 0.10.0 范围之外。RX 9060 XT、睡眠唤醒和新视频路径尚未完成本版本的全部硬件验证。其余视频与 IRQ 检查结果见版本说明。
-
-旧版本与测试结果保存在更新日志中。[更新日志](CHANGELOG.md)
+感谢 @haxnz-commits 在 #31 中对 HEVC 和 VCN 的贡献，以及在 #29 中提供的三屏测试报告和修复方案。
 
 ## 安装要求
 

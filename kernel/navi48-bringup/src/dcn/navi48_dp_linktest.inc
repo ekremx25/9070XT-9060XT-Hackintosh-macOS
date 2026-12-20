@@ -58,13 +58,13 @@ bool dplt_cursor_ready() {
  return ready;
 }
 // `off` is in the engine's frame (pipe 0, connector 1): with the engine view on (option 4) the register and word are the 4K's
-// (n48view, gDpView); off, the identity. Never on together with the connector exchange (gPortSwap): then the read refuses.
+// (n48view, gDpView); off, the identity. The engine view handles its connector independently.
 uint32_t dplt_rd2(uint32_t off) {
  if (!gDcn.dev || gDcn.seg[2] + off >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
- if (gDpView.on && amdgpu::gPortSwap.on) return 0xffffffffu;
+ if (!dpViewValid()) return 0xffffffffu;
  const uint32_t h = n48view::hw_addr(gDpView, gDcn.seg[2] + off);
  if (h >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
- return n48view::engine_word(gDpView, gDcn.seg[2] + off, dcn_rreg(&gDcn, h));
+ return n48view::engine_word(gDpView, gDcn.seg[2] + off, dpViewRead(h));
 }
 bool dplt_profile_read(void *, uint32_t off, uint32_t *v) { *v = dplt_rd2(off); return *v != 0xffffffffu; }
 // DIG1 the DP SST path of OTG0 (the dp60-kayit.py dig1_ok rule).

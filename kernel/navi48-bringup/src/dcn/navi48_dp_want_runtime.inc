@@ -119,6 +119,25 @@ static void dpBootTick(const n48dpwant::Want&w,n48dpwant::Link link){
 // DP51-BEGIN
 #endif
 // DP51-END
+ // Boot60 has no live-rate round yet. Ask for the same ordinary
+ // video shutdown as the live path, retaining all plan and power gates.
+ struct BootYield {
+  bool held;
+  ~BootYield(){ if(held)vcnDisplayYield(false); }
+ } guard{dp2EngineTarget() && n48vcnrt::powerReserved()};
+ if(guard.held){
+  static uint64_t retryNs=0;
+  if(now<retryNs){guard.held=false;gDpBootGood=0;return;}
+  vcnDisplayYield(true);
+  for(unsigned i=0;i<300u && n48vcnrt::powerReserved();++i)IOSleep(10);
+  if(n48vcnrt::powerReserved()){
+   retryNs=::now_ns()+10000000000ull;
+   gDpBootGood=0;
+   dpBootNote(5u,"waiting: VCN still reserved after boot rate yield");
+   return;
+  }
+  N48LOG("DP2 boot: video released for the initial high-rate plan");
+ }
  Navi48Dp120Report p{};
  if(!dpBootPlanGood(&p)){
   gDpBootGood=0;

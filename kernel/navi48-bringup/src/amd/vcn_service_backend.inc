@@ -18,6 +18,8 @@ static uint8_t av1Buf[N48V_AV1_FG_BYTES]={};
 static_assert(sizeof av1Buf>=Av1Frame&&!(Av1Frame&4095u),"AV1 staging buffer");
 static bool running=false,uncertain=false;
 static uint32_t softRecoveries=0;
+static bool powerCycle=false;   // local vcn-recover: set by a soft recovery, taken by serviceCall (both under runtime busy)
+bool takePowerCycle(){const bool p=powerCycle;powerCycle=false;return p;}
 static bool replay[kDecodeSlots]={};   // VCNYIELD: decoder sessions whose firmware CREATE must be replayed (the ring was stopped under them)
 // VCNYIELD v3: sessions that can never run again (an encoder the ring was stopped under; a kept decoder whose VCN could not be
 // powered up again after the display change). They keep their memory and the application's view mapped (unmapping it under a
@@ -115,7 +117,7 @@ static bool sysBind(amdgpu::BringupContext&ctx,unsigned idx){
 static void sysOpen(amdgpu::BringupContext&ctx,unsigned idx,const Layout&l){
  sysUnmap(idx);
  // 0.1.170: a huge decoder session (picture over SysBytes) still gets the view: for its bitstream tail (at SysBytes) and scaling lists only
- if(idx>=kSysSlots||(l.output>SysBytes&&l.enc)||sysBroken[idx]/* review 999: a broken window gives no view */||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
+ if(idx>=amdgpu::activeVcnPolicy().slots||(l.output>SysBytes&&l.enc)||sysBroken[idx]/* review 999: a broken window gives no view */||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
  bzero(sysMem[idx].cpu,size_t(SysBytes+InBytes));   // the previous session's last picture / bitstream never reaches the next caller
  sysMap[idx]=sysMem[idx].md->createMappingInTask(current_task(),0,kIOMapAnywhere);   // REVIEW 940: writable (the bitstream tail)
  (void)bsBind(ctx,idx);   // REVIEW 940: optional
@@ -170,7 +172,7 @@ static uint64_t arenaOff=0,arenaBytes=0,arenaBits[8]={},gArenaMaps=0,gArenaUnmap
 static void arenaReserve(amdgpu::BringupContext&ctx){   // CREATE path, no PSP held (as sysBind)
  if(arenaBytes)return;
  // the system-memory slots not bound yet keep their share of the bump GART (a view + a bitstream buffer each) and 16 MiB stay free
- uint64_t keep=16ull<<20;for(unsigned i=0;i<kSysSlots;++i){if(!sysMc[i])keep+=SysBytes;if(!bsMc[i])keep+=InBytes;}
+ uint64_t keep=16ull<<20;for(unsigned i=0;i<amdgpu::activeVcnPolicy().slots;++i){if(!sysMc[i])keep+=SysBytes;if(!bsMc[i])keep+=InBytes;}
  const uint64_t used=ctx.gmc.gart_bump_offset,size=ctx.gmc.gart_size;
  for(const uint64_t want=arenaWant(size,used,keep);want;){   // 0.1.171: one try, as much as is left (arenaWant)
   uint64_t off=0;
@@ -609,9 +611,9 @@ static void fill(const Session*s,n48v_reply&o){
 }
 // 0.1.171: the live sessions as one line (published as Navi48,VCNSessions by the user client; read with ioreg, no sudo): per slot its
 // codec, size, profile, whether it has the view, and the owner's low bits; then the CREATEs refused because all slots were live.
-static char gTable[512]={};static uint32_t gFullRefusals=0;
+static char gTable[1024]={};static uint32_t gFullRefusals=0;
 static void tableSay(){
- char t[sizeof gTable];int n=snprintf(t,sizeof t,"%u of %u live, %u refused full:",active(),kDecodeSlots,gFullRefusals);
+ char t[sizeof gTable];int n=snprintf(t,sizeof t,"%u of %u live, %u refused full:",active(),amdgpu::activeVcnPolicy().slots,gFullRefusals);
  for(unsigned i=0;i<kDecodeSlots&&n>0&&size_t(n)<sizeof t;++i){const auto&v=sessions.s[i];if(!v.live)continue;
   n+=snprintf(t+n,sizeof t-size_t(n)," [%u %s %ux%u p%u %s o%04x]",i,enc(v.config)?"enc":v.config.codec==N48V_CODEC_HEVC?"hevc":
    v.config.codec==N48V_CODEC_VP9?"vp9":v.config.codec==N48V_CODEC_AV1?"av1":"h264",unsigned(v.config.width),unsigned(v.config.height),
@@ -622,7 +624,7 @@ const char*sessionTable(){return gTable;}
 void slotsFull(const n48v_create&c){
  ++gFullRefusals;tableSay();
  static uint32_t said=0;if(said++>=24)return;
- AMDGPU_LOG("vcnrt","create refused (all %u session slots live): codec %u %ux%u; %s",kDecodeSlots,unsigned(c.codec),unsigned(c.width),unsigned(c.height),gTable);
+ AMDGPU_LOG("vcnrt","create refused (all %u session slots live): codec %u %ux%u; %s",amdgpu::activeVcnPolicy().slots,unsigned(c.codec),unsigned(c.width),unsigned(c.height),gTable);
 }
 static void freeSession(amdgpu::BringupContext&ctx,unsigned idx){
  sysUnmap(idx);   // REVIEW 936
@@ -700,8 +702,8 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(op==N48V_CREATE){
   const auto&c=*static_cast<const n48v_create*>(in);const auto l=layout(c);
   if(!createValid(c))return Code::Argument;
-  if(!admits(active(),allocatedBytes,allocatedVisible,l,false)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // deterministic pre-slot budget check
-  s=sessions.claim(owner,c);if(!s){refusedSay("no free session slot",c,l,~0u);return Code::Resources;}const unsigned idx=unsigned(s-sessions.s);
+  if(!admits(active(),allocatedBytes,allocatedVisible,l,false,amdgpu::activeVcnPolicy().budget)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // deterministic pre-slot budget check
+  s=sessions.claim(owner,c,amdgpu::activeVcnPolicy().slots);if(!s){refusedSay("no free session slot",c,l,~0u);return Code::Resources;}const unsigned idx=unsigned(s-sessions.s);
   totalOf[idx]=0;visibleOf[idx]=0;sessionOutMask[idx]=0;
   // 0.1.179: bind/map the slot's system-memory view BEFORE allocate() so arena 4 only uses high VRAM when system/direct output is verified.
   sysOpen(ctx,idx,l);
@@ -715,7 +717,7 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   const bool sysViewReady=l.enc?(sysMap[idx]&&sysMc[idx]&&bsMc[idx]&&sysMem[idx].cpu):
    (sysMap[idx]&&sysMc[idx]&&sysMem[idx].cpu&&!sysBroken[idx]&&(uint64_t(l.output)<=SysBytes||huge(c)));
   const bool reqVis4=requireVisibleArena4(c,l,sysViewReady);
-  if(!admits(active()-1u,allocatedBytes,allocatedVisible,l,reqVis4)){refusedSay("visible budget",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
+  if(!admits(active()-1u,allocatedBytes,allocatedVisible,l,reqVis4,amdgpu::activeVcnPolicy().budget)){refusedSay("visible budget",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   int badArena=kArenaPlaced;
   auto rc=allocate(ctx,l,reqVis4,arena[idx],&badArena);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
@@ -776,10 +778,22 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    const bool hadRing=running;
    const bool stopped=stop(ctx,r);   // one bounded stop, as before
    if(!l.enc)decStop=stopped?1u:2u;
-   const bool recoverable=rc==Code::DecodeFailed&&active()==1u&&hadRing&&
-    can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
+   // local vcn-recover: what the failed ring start saw (it was a bare "reply-unavailable" in the bridge before).
+   if(rc==Code::RingFailed)
+    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop rptr %x, stop %s",
+     unsigned(r.test.ring.error),r.test.ring.waitedUs,r.test.ring.rptrBefore,r.test.ring.rptrAfter,r.test.ring.wptr,unsigned(r.test.ring.bootReady),
+     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopRptr,r.test.ring.stopped?"proven":"NOT proven");
+   // local vcn-recover: a decoder's FIRST ring start that failed, with the hardware stop of that start proven (startDpgAndTest
+   // runs the stop sequence after every failed start and reports it in stopped), while this is the only session: no firmware
+   // ever ran anything of any session. Free it, keep the service, power the VCN down so the next CREATE starts cold (as
+   // amdgpu does after a failed ring test) instead of quarantining video until reboot. Shares the bounded recovery budget.
+   // A stationary RPTR does not establish that DMA has stopped.
+   const bool ringRecoverable=rc==Code::RingFailed&&!l.enc&&active()==1u&&!hadRing&&!running&&
+    can_soft_recover(r.test.ring.stopped && stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
+   const bool recoverable=ringRecoverable||(rc==Code::DecodeFailed&&active()==1u&&hadRing&&
+    can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries));
    if(recoverable){
-    ++softRecoveries;
+    ++softRecoveries;powerCycle=true;
     n48psp::release();if(l.enc)encReport();else decReport();
     AMDGPU_LOG("vcnrt","%s: session start failed, the ring stop is proven: session freed, service kept (%u/%u recoveries)",
      l.enc?"encoder":"decoder",softRecoveries,kMaxSoftRecoveries);

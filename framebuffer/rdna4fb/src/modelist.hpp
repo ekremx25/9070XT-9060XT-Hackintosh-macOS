@@ -66,16 +66,20 @@ inline uint32_t set_verdict(unsigned level, uint32_t current, uint32_t id, int64
 // (B2b) three extra sizes, the steps a Mac offers on a 3840 x 2160 panel: index 1 = 5120 x 2880 ("looks like
 // 2560 x 1440"), 2 = 6016 x 3384 ("3008 x 1692"), 3 = 6720 x 3780 ("3360 x 1890"). All keep the panel's aspect ratio and
 // are at most 2x the panel, which is what the presentation path accepts. rdna4-hidpi=1 publishes all three.
-constexpr uint32_t kSizeShift = 4u, kRateMask = 15u, kExtraSizes = 3u;
+constexpr uint32_t kSizeShift = 4u, kRateMask = 15u, kExtraSizes = 6u;
 struct Size { uint32_t width, height; };
-struct ListX { uint32_t count; uint32_t ids[16]; };
+struct ListX { uint32_t count; uint32_t ids[4u * (1u + kExtraSizes)]; };
 inline uint32_t rate_id(uint32_t id) { return id & kRateMask; }
 inline uint32_t size_index(uint32_t id) { return id >> kSizeShift; }
 inline Size draw_size(uint32_t index) {
+    // Keep the first three IDs unchanged. New draws fit the old maximum.
+    if (index == 4u) return Size{4608u,2592u};
+    if (index == 5u) return Size{5760u,3240u};
+    if (index == 6u) return Size{6400u,3600u};
 	return index == 1u ? Size{5120u, 2880u} : index == 2u ? Size{6016u, 3384u} : index == 3u ? Size{6720u, 3780u} : Size{3840u, 2160u};
 }
 // the largest drawing size (its byte size is the aperture's)
-inline Size largest_size() { return draw_size(kExtraSizes); }
+inline Size largest_size() { return draw_size(3u); }
 // How many EXTRA drawing sizes the switch asks for. rdna4-hidpi=1 -> ONE (5120 x 2880, 59 MB per surface). The two
 // larger sizes need surfaces of 81 MB / 97 MB, above the driver's 64 MiB per-buffer import limit: WindowServer then gets
 // unshared images and the desktop shows stale / blank tiles (11 Nov 12:10). They stay reachable with rdna4-hidpi=2 for the
@@ -84,7 +88,7 @@ inline unsigned wanted_sizes(unsigned requested) { return requested == 1u ? 1u :
 // how many EXTRA drawing sizes are published
 inline unsigned sizes(unsigned requested, unsigned level, bool storage) { return (level >= 1u && storage) ? wanted_sizes(requested) : 0u; }
 // A size index may go up to kMaxIndex on the single-rate list of an unqualified monitor (src/hidpigen.hpp: up to four steps);
-// the qualified list never asks for more than kExtraSizes, so its ids are exactly the 0.0.32 ones (16 at most: 4 rates x 4 sizes).
+// Qualified panels have a separate limit, with four rate IDs per size.
 constexpr uint32_t kMaxIndex = 4u;
 inline ListX list_x(unsigned level, unsigned extra) {
 	const List l = list(level); ListX x{0u, {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}};

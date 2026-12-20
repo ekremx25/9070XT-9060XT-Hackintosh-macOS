@@ -58,8 +58,8 @@ constexpr uint32_t rates(const Gate &g) { return g.maxHz >= 160u ? 3u : g.maxHz 
 // the plane, the link or the timing (macOS draws that many pixels, the Metal bundle brings them down to the plane), so the engine round is
 // the same round; only the step is recorded. kRowsMax = the three rows at the plane's size and at each step.
 // With a monitor whose top rate is lower there are rates(g) rows per size instead of three.
-constexpr uint32_t kRowsMax = 3u * (1u + n48dp2m::kDrawSteps);
-constexpr bool step_listed(const Gate &g, uint32_t step) { return step == 0u || (g.sizes && step <= n48dp2m::kDrawSteps && n48dp2m::draw_size(kW, kH, step).w != 0u); }
+constexpr uint32_t kRowsMax = 3u * (1u + n48dp2m::kUhdCount);
+constexpr bool step_listed(const Gate &g, uint32_t step) { return step == 0u || (g.sizes && step < n48dp2m::kUhdEnd && n48dp2m::draw_size(kW, kH, step).w != 0u); }
 // Row k as the aux framebuffer reads it: 0..2 at the plane's size, then three per listed step. Never Safe / Default: macOS starts at the table's own 60 Hz row.
 inline bool row(const Gate &g, uint32_t k, N48DispMode4 *out) {
     const uint32_t per = rates(g);
@@ -67,7 +67,7 @@ inline bool row(const Gate &g, uint32_t k, N48DispMode4 *out) {
     uint32_t step = 0u;
     if (k >= per) {
         uint32_t o = k - per; bool found = false;
-        for (uint32_t s = 1u; s <= n48dp2m::kDrawSteps && !found; ++s) {
+        for (uint32_t s = 1u; s < n48dp2m::kUhdEnd && !found; ++s) {
             if (!step_listed(g, s)) continue;
             if (o < per) { step = s; k = o; found = true; } else o -= per;
         }
@@ -90,7 +90,7 @@ constexpr bool live_at(n48dpwant::Link link, uint32_t hz) {
     return (link == n48dpwant::Link::Live160 && hz == 160u) || (link == n48dpwant::Link::Live144 && hz == 144u) || (link == n48dpwant::Link::Live120 && hz == 120u);
 }
 // The step mode_state names over an engine row: a larger drawing size, or none (a smaller size is never an engine row).
-constexpr uint32_t engine_step(uint32_t step) { return step <= n48dp2m::kDrawSteps ? step : 0u; }
+constexpr uint32_t engine_step(uint32_t step) { return n48dp2m::step_ok(kW,kH,step) ? step : 0u; }
 
 // The recorded selection (what the want tick reads instead of RDNA4FB's while the engine serves the second display).
 // `select` answers what set_mode answers. `id` is a rate id (the drawing-size step already taken off):
@@ -188,6 +188,11 @@ enum class Boot : uint32_t { On = 0, NoSwitch, MainNotForeign, MainHdmi, MainExc
                              SecondNotQualified, SecondTiming, SecondConnector, RatesOff };
 // The timing the second link must run at boot: the 4K's EDID preferred mode, which is the raster the engine's 60 Hz profile was captured on.
 constexpr uint32_t kBootKhz = 533250u;
+// The 4K engine has its own physical view. It can coexist with a remapped
+// primary only on regular boards with separate, unambiguous DP routes.
+constexpr bool distinct_dp(uint32_t primary,uint32_t aux,uint32_t second){
+    return primary<3u && primary==aux && second<3u && primary!=second;
+}
 struct BootFacts {
     bool route;              // on unless NVRAM / boot-arg navi48-4k2=0 (switch_on)
     bool foreign;            // the display the firmware lit is not the qualified one (n48role::Boot::NativeForeign)
@@ -202,21 +207,22 @@ struct BootFacts {
     bool rates;              // the driver's boot rates are on (NVRAM navi48-bootrates)
     uint32_t secondConnector;
     uint32_t secondW, secondH, secondKhz;   // the timing the second link came up at (dp2BaseInfo)
+    uint32_t primary = 1u, primaryAux = 1u, maxRefresh = 0u;
 };
 // 10 Dec 2026 (the owner: "for everybody, not only for me"): the layout's switches were tester switches that somebody had to set to 1 by hand
 // (navi48-foreign2, navi48-foreign-clk, navi48-foreign-pref, navi48-4k2, navi48-dp2hidpi). They are ON now when nothing is set: the driver
 // reads the monitors and decides (boot() below, the EDID's top rate above). A switch that IS set says what it says: 0 = off (the way back).
 constexpr bool switch_on(bool present, uint32_t value) { return !present || value == 1u; }
 constexpr Boot boot(const BootFacts &f) {
-    return !f.route ? Boot::NoSwitch : !f.foreign ? Boot::MainNotForeign : f.mainHdmi ? Boot::MainHdmi : f.portSwap ? Boot::MainExchange :
+    return !f.route ? Boot::NoSwitch : !f.foreign ? Boot::MainNotForeign : f.mainHdmi ? Boot::MainHdmi : f.portSwap && (f.primary==1u || !distinct_dp(f.primary,f.primaryAux,f.secondConnector) || f.maxRefresh<120u) ? Boot::MainExchange :
            f.irregular ? Boot::Irregular : f.secondHdmi ? Boot::SecondHdmi : f.third ? Boot::ThirdDisplay : !f.second ? Boot::NoSecond :
            f.secondIdle ? Boot::SecondIdle : !f.secondQualified ? Boot::SecondNotQualified :
            (f.secondW != kW || f.secondH != kH || f.secondKhz != kBootKhz) ? Boot::SecondTiming :
-           (f.secondConnector > 2u || f.secondConnector == 1u) ? Boot::SecondConnector : !f.rates ? Boot::RatesOff : Boot::On;
+           (f.secondConnector > 2u || (!f.portSwap && f.secondConnector == 1u)) ? Boot::SecondConnector : !f.rates ? Boot::RatesOff : Boot::On;
 }
 constexpr const char *boot_name(Boot b) {
     return b == Boot::On ? "on" : b == Boot::NoSwitch ? "off (NVRAM navi48-4k2=0)" : b == Boot::MainNotForeign ? "off: the main display is the qualified one (its own engine)" :
-           b == Boot::MainHdmi ? "off: the main display is an HDMI monitor" : b == Boot::MainExchange ? "off: the main display is not on connector 1" :
+           b == Boot::MainHdmi ? "off: the main display is an HDMI monitor" : b == Boot::MainExchange ? "off: ambiguous DP assignment or no verified high rate" :
            b == Boot::Irregular ? "off: this board's AUX lines differ from its transmitters" : b == Boot::SecondHdmi ? "off: the second display is an HDMI monitor" :
            b == Boot::ThirdDisplay ? "off: three displays" : b == Boot::NoSecond ? "off: no second DisplayPort display" :
            b == Boot::SecondIdle ? "off: the second display's slot is idle" : b == Boot::SecondNotQualified ? "off: the second display is not the qualified 4K" :
