@@ -65,31 +65,31 @@ static bool gate(void) {
 }
 static bool keep24(void) { CFPreferencesAppSynchronize(APP); return CFPreferencesGetAppBooleanValue(KEEP24, APP, NULL); }
 static NSMutableDictionary<NSString *, NSNumber *> *failed; static int switches; static dispatch_source_t timer;
-static void later(int seconds) { dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), DISPATCH_TIME_FOREVER, NSEC_PER_SEC); }
+static void later(int seconds) { dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10); }
 static void pass(void) {
     if (keep24() || switches >= 40) return;   // 40: never fight with whatever keeps putting 24-bit back
-    CGDirectDisplayID d[8]; const uint32_t n = displays(d); bool again = false;
+    CGDirectDisplayID d[8]; const uint32_t n = displays(d); bool again = n == 0, asleep = false;
     for (uint32_t k = 0; k < n; k++) {
-        if (CGDisplayIsAsleep(d[k])) { again = true; continue; }
+        if (CGDisplayIsAsleep(d[k])) { asleep = true; continue; }
         int now = 0; CGDisplayModeRef m = variant(d[k], 30, &now, false);
         if (m && now == 24) {
             NSString *key = [NSString stringWithFormat:@"%x:%x:%x:%x", CGDisplayVendorNumber(d[k]), CGDisplayModelNumber(d[k]), CGDisplaySerialNumber(d[k]), CGDisplayModeGetIODisplayModeID(m)];
-            if (failed[key].intValue < 3) { switches++; if (!apply(d[k], m, 30, kCGConfigurePermanently)) { failed[key] = @(failed[key].intValue + 1); again = true; } }
+            if (failed[key].intValue < 5) { switches++; if (!apply(d[k], m, 30, kCGConfigurePermanently)) { failed[key] = @(failed[key].intValue + 1); again = true; } }
         }
         if (m) CGDisplayModeRelease(m);
     }
-    if (again) later(15);
+    if (again || asleep) later(again ? 3 : 20);
 }
 static void changed(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, void *x) {
     (void)d; (void)x;
-    if (!(f & kCGDisplayBeginConfigurationFlag) && (f & (kCGDisplaySetModeFlag | kCGDisplayAddFlag | kCGDisplayEnabledFlag))) later(6);
+    if (!(f & kCGDisplayBeginConfigurationFlag) && (f & (kCGDisplaySetModeFlag | kCGDisplayAddFlag | kCGDisplayEnabledFlag))) later(1);
 }
 static int automatic(void) {
     if (!gate()) { printf("depth auto: the 10-bit desktop is off for this card, nothing done\n"); return 0; }
     failed = [NSMutableDictionary dictionary];
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(timer, ^{ pass(); fflush(stdout); });
-    later(45);   // the driver's own start-up checks and refresh-rate round come first; from the second start on macOS restores 30-bit itself
+    later(0);    // at once: only the depth of the frames changes (same mode, same link). A mode macOS sets later comes through changed()
     dispatch_resume(timer);
     CGDisplayRegisterReconfigurationCallback(changed, NULL);
     CFRunLoopRun();

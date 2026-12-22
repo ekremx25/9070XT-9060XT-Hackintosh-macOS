@@ -17,7 +17,7 @@ HDR allowed in their own menu (OSD).
 |---|---|
 | **Turn HDR on / off** | System Settings -> Displays -> choose the monitor -> **High Dynamic Range**. Works while a video plays too. |
 | **HDR colours stronger** (optional) | `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. The two numbers are **saturation** and **brightness** in percent (saturation 50-200, brightness 70-200; `100 100` = exactly as macOS draws it). Takes effect within 2 seconds, no restart. Back to normal: `rm /Users/Shared/RDNA4/hdr-vivid`. |
-| **10-bit desktop** (SDR, smoother gradients) | Automatic since 0.10.6 on RX 9070 / 9070 XT: every DisplayPort monitor whose EDID and link carry 10 bits is switched to 10-bit about 45 s after the first login (later starts come up in it). An HDMI monitor on its own or as the third display stays at 8-bit. `Tools/depth` from the DMG lists every display, `depth 24` goes back to 8-bit and stops the automatic switch, `depth 30` turns both on again. |
+| **10-bit desktop** (SDR, smoother gradients) | Automatic since 0.10.6 on RX 9070 / 9070 XT: every DisplayPort monitor whose EDID and link carry 10 bits is switched to 10-bit right after login. An HDMI monitor on its own or as the third display stays at 8-bit. `Tools/depth` from the DMG lists every display, `depth 24` goes back to 8-bit and stops the automatic switch, `depth 30` turns both on again. |
 | **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. Main display, and since 0.1.2 the second display (off for the second display: `sudo nvram navi48-rotate2=0`, then restart). |
 | **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display: three displays are supported. The HDMI monitor is driven at 1920 x 1080, 60 Hz; with three displays the main display keeps its boot mode. Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
 | **4K monitor as the second display at 120 / 144 / 160 Hz** (0.1.4; RX 9070 / 9070 XT) | Nothing to set. At start-up the card makes the monitor on the first occupied DisplayPort output the main display. When that is another monitor, the 4K monitor (preferred timing 3840 x 2160 at 533.25 MHz, for example the ASUS XG27UCS) on a later output lists 120 / 144 / 160 Hz too: System Settings -> Displays -> the 4K monitor -> Refresh Rate. No real sleep in this layout. Swapping the two cables and restarting swaps which monitor is the main display. Off (the 4K stays at 60 Hz there): `sudo nvram navi48-4k2=0`, then restart. Undo: `sudo nvram -d navi48-4k2`. |
@@ -117,8 +117,8 @@ for the same app / view. It is not a fault and needs no action.
 > - **HDR renkleri daha canlı:** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. İlk sayı
 >   **doygunluk**, ikincisi **parlaklık** (yüzde; doygunluk 50-200, parlaklık 70-200; `100 100` = macOS'un çizdiği gibi).
 >   2 saniyede etkili olur, yeniden başlatma gerekmez. Normale dönmek: `rm /Users/Shared/RDNA4/hdr-vivid`.
-> - **10 bit masaüstü:** 0.10.6'dan beri RX 9070 / 9070 XT'de otomatik: kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitör, ilk
->   girişten ~45 sn sonra 10 bite geçer. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. DMG'deki `Tools/depth` ekranları
+> - **10 bit masaüstü:** 0.10.6'dan beri RX 9070 / 9070 XT'de otomatik: kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitör,
+>   girişten hemen sonra 10 bite geçer. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. DMG'deki `Tools/depth` ekranları
 >   listeler; `depth 24` 8 bite döner ve otomatiği kapatır, `depth 30` ikisini de geri açar.
 > - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**. Ana ekran ve 0.1.2'den beri ikinci ekran (ikinci ekran için kapatmak: `sudo nvram navi48-rotate2=0`, yeniden başlatın).
 > - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır: üç ekran desteklenir. HDMI monitör 1920 x 1080, 60 Hz ile sürülür; üç ekranda ana ekran açılıştaki modunda kalır. Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
@@ -148,7 +148,7 @@ for the same app / view. It is not a fault and needs no action.
 > - **HDR 色彩更鲜艳：** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`。第一个数是
 >   **饱和度**，第二个是**亮度**（百分比；饱和度 50-200，亮度 70-200；`100 100` = 与 macOS 原样一致）。2 秒内生效，无需重启。
 >   恢复：`rm /Users/Shared/RDNA4/hdr-vivid`。
-> - **10 位桌面：** 自 0.10.6 起在 RX 9070 / 9070 XT 上自动启用：EDID 和连接都支持 10 位的 DisplayPort 显示器会在首次登录约 45 秒后切换到 10 位。
+> - **10 位桌面：** 自 0.10.6 起在 RX 9070 / 9070 XT 上自动启用：EDID 和连接都支持 10 位的 DisplayPort 显示器会在登录后立即切换到 10 位。
 >   单独连接或作为第三台显示器的 HDMI 显示器保持 8 位。DMG 中的 `Tools/depth` 列出所有显示器；`depth 24` 恢复 8 位并停止自动切换，`depth 30` 重新启用。
 > - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。主屏，以及自 0.1.2 起的副屏（仅关闭副屏旋转：`sudo nvram navi48-rotate2=0`，然后重启）。
 > - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮：支持三台显示器。HDMI 显示器以 1920 x 1080、60 Hz 驱动；三屏时主屏保持开机时的模式。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。

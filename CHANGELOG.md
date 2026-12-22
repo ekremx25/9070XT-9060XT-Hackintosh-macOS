@@ -8,7 +8,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 ### English
 
 - **HDR on a 4K DisplayPort monitor** — HDR now also works when the 4K monitor is the second DisplayPort display, with correct colours from the login screen on. Tested on an RX 9070 XT.
-- **10 bits per colour on every monitor that has it** — On RX 9070 / 9070 XT, macOS now uses 10-bit colour by itself on each DisplayPort monitor whose own data and connection carry it, about 45 seconds after the first login. Before, a command was needed and only the main monitor could do it. HDR is not required. An HDMI monitor on its own or as the third display stays at 8-bit. To go back: `Tools/depth 24` from the DMG.
+- **10 bits per colour on every monitor that has it** — On RX 9070 / 9070 XT, macOS now uses 10-bit colour by itself on each DisplayPort monitor whose own data and connection carry it right after login. Before, a command was needed and only the main monitor could do it. HDR is not required. An HDMI monitor on its own or as the third display stays at 8-bit. To go back: `Tools/depth 24` from the DMG.
 - **4K and 1440p monitors at start** — RDNA4 Install sets OpenCore `UEFI -> Output -> Resolution` to `Max` when it is empty or below 2560 pixels wide. A 4K main monitor started at 1920x1080 did not work properly. A larger value you chose is kept, and Uninstall restores the old one.
 - **One monitor on HDMI** — The driver took a single HDMI monitor for a second display and started without acceleration. Fixed; confirmed by a tester on an RX 9070 with a 4K HDMI display. The video engine was also blocked in this layout. That second fix has not been tested on a card yet.
 - **Slow starts with `-v`** — A slow boot console no longer holds up the driver: most log lines go to the driver's own log only.
@@ -24,7 +24,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 ### Türkçe
 
 - **4K DisplayPort ekranda HDR** — HDR artık 4K ekran ikinci DisplayPort ekranı olduğunda da çalışıyor; renkler giriş ekranından itibaren doğru. RX 9070 XT üzerinde denendi.
-- **Destekleyen her monitörde renk başına 10 bit** — RX 9070 / 9070 XT'de macOS artık kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitörü kendiliğinden 10 bit kullanıyor; ilk girişten yaklaşık 45 saniye sonra geçiyor. Önceden bir komut gerekiyordu ve yalnızca ana monitörde oluyordu. HDR şart değil. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. Geri dönmek için DMG'deki `Tools/depth 24`.
+- **Destekleyen her monitörde renk başına 10 bit** — RX 9070 / 9070 XT'de macOS artık kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitörü girişten hemen sonra kendiliğinden 10 bit kullanıyor. Önceden bir komut gerekiyordu ve yalnızca ana monitörde oluyordu. HDR şart değil. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. Geri dönmek için DMG'deki `Tools/depth 24`.
 - **Açılışta 4K ve 1440p ekranlar** — RDNA4 Install, OpenCore `UEFI -> Output -> Resolution` değeri boşsa veya 2560 pikselden darsa onu `Max` yapıyor. 1920x1080 ile açılan 4K ana ekran düzgün çalışmıyordu. Sizin seçtiğiniz daha büyük bir değere dokunulmaz; kaldırınca eski değer geri gelir.
 - **HDMI'da tek ekran** — Sürücü tek HDMI ekranı ikinci ekran sanıyor ve hızlandırma olmadan açılıyordu. Düzeltildi; bir kullanıcı RX 9070 ve 4K HDMI ekranla doğruladı. Bu düzende video çözücü de engelleniyordu. Bu ikinci düzeltme henüz bir kartta denenmedi.
 - **`-v` ile yavaş açılış** — Yavaş açılış konsolu artık sürücüyü bekletmiyor: günlük satırlarının çoğu yalnızca sürücünün kendi günlüğüne yazılıyor.
@@ -40,7 +40,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 ### 简体中文
 
 - **4K DisplayPort 显示器的 HDR** — 4K 显示器作为第二台 DisplayPort 显示器时也支持 HDR，从登录界面起颜色即正确。已在 RX 9070 XT 上测试。
-- **所有支持的显示器自动使用每色 10 位** — 在 RX 9070 / 9070 XT 上，只要 DisplayPort 显示器自身信息和连接都支持 10 位，macOS 会在首次登录约 45 秒后自动使用 10 位颜色。此前需要执行命令，且仅限主显示器。不要求 HDR。单独连接或作为第三台显示器的 HDMI 显示器保持 8 位。恢复 8 位：运行 DMG 中的 `Tools/depth 24`。
+- **所有支持的显示器自动使用每色 10 位** — 在 RX 9070 / 9070 XT 上，只要 DisplayPort 显示器自身信息和连接都支持 10 位，macOS 会在登录后立即自动使用 10 位颜色。此前需要执行命令，且仅限主显示器。不要求 HDR。单独连接或作为第三台显示器的 HDMI 显示器保持 8 位。恢复 8 位：运行 DMG 中的 `Tools/depth 24`。
 - **4K 与 1440p 显示器的启动分辨率** — 如果 OpenCore 的 `UEFI -> Output -> Resolution` 为空或宽度小于 2560 像素，RDNA4 Install 会将其设为 `Max`。此前 4K 主显示器以 1920x1080 启动时无法正常工作。您自行设置的更大数值会保留；卸载时恢复原值。
 - **仅连接一台 HDMI 显示器** — 驱动此前会把唯一的 HDMI 显示器误认为第二台显示器，导致启动后没有加速。现已修复，并由一位测试者在 RX 9070 和 4K HDMI 显示器上确认。此布局下视频引擎也会被阻止；这第二项修复尚未在显卡上测试。
 - **使用 `-v` 时启动缓慢** — 缓慢的启动控制台不再拖慢驱动：大部分日志只写入驱动自己的日志。
