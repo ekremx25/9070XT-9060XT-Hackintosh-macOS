@@ -9,6 +9,8 @@ import json, os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gva
+# "0.1.187", and "0.1.183d21": 0.10.4 and 0.10.5 shipped kernels with a development suffix, the version read as 0.0.0 and VP9, HEVC and the encoders were skipped (issue #34).
+VERSION = r'com\.navi48\.bringup \((\d+)\.(\d+)\.(\d+)(?:[a-z]+\d*)?\)'
 def log(d):
     with open('/var/log/navi48-gva.log', 'a') as f: f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + json.dumps(d) + '\n')
 def codec(name, least):
@@ -16,7 +18,7 @@ def codec(name, least):
     plist, tool = os.path.join(HERE, name + '.plist'), os.path.join(HERE, 'gvacaps')
     if not (os.path.exists(plist) and os.path.exists(tool)): return
     out = subprocess.run(['/usr/sbin/kextstat', '-l', '-b', 'com.navi48.bringup'], capture_output=True, text=True).stdout
-    m = re.search(r'com\.navi48\.bringup \((\d+)\.(\d+)\.(\d+)\)', out)
+    m = re.search(VERSION, out)
     version = tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
     if version < least:
         log(dict(status=name + '_skipped', kernel='.'.join(map(str, version)))); return
@@ -24,7 +26,7 @@ def codec(name, least):
     log(dict(status=name + ('_published' if r.returncode == 0 else '_failed'), kernel='.'.join(map(str, version)), output=(r.stdout + r.stderr).strip()[:200]))
 def kernel():
     out = subprocess.run(['/usr/sbin/kextstat', '-l', '-b', 'com.navi48.bringup'], capture_output=True, text=True).stdout
-    m = re.search(r'com\.navi48\.bringup \((\d+)\.(\d+)\.(\d+)\)', out)
+    m = re.search(VERSION, out)
     return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 def vp9():
     # VP9: profile 0 + profile 2 (10-bit, vp9_10.plist) on a kernel that decodes it (0.0.998+), else profile 0 only (vp9.plist, 0.0.939+).
