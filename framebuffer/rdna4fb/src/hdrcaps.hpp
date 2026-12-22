@@ -52,6 +52,13 @@ inline bool block_ok(const uint8_t *b) {
 	return (sum & 0xffu) == 0;
 }
 
+// The monitor says 10 or more bits per colour (EDID 1.4, digital input; byte 20 bits 4..6: 1 = 6, 2 = 8, 3 = 10, 4 = 12, 5 = 14, 6 = 16). No HDR needed.
+inline bool ten_bit(const uint8_t *e, size_t length) {
+	if (!e || length < 128 || e[18] != 1 || e[19] < 4 || !(e[20] & 0x80u)) return false;
+	const unsigned bits = (e[20] >> 4) & 7u;
+	return bits >= 3u && bits <= 6u;
+}
+
 // Walks every CTA-861 extension block (tag 0x02, revision >= 3) of a cached EDID. Bad checksums are skipped.
 inline Sink parse(const uint8_t *e, size_t length) {
 	Sink s{};

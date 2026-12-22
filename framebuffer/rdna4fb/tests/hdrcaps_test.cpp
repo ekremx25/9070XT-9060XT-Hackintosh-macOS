@@ -45,6 +45,12 @@ int main() {
 	{ uint8_t m[256]; std::memcpy(m, g, 256); m[255] ^= 1; CHECK(!rdna4hdr::parse(m, 256).hdr); }
 	// short / odd lengths
 	CHECK(!rdna4hdr::parse(g, 128).hdr && !rdna4hdr::parse(g, 200).hdr && !rdna4hdr::parse(nullptr, 256).hdr);
+	// the 30-bit desktop follows the depth the monitor names, not HDR
+	{
+		uint8_t m[128] = {}; m[18] = 1; m[19] = 4; m[20] = 0xb5; CHECK(rdna4hdr::ten_bit(m, 128) && !rdna4hdr::ten_bit(m, 127) && !rdna4hdr::ten_bit(nullptr, 128));
+		m[20] = 0xa5; CHECK(!rdna4hdr::ten_bit(m, 128)); m[20] = 0x35; CHECK(!rdna4hdr::ten_bit(m, 128)); m[20] = 0xf5; CHECK(!rdna4hdr::ten_bit(m, 128));
+		m[20] = 0xb5; m[19] = 3; CHECK(!rdna4hdr::ten_bit(m, 128));
+	}
 	// twins and timings
 	CHECK(rdna4hdr::is_twin(0x121) && rdna4hdr::base_id(0x121) == 0x21 && !rdna4hdr::is_twin(0x31));
 	rdna4hdr::Timing t{};

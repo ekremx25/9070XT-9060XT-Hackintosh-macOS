@@ -12,6 +12,8 @@
 #              --swap EFI-Kexts/SMCNavi48GPU.kext=tools/smcnavi48gpu/build/SMCNavi48GPU.kext can also add this plugin.
 #              The component must carry a valid code signature (ad-hoc is fine); its CFBundleVersion is printed.
 #   --file     replace a single payload file, e.g. --file navi48/desktop/startup.py=services/navi48/desktop/startup.py
+#   --add      put a file into the payload that the base release does not have, e.g. --add navi48/depth10/depth=<built tool>
+#              (755 when the file is executable, 644 otherwise; refused when the base has the file: use --file)
 #   --installer-file  replace one of the installer's own scripts, in EVERY applet of the release that carries a copy, e.g.
 #              --installer-file n48-install-root.sh=installer/n48-install-root.sh
 #              (without this a fix in the installer script never reached a release: the scripts came from the base release)
@@ -35,7 +37,7 @@
 set -euo pipefail
 die() { echo "build-release: $*" >&2; exit 1; }
 
-BASE= VER= OUT= READFIRST=; EXTRAS=(); SWAPS=(); FILES=(); IFILES=(); APPLETS=()
+BASE= VER= OUT= READFIRST=; ADDS=(); EXTRAS=(); SWAPS=(); FILES=(); IFILES=(); APPLETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=${2:?}; shift 2 ;;
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
     --out) OUT=${2:?}; shift 2 ;;
     --swap) SWAPS+=("${2:?}"); shift 2 ;;
     --file) FILES+=("${2:?}"); shift 2 ;;
+    --add) ADDS+=("${2:?}"); shift 2 ;;
     --installer-file) IFILES+=("${2:?}"); shift 2 ;;
     --applet) APPLETS+=("${2:?}"); shift 2 ;;
     --extra) EXTRAS+=("${2:?}"); shift 2 ;;
@@ -80,6 +83,16 @@ for s in ${FILES[@]+"${FILES[@]}"}; do
   mode=$(stat -f %Lp "$I/payload/$rel")
   cp "$src" "$I/payload/$rel"; chmod "$mode" "$I/payload/$rel"
   echo "replaced $rel ($(/usr/bin/shasum -a 256 "$I/payload/$rel" | cut -c1-12))"
+done
+for s in ${ADDS[@]+"${ADDS[@]}"}; do
+  rel=${s%%=*}; src=${s#*=}
+  [ -f "$src" ] || die "--add $rel: $src is not a file"
+  case "$rel" in navi48/*|LaunchAgents/*.plist|LaunchDaemons/*.plist) ;; *) die "--add $rel: only under navi48, LaunchAgents or LaunchDaemons" ;; esac
+  case "/$rel/" in */../*|*/./*) die "--add $rel: not a plain path" ;; esac
+  [ ! -e "$I/payload/$rel" ] || die "--add $rel: the base payload has this file (use --file)"
+  mkdir -p "$(dirname "$I/payload/$rel")"; cp "$src" "$I/payload/$rel"
+  if [ -x "$src" ]; then chmod 755 "$I/payload/$rel"; else chmod 644 "$I/payload/$rel"; fi
+  echo "added $rel ($(/usr/bin/shasum -a 256 "$I/payload/$rel" | cut -c1-12))"
 done
 # Every applet of a release carries its OWN copy of the scripts it runs (RDNA4 Uninstall, Report and Settings each hold an
 # n48-install-root.sh, on the DMG and again inside RDNA4 Install.app, from where they are installed to /Applications/RDNA4).

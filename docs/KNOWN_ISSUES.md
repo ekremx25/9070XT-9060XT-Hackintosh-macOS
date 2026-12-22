@@ -166,8 +166,9 @@ older workaround.
   GPU writes of applications to surfaces of 4-16 MiB did not bump the surface seed, so WindowServer's copies were never refreshed.
   Off: `/private/tmp/n48m-nobump275`.
 - 10-bit desktop (rc7k; kernel 0.1.138, RDNA4FB 0.0.55, Metal 277): the RX 9070 / 9070 XT main DisplayPort monitor offers a 30-bit
-  (ARGB2101010) SDR desktop. macOS does not switch to it by itself: run `Tools/depth 30` from the DMG once (`depth` lists,
-  `depth 24` goes back; source in `tools/depth10`). Off: `sudo nvram rdna4-10bit=0`. The login screen also comes up in 10-bit / HDR,
+  (ARGB2101010) SDR desktop. macOS does not switch to it by itself; since 0.10.6 a login agent does (`com.navi48.depth`), on every
+  DisplayPort monitor that carries 10 bits, with or without HDR (`Tools/depth 24` = back and stay at 8 bit; source in `tools/depth10`). An HDMI
+  monitor on its own or as the third display is driven at 8 bit. Off: `sudo nvram rdna4-10bit=0`. The login screen also comes up in 10-bit / HDR,
   about 6 s after the login window (kernel 0.1.141; old timing: boot-arg `navi48-loginfast=0`).
 - HDR picture strength (rc7k; kernel 0.1.139/0.1.140, Metal 278/279): optional file `/Users/Shared/RDNA4/hdr-vivid` holding
   "saturation gain" in percent (e.g. `110 108`; `100 100` = as macOS draws it, the default). Off: `/private/tmp/n48m-nohdrvivid278`.

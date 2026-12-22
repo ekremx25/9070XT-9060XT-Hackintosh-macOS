@@ -12,6 +12,11 @@ int main(){
     assert(n48depth::hdmi(ed,256));assert(!n48depth::hdmi(ed,255));
     b[10]=0;seal(b);assert(!n48depth::hdmi(ed,256));
     b[10]=16;b[2]=10;seal(b);assert(!n48depth::hdmi(ed,256));
+    static_assert(n48depth::advertise(true,true,true,false) && !n48depth::advertise(true,true,false,true));      // a live link decides
+    static_assert(n48depth::advertise(true,false,false,true) && !n48depth::advertise(true,false,true,false));    // a link that is down keeps the last answer
+    static_assert(!n48depth::advertise(false,true,true,true));                                                    // rdna4-10bit=0
+    static_assert(n48depth::plane32(8) && n48depth::plane32(10) && !n48depth::plane32(0) && !n48depth::plane32(26));
+    assert(n48depth::fits(389880,540000));                                                                        // 1080p 165 Hz on HBR2 x4
     assert(n48depth::fits(576000,540000));assert(!n48depth::fits(576001,540000));
     assert(n48depth::hdmiFits(389880,600000,true));assert(!n48depth::hdmiFits(389880,600000,false));
     assert(!n48depth::hdmiFits(594000,600000,true));assert(!n48depth::hdmiFits(389880,450000,true));

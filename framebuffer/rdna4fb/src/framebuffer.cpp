@@ -3474,7 +3474,7 @@ uint32_t RDNA4FB::hdrDecide(bool force) {
 bool RDNA4FB::hdrOffered() { return hdrSwitch && hdrDecide(true) >= 2u; }
 
 // The 30-bit desktop (depth index 1, ARGB2101010) is offered when the gate is on, the HDR switch lists the kernel's ARGB2101010
-// (bit 128, which the kernel gets only with HDR offered: dp_provider.inc Flag10Bit), the channel map is the standard one, and the monitor's
+// (bit 128; dp_provider.inc Flag10Bit; 0.0.68: also for a 10-bit monitor without HDR), the channel map is the standard one, and the monitor's
 // EDID (1.4, digital) says 10 or more bits per colour. Decided once, after the HDR decision (the mode list forces that one first), so the
 // depth list does not change under macOS afterwards.
 bool RDNA4FB::allow30() {
@@ -3483,12 +3483,10 @@ bool RDNA4FB::allow30() {
 	// the HDR decision is never FORCED here (an early question must not decide HDR before the EDID is cached): undecided = no, not latched
 	const uint32_t hs = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE);
 	if (fb30Gate && (hdrSwitch & rdna4hdr::kSw10Bit) && channelMap == 0 && hs == 0u) return false;
-	if (!fb30Gate || !(hdrSwitch & rdna4hdr::kSw10Bit) || channelMap != 0 || hs < 2u || edidLen < 128) {
+	if (!fb30Gate || !(hdrSwitch & rdna4hdr::kSw10Bit) || channelMap != 0 || edidLen < 128) {   // 0.0.68: with or without HDR
 		st = 1u;
 	} else {
-		const uint8_t in = edidData[20];
-		const unsigned bits = (in >> 4) & 7u;   // EDID 1.4 digital: 1 = 6, 2 = 8, 3 = 10, 4 = 12, 5 = 14, 6 = 16 bits per colour
-		st = ((in & 0x80u) && edidData[18] == 1 && edidData[19] >= 4 && bits >= 3u && bits <= 6u) ? 2u : 1u;
+		st = rdna4hdr::ten_bit(edidData, edidLen) ? 2u : 1u;
 	}
 	uint32_t expected = 0;
 	if (__atomic_compare_exchange_n(&fb30State, &expected, st, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {

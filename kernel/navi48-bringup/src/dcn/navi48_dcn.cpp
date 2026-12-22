@@ -2292,8 +2292,28 @@ static bool dp2EngineOwnsLink(){return n48e2r::link_owned(dp2EngineTarget(),dpWa
 // pipeline capabilities (DisplayPipeGuard 0x711): with it ARGB2101010 is listed next to ARGB8888 and CoreDisplay may pick 'l10r'.
 bool hdrDeepAdvertise() { n48dphdr::State s{}; return !__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) && dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }   // Not after the latch-off
 
-// d26: the same question for the second display: only the 4K the DSC pair engine drives (its reply listed no ARGB2101010; its HDR frames arrived as 8-bit BGRA, 21 Dec 2026).
-bool dp2DeepAdvertise() { return dp2EngineTarget() && hdrDeepAdvertise(); }
+// The 10-bit desktop's gate as RDNA4FB decided it at start (NVRAM / boot-arg rdna4-10bit; built in on RX 9070 / 9070 XT). Independent of the main monitor.
+static bool fbTenGate() {
+	auto *pci = gDcn.owner ? gDcn.owner->getProvider() : nullptr;
+	auto *it = pci ? pci->getChildIterator(gIOServicePlane) : nullptr;
+	if (!it) return false;
+	bool on = false;
+	while (auto *o = it->getNextObject()) {
+		auto *s = OSDynamicCast(IOService, o);
+		if (!s || !s->metaCast("RDNA4FB")) continue;
+		if (OSObject *v = s->copyProperty("RDNA4,10BitGate")) { if (auto *t = OSDynamicCast(OSString, v)) on = strncmp(t->getCStringNoCopy(), "on", 2) == 0; v->release(); }
+		break;
+	}
+	it->release();
+	return on;
+}
+static bool dp2AnyTen(bool allowed);
+// The same question for the second display. d26: the 4K the DSC pair engine drives. 0.1.187: any monitor whose EDID and link carry 10 bits (the link already runs at
+// 10 bpc then, its modes list the depth, but this reply said 8 bit only and macOS dropped the 30-bit modes: GB-2717FF, 23 Dec 2026).
+bool dp2DeepAdvertise() {
+	if (dp2EngineTarget()) return hdrDeepAdvertise();
+	return dp2AnyTen(fbTenGate());      // navi48_dcn_scanx.inc
+}
 
 // (F4) the dispatcher asks this BEFORE bind(): with navi48-dmubcmd absent (the default) verb 95 must not even bind the display layer (bind() allocates a lock, reads registers and arms gDcn).
 bool dmubCmdLatchedOn() { return dm_latched_on(); }

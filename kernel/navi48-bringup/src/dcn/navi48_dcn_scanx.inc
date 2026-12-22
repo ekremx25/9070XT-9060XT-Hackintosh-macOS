@@ -5,6 +5,19 @@ bool auxTenRow(uint32_t mode,uint64_t pixHz) {
     if(dp2e::gHdmiLive) return (mode&255u)!=1 && dp2e::hdmiTen(pix);
     return dp2e::gLinkLive && n48depth::dp(dp2e::gEdid,dp2e::gEdidLen) && n48depth::fits(pix,dp2e::gLinkKhz);
 }
+// Does the second display run any mode at 10 bits per colour? (dp2DeepAdvertise; allowed = the 10-bit desktop's gate)
+static bool dp2AnyTen(bool allowed) {
+	static uint32_t said = 0;
+	const bool live = dp2e::gUp && (dp2e::gLinkLive || dp2e::gHdmiLive);
+	bool ten = false;
+	if (live) for (uint32_t m = 1; m <= dp2e::gModes.n && !ten; ++m) {
+		Edid::DetailedTiming t {};
+		ten = n48dp2r::timing(dp2e::gModes, m, t) && auxTenRow(m, uint64_t(t.pixelClockKHz) * 1000ull);
+	}
+	const bool yes = n48depth::advertise(allowed, live, ten, __atomic_load_n(&said, __ATOMIC_ACQUIRE) != 0u);
+	if (live && __atomic_exchange_n(&said, yes ? 1u : 0u, __ATOMIC_ACQ_REL) != (yes ? 1u : 0u)) N48LOG("second display: macOS is told %s", yes ? "ARGB8888 + ARGB2101010 (10-bit desktop)" : "ARGB8888 only");
+	return yes;
+}
 namespace {
 IOLock *sx_lock(uint32_t inst) {
 	if (inst != 1u && inst != 2u) return nullptr;
@@ -51,12 +64,17 @@ struct SXEnv {
             dirty=true;
         }
         if (!dirty) return true;
-        if (!d.paired && dcn41_otg_lock(&gDcn.d,1)!=DCN41_OK) return false;
+        bool locked=false;
+        if (!d.paired) {
+            locked=dcn41_otg_lock(&gDcn.d,1)==DCN41_OK;
+            // No lock (the timing generator stands still): a 10-bit frame waits, the way back to 8 bit (buffer A) never does.
+            if (!locked) { (void)dcn41_otg_unlock(&gDcn.d,1); if (ten) return false; }
+        }
         for(uint32_t i=0;i<count;++i) if(old[i]!=next[i]) amdgpu::WREG32(*gDcn.dev,reg[i],next[i]);
         bool ok=true;
         for(uint32_t i=0;i<count;++i) if((rd(reg[i])&127u)!=target) ok=false;
         if(!ok) for(uint32_t i=0;i<count;++i) if(old[i]!=next[i]) amdgpu::WREG32(*gDcn.dev,reg[i],old[i]);
-        if(!d.paired && dcn41_otg_unlock(&gDcn.d,1)!=DCN41_OK) return false;
+        if(locked && dcn41_otg_unlock(&gDcn.d,1)!=DCN41_OK) return false;
         static uint32_t logs=0;   // a format change per frame filled the log (18878 lines in one boot)
         if(!ok || logs<24u || !(logs&1023u)) N48LOG("aux scanout: %u bpc, %u pipes, readback %u (change %u)",target,count/2,(unsigned)ok,logs+1u);
         ++logs;

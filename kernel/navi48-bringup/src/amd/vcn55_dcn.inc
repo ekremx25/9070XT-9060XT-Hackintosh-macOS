@@ -199,11 +199,11 @@ bool vcn55RegistersHeld(uint32_t reference){
    (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==gV55P1Vstartup;
  }
  const auto*d=sx_desc(1);if(!d)return false;
- // Live presents may move the addresses, but never the retained plane format,
+ // Live presents may move the addresses and change 8 <-> 10 bits per colour (both 4 bytes per pixel: same fetch, same clocks), but never the
  // viewport, pitch, VMID or scan mode. This read path takes no leaf lock.
  if(dcn_rreg(&gDcn,d->regViewDim)!=0x04380780u||dcn_rreg(&gDcn,d->regViewStart)!=0u||
     (dcn_rreg(&gDcn,d->regPitch)&0xffffu)!=1919u||
-    (dcn_rreg(&gDcn,d->regSurfConfig)&0x7fu)!=8u||(dcn_rreg(&gDcn,d->regTiling)&0x1fu)!=0u||
+    !n48depth::plane32(dcn_rreg(&gDcn,d->regSurfConfig)&0x7fu)||(dcn_rreg(&gDcn,d->regTiling)&0x1fu)!=0u||
     (dcn_rreg(&gDcn,d->regVmid)&0xfu)!=0u||(dcn_rreg(&gDcn,d->regSurfControl)&3u)!=0u||
     (dcn_rreg(&gDcn,d->regFlipControl)&2u)!=0u)return false;
  const auto a=gDcn.seg[1];

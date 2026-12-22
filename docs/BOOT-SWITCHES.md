@@ -37,7 +37,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-n44sensors` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmi3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-rotate2` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
-| `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
+| `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` | tools/depth10 |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
 ## Named in the notes (23): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)

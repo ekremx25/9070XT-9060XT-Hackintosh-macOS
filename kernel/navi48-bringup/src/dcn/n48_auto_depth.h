@@ -31,7 +31,11 @@ inline bool hdmi(const uint8_t *e,unsigned n) {
     }
     return false;
 }
+// What macOS is told about the second display's plane (10 = its scaler entries list ARGB2101010 too): a live link decides anew, a link that is down
+// (sleep, a pulled cable) keeps the last answer, so a question asked meanwhile does not take the 10-bit desktop away.
+constexpr bool advertise(bool allowed,bool live,bool tenNow,bool before) { return allowed && (live ? tenNow : before); }
 constexpr bool fits(uint32_t pix,uint32_t link) { return pix && link && uint64_t(pix)*30<=uint64_t(link)*32; }
+constexpr bool plane32(uint32_t fmt) { return fmt==8u || fmt==10u; }   // HUBP SURFACE_PIXEL_FORMAT: ARGB8888 / ARGB2101010, 4 bytes per pixel both
 constexpr uint32_t tmds(uint32_t pix) { return (pix*5u+3u)/4u; }
 constexpr bool hdmiFits(uint32_t pix,uint32_t max,bool scdc) {
     return pix && pix<=480000 && tmds(pix)<=max && (tmds(pix)<=340000 || scdc);

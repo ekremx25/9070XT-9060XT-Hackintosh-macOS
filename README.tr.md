@@ -35,6 +35,7 @@ Sürüm sayfasından **RDNA4-macOS-0.10.6.dmg** ve **SHA256SUMS-0.10.6.txt** dos
 [Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.6)
 
 - **4K DisplayPort ekranda HDR** — HDR artık 4K ekran ikinci DisplayPort ekranı olduğunda da çalışıyor; renkler giriş ekranından itibaren doğru. RX 9070 XT üzerinde denendi.
+- **Destekleyen her monitörde renk başına 10 bit** — RX 9070 / 9070 XT'de macOS artık kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitörü kendiliğinden 10 bit kullanıyor; ilk girişten yaklaşık 45 saniye sonra geçiyor. Önceden bir komut gerekiyordu ve yalnızca ana monitörde oluyordu. HDR şart değil. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. Geri dönmek için DMG'deki `Tools/depth 24`.
 - **Açılışta 4K ve 1440p ekranlar** — RDNA4 Install, OpenCore `UEFI -> Output -> Resolution` değeri boşsa veya 2560 pikselden darsa onu `Max` yapıyor. 1920x1080 ile açılan 4K ana ekran düzgün çalışmıyordu. Sizin seçtiğiniz daha büyük bir değere dokunulmaz; kaldırınca eski değer geri gelir.
 - **HDMI'da tek ekran** — Sürücü tek HDMI ekranı ikinci ekran sanıyor ve hızlandırma olmadan açılıyordu. Düzeltildi; bir kullanıcı RX 9070 ve 4K HDMI ekranla doğruladı. Bu düzende video çözücü de engelleniyordu. Bu ikinci düzeltme henüz bir kartta denenmedi.
 - **`-v` ile yavaş açılış** — Yavaş açılış konsolu artık sürücüyü bekletmiyor: günlük satırlarının çoğu yalnızca sürücünün kendi günlüğüne yazılıyor.

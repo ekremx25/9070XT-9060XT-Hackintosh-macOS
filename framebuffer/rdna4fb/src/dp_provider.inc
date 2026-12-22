@@ -126,8 +126,8 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
    o.wanted=1;memcpy(o.sdp,hdrSdp,sizeof(o.sdp));
    if(hdrVscSink&&(hdrSwitch&rdna4hdr::kSwVsc))o.flags|=n48dphdr::FlagVsc;   // BT.2020 colorimetry in a VSC SDP
   }
-  // The 10-bit desktop is offered with HDR (the same monitor rule) and its own switch bit; asked when IOPresentment gathers.
-  if(decided&&(hdrSwitch&rdna4hdr::kSw10Bit))o.flags|=n48dphdr::Flag10Bit;
+  // The 10-bit desktop: its own switch bit and an HDR monitor or (0.0.68) one the 30-bit depth is offered on (allow30); asked when IOPresentment gathers.
+  if((decided||allow30())&&(hdrSwitch&rdna4hdr::kSw10Bit))o.flags|=n48dphdr::Flag10Bit;
   o.changes=__atomic_load_n(&hdrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=hdrChangedAtNs;
   return kIOReturnSuccess;
  }
