@@ -465,10 +465,13 @@ void Navi48Bringup::nativeBoot() {
 	// runs beside a foreign display (tester reports, 28 Nov), and the RX 9070 XT's second DisplayPort display does with navi48-foreign2: the reference card's HDMI
 	// stage now does too, with the same switch (on unless 0), on the RX 9070 / 9070 XT only (its HDMI connector is PHY D), regular AUX lines, NVRAM
 	// navi48-noforeignhdmi=1 = as before. The main display keeps its firmware mode and no rate list is armed beside it (that pair was never run).
-	const bool foreignHdmi = foreign && n48role::hdmi_stage_allowed(foreign, foreignSecond, amdgpu::gPortsIrregular != 0u, amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(),
+	// d33 (RX 9070, one 3840x2160 monitor on HDMI, 21 Dec 2026): the foreign main display may BE that HDMI monitor (0.1.130, its EDID is "EDID,DDC3"). The stage then took
+	// the main display for a second one, lit PHY D again and stopped at its first check ("failed:foreign-disp2-connect"): no acceleration. One monitor, one display.
+	const bool mainIsHdmiD = n48mainhdmi::is_main(amdgpu::gMainHdmiDdc, 3u);
+	const bool foreignHdmi = foreign && !mainIsHdmiD && n48role::hdmi_stage_allowed(foreign, foreignSecond, amdgpu::gPortsIrregular != 0u, amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(),
 	                                                                nb_nvram_u32("navi48-noforeignhdmi") == 1u);
 	for (unsigned i = 0; i < 80 && hdmiPlug && (!foreign || foreignHdmi); ++i) { if ((hdmi = nb_framebuffer_ready(pci, "EDID,DDC3"))) break; IOSleep(100); }      // 879: no HDMI stage beside a foreign display (issue #27: unless foreignHdmi)
-	if (foreign && hdmiPlug) N48LOG("native-boot: HDMI display beside the foreign main display: %s", foreignHdmi ? (hdmi ? "EDID read: the boot HDMI stage (1920x1080@60) runs (navi48-noforeignhdmi=1 = off)" : "no EDID,DDC3 within 8 s: not used") :
+	if (foreign && hdmiPlug) N48LOG("native-boot: HDMI display beside the foreign main display: %s", mainIsHdmiD ? "none, the main display is the monitor on this connector" : foreignHdmi ? (hdmi ? "EDID read: the boot HDMI stage (1920x1080@60) runs (navi48-noforeignhdmi=1 = off)" : "no EDID,DDC3 within 8 s: not used") :
 	                              !foreignSecond ? "off (NVRAM navi48-foreign2=0)" : amdgpu::gPortsIrregular ? "off: this board's AUX lines differ from its transmitters" :
 	                              amdgpu::card_profile_for_device(0x7550) != &amdgpu::card() ? "off: not an RX 9070 / 9070 XT (PHY D)" : "off (NVRAM navi48-noforeignhdmi=1)");
 // HDMI40-BEGIN
@@ -516,12 +519,13 @@ void Navi48Bringup::nativeBoot() {
 	setProperty("Navi48,HdmiAtBoot", !hdmiPlug ? "empty" : hdmiParked ? "plugged, EDID read: recorded only, the second display is the DisplayPort one (navi48-hdmi2nd=1 = HDMI first)" :
 	                                 hdmiSlot ? "plugged, EDID read: lit on the second display's slot by the watcher, with its EDID's rates and sizes (navi48-hdmiboot=1 = the boot HDMI stage)" :
 	                                 hdmi ? (foreign ? "plugged, EDID read: the second display beside the foreign main display (1920x1080@60)" : "plugged, EDID read: the second display") :
-	                                 foreign ? "plugged: not used beside a foreign main display" : "plugged, no EDID");
+	                                 mainIsHdmiD ? "plugged, EDID read: it is the main display" : foreign ? "plugged: not used beside a foreign main display" : "plugged, no EDID");
 	// (third display, stage 1) the parked HDMI display is no longer recorded only. After the second DisplayPort display is up and published,
 	// the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60, display index 1) runs on top of it: three framebuffers are adopted.
 	// The main display's rate round is not armed in this layout yet (no three-pipe profile): it stays at its firmware mode. RX 9070 / 9070 XT only,
 	// never beside a foreign main display (hdmi is false there). NVRAM navi48-nohdmi3=1 = as before (recorded only); unplugging the HDMI monitor is the same.
 	bool hdmi3 = hdmiParked && dp2 && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card() && nb_nvram_u32("navi48-nohdmi3") != 1u;
+	if (hdmi3) n48disp_order_enable(nb_nvram_u32("navi48-m6order"));      // each monitor shows its own desktop (amd/m6_order.h)
 	uint32_t third = 0u;      // 0 = none, 1 = lit and published, 2 = stopped after a change (pipe 2 touched, no framebuffer)
 	if (hdmiParked) N48LOG("native-boot: HDMI display plugged (EDID read) and a second DisplayPort display found: the DisplayPort display keeps the second display, %s", hdmi3 ? "the HDMI display becomes the THIRD display (pipe 2, 1920x1080@60)" : "HDMI recorded only");
 	if (!hdmi && dp2Allowed) findDp2();
@@ -947,6 +951,13 @@ void Navi48Bringup::nativeBoot() {
 				const IOReturn kr = accelExperiment(98, nullptr, nullptr, nullptr, x, page);
 				if (kr != kIOReturnSuccess || !verb_ok(98)) { stop = "status page"; sv = x[0]; break; }
 			}
+			// Audio over HDMI needs the link in HDMI mode; this stage has always used DVI mode. Only with NVRAM navi48-hdmi3audio=1 and a monitor whose EDID says
+			// HDMI and audio; everything else keeps the DVI bring-up, bit for bit.
+			if (!stop && nb_nvram_u32("navi48-hdmi3audio") == 1u) {
+				uint32_t rc3 = 0u;
+				if (n48dcn::audioEdidHdmi(::n48d2_monb_on_c ? 2u : 3u, &rc3)) ::n48d2_monb_hdmi = 1u;
+				N48LOG("native-boot: third display: %s mode (navi48-hdmi3audio=1, EDID status %u)", ::n48d2_monb_hdmi ? "HDMI" : "DVI", rc3);
+			}
 			bool published3 = false;
 			const NbStep *sq3 = ::n48d2_monb_on_c ? seq3c : seq;      // local 3display
 			const size_t sq3n = ::n48d2_monb_on_c ? sizeof(seq3c) / sizeof(seq3c[0]) : sizeof(seq) / sizeof(seq[0]);
@@ -979,7 +990,7 @@ void Navi48Bringup::nativeBoot() {
 				if (!c3) { setProperty("Navi48,ThirdDisplay", "published, but no framebuffer attached to its nub: the activation stops (unplug the HDMI monitor and restart)"); fail("display-nub-client-3", n3 != nullptr, 0, 0); return; }
 				third = 1u; displays = 3u;
 				setProperty("Navi48,NativeBootDisplays", displays, 32);
-				snprintf(t3, sizeof t3, "lit: HDMI on pipe 2 at 1920x1080@60, display index 1, after %llu ms (the main display's rate round is not armed with three displays)", ms());
+				snprintf(t3, sizeof t3, "lit: HDMI on pipe 2 at 1920x1080@60%s, display index 1, after %llu ms (the main display's rate round is not armed with three displays)", ::n48d2_monb_hdmi ? " (HDMI mode)" : "", ms());
 				N48LOG("native-boot: THIRD display (HDMI, pipe 2) prepared and published after %llu ms", ms());
 			} else {
 				third = changed ? 2u : 0u;
@@ -1038,7 +1049,12 @@ void Navi48Bringup::nativeBoot() {
 	// 880 (route J stage 2a, amd/n48_foreign_clock_pure.h): beside a foreign main display, the DISPCLK / DPPCLK floor of 720 MHz through the
 	// owned pre-desktop chain. Here: before the Metal nub and the restart window (the firmware stops answering clock messages after the
 	// native WindowServer start). Trial switch NVRAM navi48-foreign-clk=1. Whatever it ends in, the boot goes on (the displays keep their modes).
-	if (foreign && !dp2 && nb_switch_on("navi48-foreign-clk")) {      // 882: with a second display it ran before the second link (above)
+	const bool clkFloor = n48mainhdmi::floor_needed(mainHdmi, dp2 || hdmi || hdmiSlot || hdmic || hdmi3 || third != 0u);   // d34: not for an HDMI monitor alone (it kept the video engine off)
+	if (foreign && !dp2 && !clkFloor) {
+		setProperty("Navi48,ForeignClock", "not run: the HDMI monitor is the only display");
+		N48LOG("native-boot: foreign clock floor not run: the HDMI monitor is the only display (the video engine needs the clock owner free)");
+	}
+	if (foreign && !dp2 && clkFloor && nb_switch_on("navi48-foreign-clk")) {      // 882: with a second display it ran before the second link (above)
 		(void)n48dcn::bind(this);
 		char fc[224];
 		const uint32_t frc = n48dcn::foreignClockRun(false, fc, sizeof(fc));
@@ -1167,6 +1183,7 @@ void Navi48Bringup::nativeBoot() {
 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
 	if (gS3Resume && !mainHdmi && !dp2 && !third && !amdgpu::gPortsIrregular && (hdmi || hdmic))
 		n48dcn::s3RememberHdmi(hdmi ? 3u : hdmicB ? 1u : 2u);
+	if (gS3Resume && third == 1u) n48dcn::s3RememberThird();
 	if (gS3Resume) s3ResumeArm();      // NVRAM navi48-s3=1: this boot may sleep; the driver brings the card back itself (s3_resume.inc)
 	if (amdgpu::card().kind == amdgpu::CardKind::Navi44) {
 		// Only the RX 9060 XT sensor trial sets this personality property.

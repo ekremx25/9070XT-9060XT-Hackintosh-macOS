@@ -86,6 +86,8 @@ N48_SHARED extern struct N48X_s N48X;
 // ---- defined in Navi48CoreDisplay.m
 N48_SHARED extern uint32_t n48_acc_port;
 N48_SHARED int n48s_sdr10_277(void);
+N48_SHARED extern _Atomic uint8_t n48auxfmt[N48N_SCAN_MAX_SLOTS];
+N48_SHARED int n48aux10(void);
 N48_SHARED int n48s_k10ok_277(void);
 N48_SHARED void n48s_vivid278(void);
 N48_SHARED extern uint32_t n48_acc_port;
@@ -109,6 +111,8 @@ N48_SHARED BOOL n48_dispvram_on(void);
 // are freed, the table is read again: n48x_revoke_finish_locked) and the caller judges the surface once more. Returns the mask of instances found taken back. N48S.mu held.
 #define N48X_MISS_ASK_NS 20000000ull
 // ---- defined in Navi48CoreScanout.m
+N48_SHARED void n48s_surface_met(IOSurfaceRef s);   // Metal 300: a texture of a display surface was made (tells the kernel once per surface)
+N48_SHARED int n48s_m6_inst_now(uint32_t sid);        // Metal 300: the display the kernel names for the surface now (reads the table; -1 = none, or two)
 N48_SHARED BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, size_t bpr, size_t alloc, unsigned sid, const void *base);
 N48_SHARED extern _Atomic uint64_t n48s_imgcopies;
 // ---- defined in Navi48CorePresent.m

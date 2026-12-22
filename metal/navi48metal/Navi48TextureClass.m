@@ -446,7 +446,7 @@ N48_DNR(N48Texture)
         // object (none needs a CPU mapping); alloc 0 -> bpr*height (n48df_nobase_alloc); the cache key's base is 0, which no mapped surface has (a mapped one passed the !base test above).
         // The image is the copy source, so the format must be 4 bytes per texel (the slot's pitch is in 4-byte texels) and the image must be the plane's size.
         if (pc <= 1 && _fmt->bpp == 4 && n48s_classify(sw, sh, spf, d.usage, bpr, (size_t)n48df_nobase_alloc(alloc, bpr, sh), IOSurfaceGetID(s), NULL)) {
-            _disp = YES;
+            _disp = YES; n48s_surface_met(s);
             static _Atomic int nblog; if (atomic_fetch_add(&nblog, 1) < 8) N48LOG("scanout: display surface %u has no CPU mapping (protected): its copies into the scanout slot come from the VkImage (vkCmdCopyImageToBuffer, TRANSFER_SRC)", IOSurfaceGetID(s));
         }
         return self;
@@ -581,6 +581,7 @@ N48_DNR(N48Texture)
            _shadow ? "LINEAR VkImage in the surface's shared VRAM shadow (Metal 132), copies to / from the imported pages" : _iosLinear ? "LINEAR VkImage bound directly to the imported IOSurface pages" : "optimal VkImage + copies to/from a VkBuffer over the imported pages (bufferRowLength = bytesPerRow/4)");
     // S5.2a: is this one of CoreDisplay's display surfaces (D-copy source)? A buffer over the import is the copy's source (path (b) already has _ibuf).
     if (pc <= 1 && _w == sw && _h == sh && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) {   // build 7: only an exact-size texture can be a display surface
+        n48s_surface_met(s);
         if (_ibuf) _disp = YES;
         else {
             VkResult dr = n48_create_host_buffer(alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &_dbuf);

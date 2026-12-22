@@ -1382,6 +1382,7 @@ void n48_av1_sequence(const struct n48_av1 *v, struct n48_av1_seq_info *o) {
     o->use_128 = (uint32_t)s->use_128x128_superblock;
     o->enable_superres = (uint32_t)s->enable_superres;
     o->order_hint_bits = (uint32_t)s->OrderHintBits;
+    o->color_range = (uint32_t)s->color_range;
     o->enable_filter_intra = (uint32_t)s->enable_filter_intra;
     o->enable_intra_edge_filter = (uint32_t)s->enable_intra_edge_filter;
     o->enable_interintra_compound = (uint32_t)s->enable_interintra_compound;
@@ -1440,6 +1441,23 @@ int n48_av1_next(struct n48_av1 *v, const uint8_t *data, size_t size, size_t *po
             if (!((idc >> v->temporal_id) & 1) || !((idc >> (v->spatial_id + 8)) & 1)) continue; /* not in operating point 0 */
         }
         switch (type) {
+        case OBU_METADATA: {
+            /* ITU-T T.35 HDR10+ per vcn-video-decoders 0.5.3 (MIT). */
+            uint64_t tag = 0;
+            int prefix = leb128(payload, (size_t)obu_size, &tag);
+            if (prefix <= 0 || tag != 4) break;
+            const uint8_t *d = payload + prefix;
+            size_t n = (size_t)obu_size - (size_t)prefix;
+            while (n && !d[n-1]) n--;
+            if (!n || d[n-1] != 0x80) break;
+            n--;
+            const uint8_t sig[] = {0xb5,0,0x3c,0,1,4};
+            if (n >= 7 && n <= 256 && !memcmp(d,sig,sizeof sig)) {
+                info->hdr10plus = d;
+                info->hdr10plus_len = n;
+            }
+            break;
+        }
         case OBU_SEQUENCE_HEADER: {
             BR b = {payload, (size_t)obu_size, 0, false};
             Seq s;

@@ -41,13 +41,14 @@ older workaround.
   wake on the test Mac (RX 9070 XT, two DisplayPort monitors) until a restart. Fixed in 0.1.5 (kernel 0.1.160): update. 0.1.3 and
   earlier do not have the fault. With 0.1.5 one sleep and wake was run on that Mac; a long sleep, more than one sleep in one boot,
   a single monitor and an RX 9060 XT were not tried with it.
-- A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
-  and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
+- A part of a newly opened app can be missing for a moment: a shader is translated the first time it is needed and what it draws is
+  left out until then (up to 0.10.5 it was drawn pink); the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
 - Three displays are supported (0.1.2, RX 9070 / 9070 XT with the reference 4K monitor as the main display). The HDMI monitor is
   driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
-  pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays is not
-  tried. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
+  pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays
+  works on the reference 4K main monitor since 0.10.6 (several sleeps in a row and log-outs on 22 and 23 Dec 2026). Another monitor plugged into HDMI during the
+  sleep is not lit until the next restart. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
 - Which monitor is the main display (RX 9070 / 9070 XT): the card's firmware lights the monitor on the first occupied DisplayPort
   output at start-up, and that one is the main display. Swapping the two cables and restarting swaps the roles.
 - 4K monitor as the second display at 120 / 144 / 160 Hz (0.1.4; kernel 0.1.159; one RX 9070 XT, ASUS XG27UCS beside a 1080p 165 Hz
@@ -78,7 +79,7 @@ older workaround.
 - RX 9060 XT (Navi 44; 0.1.9 reported without problems by a tester on 13 Dec 2026, Sapphire PULSE 16 GB): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
   every app on its own GPU queue. The monitor's own refresh rates and hardware video at them are automatic since rc6t (75 Hz was
   proven on the tester's card with rc6q-test switches; the automatic choice has not run on an RX 9060 XT yet). Open: single frames where
-  the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
+  the menu bar / browser tab strip goes dark. The first time a new kind of window opened it could show a pink square for 1-1.5 s (up to 0.10.5)
   while its shader is translated (the public package ships no ready-made shader cache).
 - Monitors the driver was not developed on (rc6t): the refresh rate menu lists the monitor's own rates from its EDID, and "Show all
   resolutions" lists smaller resolutions on monitors below 4K. Tested on ONE such monitor (1920 x 1080, DisplayPort, 60-165 Hz).
@@ -236,7 +237,7 @@ older workaround.
   `sudo nvram navi48-mainnodepth=1`.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: works since 0.1.0, off by default (point 3). With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
-- Safari decodes AV1 / VP9 on the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); drawing and H.264 / HEVC are on the card either way since rc7l.
+- AV1 is decoded on the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); Safari's drawing, H.264 / HEVC and VP9 are on the card either way (VP9 measured on 22 Dec 2026, 4K 8-bit).
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
   your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
   licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still

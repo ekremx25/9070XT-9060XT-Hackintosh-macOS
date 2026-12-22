@@ -74,6 +74,7 @@ static bool dpBootPlanGood(Navi48Dp120Report*p){
   p->otg0H==wantH&&p->otg0V==wantV&&p->dig1==1u&&linkOk&&
   p->hdmiMode==4u&&p->otg2H==2079u&&p->otg2V==1135u;
 }
+static volatile uint32_t gDpBootRound=0;   // the boot's own round runs (d29: its frozen picture is not an HDR frame)
 static void dpBootRun(uint32_t wantedMilliHz,uint32_t targetHz=160u){
  char text[160];
  snprintf(text,sizeof(text),"running: macOS wants %u mHz; firmware (D2), its start (D3), the %u Hz round (op 6)",wantedMilliHz,targetHz);
@@ -88,7 +89,9 @@ static void dpBootRun(uint32_t wantedMilliHz,uint32_t targetHz=160u){
  if(!dalAlready&&(!navi48_dmub_boot(1u,NAVI48_DMUB_BOOT_MAGIC,&d3)||d3.rc!=0u)){
   snprintf(text,sizeof(text),"failed: D3 rc %u stage %u (the firmware was replaced but did not start; the round was not started)",d3.rc,d3.stage);dpBootNote(4u,text);return;}
  Navi48Dp160TrialReport out{};
+ __atomic_store_n(&gDpBootRound,1u,__ATOMIC_RELEASE);
  const uint32_t bad=dp160TrialRate(6u,NAVI48_DP160_LIVE_MAGIC,targetHz,&out);
+ __atomic_store_n(&gDpBootRound,0u,__ATOMIC_RELEASE);
  const bool live=!bad&&out.rc==0u&&out.result==static_cast<uint32_t>(n48dp160::Result::Live)&&out.phase==static_cast<uint32_t>(n48dp160::Phase::Live);
  const unsigned long long ms=(unsigned long long)((::now_ns()-t0)/1000000ull);
  if(live&&dpSecondPipe1())snprintf(text,sizeof(text),"live160: the round went live in %llu ms (%u frames measured; second display on DisplayPort)",ms,out.mainFrames);
@@ -98,7 +101,9 @@ static void dpBootRun(uint32_t wantedMilliHz,uint32_t targetHz=160u){
  dpBootNote(live?3u:4u,text);
  if(live&&dpLoginFast()){   // The link is stable now; the 5 s suspension hold only guarded a tool right after an operation
   const uint64_t back=::now_ns()+kBootHdrBackNs;
-  if(__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE)>back)__atomic_store_n(&gHdrHoldUntil,back,__ATOMIC_RELEASE);}
+  if(__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE)>back)__atomic_store_n(&gHdrHoldUntil,back,__ATOMIC_RELEASE);
+  if(dp2EngineTarget()&&__atomic_load_n(&gVrrP[1].holdUntilNs,__ATOMIC_SEQ_CST)>back)__atomic_store_n(&gVrrP[1].holdUntilNs,back,__ATOMIC_SEQ_CST);}   // the round moved the second display's link
+ if(dp2EngineTarget())dp2HdrKick();   // d29: HDR frames of the login screen: black until the packet is on, and that soon
 }
 // One look per tick while the link is still in its boot state. Returns the tick delay it wants (0 = no opinion).
 static void dpBootTick(const n48dpwant::Want&w,n48dpwant::Link link){
@@ -434,7 +439,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    const bool high=wantId>=2u&&wantRow!=nullptr;
    const auto l0=dp4kLinkState();
    const bool bootMay=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dp4k::LinkState::Boot60&&high;
-   if(bootMay)dpHdrSuspend("the first rate transition of this boot may start");
+   if(bootMay)dpHdrSuspend("the first rate transition of this boot may start",true);
    const bool bootPend=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dp4k::LinkState::Boot60;
    dp4kBootPend=bootMay;
    scanFmtBootHold(bootPend,bootPend?"the first rate transition of this boot may still start":"no boot rate transition is pending");
@@ -502,7 +507,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
   if(w.active){
    {const auto l0=dpWantLink();const bool high=w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u;
     const bool bootMay=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dpwant::Link::Boot60&&high;
-    if(bootMay)dpHdrSuspend("the first rate transition of this boot may start");       // Never a secondary stream under a transition
+    if(bootMay)dpHdrSuspend("the first rate transition of this boot may start",true);       // Never a secondary stream under a transition
     const bool bootPend=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dpwant::Link::Boot60;
     scanFmtBootHold(bootPend,bootPend?"the first rate transition of this boot may still start":"no boot rate transition is pending");}
    dpBootTick(w,dpWantLink());                                       // 851 (N3): the first transition of this boot
@@ -699,9 +704,11 @@ uint32_t dpS3Return60(char*note,size_t cap){
 }
 void s3CursorTrace(const char*when){dpCursorDmubTrace(when);dp2CursorTrace(when);}   // 0.1.82; 0.1.133 + the second display's cursor
 // The kext's stop path: no new tick, and a running one is joined. (After a successful op 6 stop is refused anyway.)
+static volatile uint32_t gWsCleanBusy=0u;   // navi48_ws_close_clean.inc: its repeat thread is running (it ends early once gDpWantClosing is set)
 void dpWantClose(){
  __atomic_store_n(&gDpWantClosing,1u,__ATOMIC_RELEASE);
  if(gDpWantCall)(void)thread_call_cancel_wait(gDpWantCall);
+ for(uint32_t i=0;i<4000u&&__atomic_load_n(&gWsCleanBusy,__ATOMIC_ACQUIRE);i++)IOSleep(1);
 }
 bool dpHdrPendingSdrWhilePq(uint32_t slot,bool flag10){
  if(!gDcn.dev||!gDcn.armed||__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||gHdrSdrUntil!=0ull)return false;

@@ -47,7 +47,12 @@ inline void guard_reset(CrashGuard &g) {                                  // on 
     __atomic_store_n(&g.n, 0u, __ATOMIC_RELEASE);
 }
 inline void guard_on_perform(CrashGuard &g) { __atomic_store_n(&g.performed, 1u, __ATOMIC_RELEASE); }
+// The kernel task itself (pid 0) sets the pipes up again at the end of a system sleep (IOAcceleratorFamily2, on kIOFBNotifyDidWake). That is
+// not a WindowServer start: with a WindowServer already known it is neither counted nor remembered, so the mode set of the SAME
+// WindowServer right after it is not counted either. Before any WindowServer is known it counts as before.
+constexpr uint32_t kGuardKernelTask = 0xffffffffu;
 inline bool guard_on_init_fb(CrashGuard &g, uint64_t nowNs, uint32_t wsPid = 0) {             // true = trip (the caller disarms)
+    if (wsPid == kGuardKernelTask) { if (__atomic_load_n(&g.lastWsPid, __ATOMIC_ACQUIRE) != 0u) return false; wsPid = 0u; }
     // Normal mode changes reinitialize the same process. Unknown callers still count.
     const uint32_t previous = __atomic_exchange_n(&g.lastWsPid, wsPid, __ATOMIC_ACQ_REL);
     if (wsPid && previous == wsPid) return false;
@@ -299,7 +304,12 @@ template <class E> uint32_t m6_learn_flow(E &e, uint64_t pipe, uint64_t txn, uin
     uint32_t id = 0u;
     if (!kptr_ok(surf) || !e.class_derives(surf, n48m6::kSurfClass)) { e.m6_note_learn_skip(n48m6::kSkClass); return n48m6::kLBadId; }
     if (!e.rd32(surf + n48m6::kSurfId, &id)) { e.m6_note_learn_skip(n48m6::kSkIdRead); return n48m6::kLBadId; }
-    return e.m6_learn(id, inst);
+    const uint32_t lr = e.m6_learn(id, inst);
+    if (n48m6::learn_changed(lr)) {                                          // d26 (log only): the size and format macOS gave this display's surface
+        uint64_t w = 0, h = 0; uint32_t fmt = 0;
+        if (e.rd64(surf + kSurfW, &w) && e.rd64(surf + kSurfH, &h) && e.rd32(surf + kSurfFmt, &fmt)) e.m6_note_size(id, inst, w, h, fmt);
+    }
+    return lr;
 }
 
 // ---- the v1 present: a CPU copy of plane 0 into the console buffer ---------------------------------------------------------------------------------------------

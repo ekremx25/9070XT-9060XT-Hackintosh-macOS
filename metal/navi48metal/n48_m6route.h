@@ -53,6 +53,8 @@ typedef struct {
     uint32_t gen;                       /* bundle 13 (R2): the generation inside the cached blob (version 2); 0 for a version-1 blob */
     int have_gen;                       /* a version-2 blob was stored */
     uint64_t store_refused;             /* reads refused because their blob generation was OLDER than the cached one (out-of-order refresh) */
+    uint32_t floor_gen;                 /* Metal 300: the generation of the last n48m6_forget: an older table still has the forgotten entry and is refused */
+    int have_floor;
 } n48m6_t;
 
 static inline uint32_t n48m6_rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -77,6 +79,7 @@ static inline int n48m6_parse(n48m6_t *s, const uint8_t *b, size_t len) {
         if (tmp[i].id == 0 || tmp[i].inst >= N48M6_NINST) return -1;          /* a corrupt entry rejects the whole table */
     }
     if (ver == N48M6_BLOB_VERSION2 && s->have_gen && (int32_t)(gen - s->gen) < 0) { s->store_refused++; return -2; }
+    if (ver == N48M6_BLOB_VERSION2 && s->have_floor && (int32_t)(gen - s->floor_gen) < 0) { s->store_refused++; return -2; }
     memcpy(s->e, tmp, sizeof s->e); s->n = n; s->have_table = 1;
     if (ver == N48M6_BLOB_VERSION2) { s->gen = gen; s->have_gen = 1; }
     return 0;
@@ -84,9 +87,19 @@ static inline int n48m6_parse(n48m6_t *s, const uint8_t *b, size_t len) {
 /* The refresh paths parse into a scratch table OUTSIDE the lock and store under it: n48m6_store is that store (bundle 13, R2). 0 = stored; -2 = the scratch blob is older than the cached table (kept). A version-1 scratch always stores. */
 static inline int n48m6_store(n48m6_t *dst, const n48m6_t *src) {
     if (src->have_gen && dst->have_gen && (int32_t)(src->gen - dst->gen) < 0) { dst->store_refused++; return -2; }
+    if (src->have_gen && dst->have_floor && (int32_t)(src->gen - dst->floor_gen) < 0) { dst->store_refused++; return -2; }
     memcpy(dst->e, src->e, sizeof dst->e); dst->n = src->n; dst->have_table = 1;
     if (src->have_gen) { dst->gen = src->gen; dst->have_gen = 1; }
     return 0;
+}
+/* Metal 300: a display surface that is NEW under the number `sid` (the kernel was told, and answered with the generation `gen`): whatever the cached table says about the number belongs to a freed surface.
+ * The entry goes, and no table older than `gen` is taken any more. The cached generation stays what it is: changes of OTHER entries up to `gen` are still to be read. */
+static inline int n48m6_forget(n48m6_t *s, uint32_t sid, uint32_t gen) {
+    int hit = 0;
+    if (!sid) return 0;
+    for (uint32_t i = 0; i < s->n && i < N48M6_MAX_SURF; i++) if (s->e[i].id == sid) { s->e[i] = s->e[s->n - 1u]; memset(&s->e[s->n - 1u], 0, sizeof s->e[0]); s->n--; hit = 1; break; }
+    if (gen && (!s->have_floor || (int32_t)(gen - s->floor_gen) > 0)) { s->floor_gen = gen; s->have_floor = 1; }
+    return hit;
 }
 /* Is the cached table older than what the kernel says it has PUBLISHED (Status2's generation, the last published one)? 0 = no information (a status of 0 / no flip latch) or current. */
 static inline int n48m6_table_stale(const n48m6_t *s, uint32_t status_gen) { return status_gen != 0u && (!s->have_gen || (int32_t)(status_gen - s->gen) > 0); }

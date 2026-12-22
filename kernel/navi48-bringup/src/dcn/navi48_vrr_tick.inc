@@ -9,6 +9,7 @@
 // Each look runs under gVrrProg and first checks that no display operation holds the display (see vrrOpBegin).
 namespace {
 thread_call_t gVrrCall = nullptr;
+IOLock *gVrrLookLock = nullptr;      // one user of the gVrrProg bracket at a time: the tick, or a DDC phase of the second display (navi48_dp2_i2c.inc)
 volatile uint32_t gVrrClosing = 0, gVrrArmed = 0;
 volatile uint32_t gVrr2Want = 0, gVrr2MinHz = 0, gVrr2Rate = 0, gVrr2Changes = 0;   // set by the nub (dp2VrrWant)
 uint64_t gVrrLooks = 0, gVrrBusyLooks = 0;
@@ -66,11 +67,13 @@ void vrrLookDp2() {
 void vrrTick(thread_call_param_t, thread_call_param_t) {
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	if (gDcn.dev && gDcn.armed && amdgpu::native_s1b_state().gate == n48native::kGateOn) {
+		IOLockLock(gVrrLookLock);
 		__atomic_store_n(&gVrrProg, 1u, __ATOMIC_SEQ_CST);
 		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); }   // Hdr2Look = the second display's HDR packet
 		else { ++gVrrBusyLooks;    // an operation holds the display: it turns the ranges off itself; next look
 			if (hdr2InsideVideoHold()) hdr2Look(); }   // The holder is the video engine: the second display's HDR packet still follows macOS
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
+		IOLockUnlock(gVrrLookLock);
 		// HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the
 		// VRR bracket: the HDR look takes the display operation lock itself and decides "stable" from the foreign rate engine's state.
 		// Also when the DP-want tick was never armed for this boot (three displays: no rate round; the rates switched off): without it nobody
@@ -78,9 +81,15 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 		if (((dpMainForeign() && !dp4kActive()) || !__atomic_load_n(&gDpWantArmed, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
 	}
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
-	uint64_t deadline = 0; clock_interval_to_deadline(500, kMillisecondScale, &deadline);
+	uint64_t deadline = 0; clock_interval_to_deadline(hdr2TickMs(), kMillisecondScale, &deadline);   // 500; 100 while HDR frames wait for their packet
 	thread_call_enter_delayed(gVrrCall, deadline);
 }
+}
+// A look as soon as the thread call runs (macOS switched HDR, a round ended); the call re-arms itself as after every look.
+static void vrrKick() {
+	if (!gVrrCall || !__atomic_load_n(&gVrrArmed, __ATOMIC_ACQUIRE) || __atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
+	uint64_t deadline = 0; clock_interval_to_deadline(5, kMillisecondScale, &deadline);
+	thread_call_enter_delayed(gVrrCall, deadline);
 }
 // The nub (Navi48DisplayNub.cpp op4_set_mode): macOS selected a Variable row (on) or a fixed one of the second display.
 void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate) {
@@ -94,6 +103,8 @@ bool dp2VrrWanted() { return __atomic_load_n(&gVrr2Want, __ATOMIC_ACQUIRE) != 0u
 // The native boot, once the display layer is active. Idempotent.
 void vrrArm() {
 	if (__atomic_exchange_n(&gVrrArmed, 1u, __ATOMIC_ACQ_REL)) return;
+	__atomic_store_n(&gVrrLookLock, IOLockAlloc(), __ATOMIC_RELEASE);
+	if (!gVrrLookLock) { N48LOG("vrr: no lock (variable refresh stays off in this boot)"); return; }
 	gVrrCall = thread_call_allocate_with_options(vrrTick, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
 	if (!gVrrCall) { N48LOG("vrr: no deferred call (variable refresh stays off in this boot)"); return; }
 	uint64_t deadline = 0; clock_interval_to_deadline(2000, kMillisecondScale, &deadline);

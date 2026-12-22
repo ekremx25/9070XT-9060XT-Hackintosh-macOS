@@ -18,7 +18,7 @@
 #
 # Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
 # entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
-# the driver's own NVRAM keys, Booter -> Quirks -> ResizeAppleGpuBars = 10 (rc6b). Never: SIP, other kexts, other config.plist
+# the driver's own NVRAM keys, Booter -> Quirks -> ResizeAppleGpuBars = 10 (rc6b), UEFI -> Output -> Resolution = Max where it is empty or small (0.10.6). Never: SIP, other kexts, other config.plist
 # sections, the user's own anchors, a restart.
 # Uninstall records the EFI device in the receipt for new installs; for older receipts it finds the EFI by the unique backup name.
 # It validates the backup and restores config.plist before removing any driver file. If the receipt cannot be resolved, nothing is removed.
@@ -545,6 +545,20 @@ preconditions() {   # shared by plan and install; touches nothing
   verify_payload "$REL"
   smc_gpu_plan
 }
+boot_resolution() {   # 0.10.6 (22 Dec 2026): UEFI -> Output -> Resolution: empty or below 2560 pixels wide -> Max (OpenCore's "largest available")
+  # The driver takes over the mode the firmware left on the main monitor. A 4K monitor started at 1920x1080 kept that raster under a 3840x2160 desktop.
+  # Max on a 1080p monitor is 1080p. 2560 and wider, Max and anything unusual are the user's and stay; no Output section = none is invented.
+  pbq "Print :UEFI:Output" >/dev/null || return 0
+  br=$(pbq "Print :UEFI:Output:Resolution" || echo absent)
+  case "$br" in
+    ''|absent) ;;
+    [0-9]*x[0-9]*) bw=${br%%x*}; case "$bw" in *[!0-9]*) return 0 ;; esac; [ "$bw" -lt 2560 ] || return 0 ;;
+    *) return 0 ;;
+  esac
+  if [ "$br" = absent ]; then pb "Add :UEFI:Output:Resolution string Max" || true; else pb "Set :UEFI:Output:Resolution Max" || true; fi
+  if [ "$(pbq "Print :UEFI:Output:Resolution" || true)" = Max ]; then note config-resolution-before "${br:-empty}"; log "config: OpenCore Resolution ${br:-empty} -> Max"
+  else log "config: OpenCore Resolution could not be set: left as it was"; fi
+}
 edit_config() {   # every config.plist change; CFG may be a copy (plan)
   ensure_kext Lilu.kext Contents/MacOS/Lilu "" "" first
   ensure_kext AMFIAnchor.kext Contents/MacOS/AMFIAnchor 20.0.0 25.99.99 after:Lilu.kext
@@ -565,6 +579,7 @@ edit_config() {   # every config.plist change; CFG may be a copy (plan)
       note config-rebar-before "${rb:-absent}"; log "config: ResizeAppleGpuBars ${rb:-absent} -> 10"
     else log "config: ResizeAppleGpuBars could not be set (no Booter -> Quirks?): left as it was"; fi
   fi
+  boot_resolution
   if [ -f "$P/EFI-Tools/OpenShell.efi" ]; then   # the boot-picker way back (OpenCore's own shell + our startup.nsh, its own folder)
     pbq "Print :Misc:Tools" >/dev/null || pb "Add :Misc:Tools array"
     n=$(pbq "Print :Misc:Tools" | grep -c "^ *Path = " || true); t=":Misc:Tools:$n"   # "^ *": RealPath = must not count
@@ -586,6 +601,7 @@ do_plan() {
   sed -n 's/^rdna4: config: added \(.*\) at .*/  + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/  = kext \1 (already there, gets enabled)/p' "$work/log"
   grep -q "boot-picker entry" "$work/log" && echo "  + boot-menu entry: $RECOVERY_NAME"
   sed -n 's/^rdna4: config: ResizeAppleGpuBars \(.*\) -> 10$/  Booter -> Quirks -> ResizeAppleGpuBars: \1 -> 10 (the card gets up to 1 GiB of CPU-visible memory; AV1 \/ VP9 video needs it)/p' "$work/log"
+  sed -n 's/^rdna4: config: OpenCore Resolution \(.*\) -> Max$/  UEFI -> Output -> Resolution: \1 -> Max (the Mac starts in the main monitor'"'"'s own resolution; 4K and 1440p monitors need it)/p' "$work/log"
   echo "  boot-args before: $(awk -F'\t' '$1=="config-bootargs-before" {print $2}' "$RECEIPT")"
   echo "  boot-args after:  $(pbq "Print :NVRAM:Add:$GUID:boot-args")"
   grep -q "^config-delete" "$RECEIPT" && echo "  + NVRAM -> Delete: boot-args"
@@ -604,7 +620,7 @@ do_plan() {
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
   echo "  Safari's GPU path: Navi48Metal and Navi48VADriver also under $SAFARI_DIR (hard links, no copy; Data volume, the system volume stays sealed), so Safari draws and decodes H.264 / HEVC on the card"
-  sysvideo_check "$P"
+  sysvideo_check "$P"; sysvideo_opt_in
   if [ -z "$SV_WHY" ]; then
     echo "macOS system volume (optional, because authenticated root is off on this Mac; one new boot snapshot):"
     echo "  + $SYS_AV1 (AV1 hardware decode, signed on this Mac)"
@@ -781,7 +797,7 @@ N48LINKS
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && sys kmutil load -p "$R/Library/Extensions/$(basename "$k")" >/dev/null 2>&1 || true; done
   # 6. optional: the system-volume copies (AV1 decoder, Safari's GPU process). Its own process, so that a refusal there (it leaves the
   # system volume as it was) never stops or undoes the rest of the install.
-  sysvideo_check "$P"
+  sysvideo_check "$P"; sysvideo_opt_in
   if [ -n "$SV_WHY" ]; then log "system volume: not changed ($SV_WHY); AV1 hardware decode is left out"
   elif ! N48_PAYLOAD_VERIFIED=1 /bin/sh "$HERE/n48-install-root.sh" system-video "$REL"; then
     log "system volume: step refused (see above); the system volume was left as it was, everything else is installed"
@@ -880,6 +896,7 @@ upd_config_copy() {   # the config.plist this release wants, in $work/config.pli
     smc_gpu_config
     # shellcheck disable=SC2046
     bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
+    grep -q "^config-resolution-before" "$keep_receipt" || boot_resolution   # once: a value chosen after that is the user's
   } > "$work/config.log" 2>&1 || { CFG=$live; RECEIPT=$keep_receipt; cat "$work/config.log" >&2; die "config check failed: nothing changed"; }
   CFG=$live; RECEIPT=$keep_receipt
   plutil -convert xml1 -o "$work/config.live.xml" "$CFG" && plutil -convert xml1 -o "$work/config.new.xml" "$work/config.plist" || die "config.plist could not be read: nothing changed"
@@ -894,6 +911,7 @@ upd_scan() {   # sets UPD_* and prints one line per part that changes (nothing p
     echo "  OpenCore config.plist (a copy is kept first):"
     [ "$UPD_BA_OLD" = "$UPD_BA_NEW" ] || { echo "    boot-args before: $UPD_BA_OLD"; echo "    boot-args after:  $UPD_BA_NEW"; }
     sed -n 's/^rdna4: config: added \(.*\) at .*/    + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/    = kext \1 (enabled again)/p' "$work/config.log" | grep -v "= kext Navi48Bringup.kext" || true
+    sed -n 's/^rdna4: config: OpenCore Resolution \(.*\) -> Max$/    UEFI -> Output -> Resolution: \1 -> Max (4K and 1440p main monitors need it)/p' "$work/config.log"
   fi
   UPD_EFI=; same_files "$P/EFI-Kexts/Navi48Bringup.kext" "$K/Navi48Bringup.kext" || { UPD_EFI=1; echo "  EFI/OC/Kexts/Navi48Bringup.kext: $(bundle_ver "$K/Navi48Bringup.kext") -> $(bundle_ver "$P/EFI-Kexts/Navi48Bringup.kext")"; }
   UPD_SMC=
@@ -984,6 +1002,7 @@ do_update() {
     cp -p "$work/config.plist" "$CFG.rdna4-updating" && mv -f "$CFG.rdna4-updating" "$CFG" || die "could not write config.plist: nothing changed"
     plutil -lint "$CFG" >/dev/null || { cp -p "$B/config.plist" "$CFG"; die "config.plist became invalid: the copy was put back"; }
     log "config.plist updated (copy: $B/config.plist)"
+    awk -F'\t' '$1=="config-resolution-before"' "$work/receipt-config" >> "$RECEIPT"
   fi
   # 2. the EFI kext
   if [ -n "$UPD_EFI" ]; then upd_put "$P/EFI-Kexts/Navi48Bringup.kext" "$K/Navi48Bringup.kext" efi/Navi48Bringup.kext; log "replaced $K/Navi48Bringup.kext"; fi
@@ -1143,6 +1162,10 @@ sysvideo_check() {   # $1 payload dir; SV_WHY = why the step is left out (empty:
   fi
   return 0
 }
+# 0.10.6 (22 Dec 2026): a new install never changes the system volume by itself, also when authenticated root is off. Only AV1 needs the
+# step (Safari decodes VP9 on the card without it). N48_SYSTEM_VIDEO=1, or the system-video command by hand, still does it; an update
+# keeps the decoder current where the receipt lists it.
+sysvideo_opt_in() { [ -n "$SV_WHY" ] || [ "${N48_SYSTEM_VIDEO:-0}" = 1 ] || SV_WHY="the installer leaves macOS's own system volume alone"; }
 code_ok() {   # a bundle whose signature verifies (fake mode: only that it is a bundle)
   [ -f "$1/Contents/Info.plist" ] || return 1
   [ "${N48_FAKE:-0}" = 1 ] && return 0

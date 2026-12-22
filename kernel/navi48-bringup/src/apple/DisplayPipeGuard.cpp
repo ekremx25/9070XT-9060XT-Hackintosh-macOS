@@ -1783,11 +1783,28 @@ void navi48_agdc_m6_stat2(uint64_t o[12]) {
     o[6] = gAgm.epSeen; o[7] = gAgm.nfb; o[8] = gAgm.nOor; o[9] = gAgm.lastEp; o[10] = 0; o[11] = 0;
 }
 
+// d26 (log only): the display size and the formats each endpoint was told. A line per CHANGE (endpoint, command, size, formats, HDR wish of the second display), 48 per boot.
+static __attribute__((noinline)) void agdc_note_said(uint32_t cmd, uint32_t ep, uint32_t capType, const uint8_t *out, size_t len) {
+    static uint64_t last[8]; static uint32_t lines;
+    n48m6::AgdcSaid a {};
+    if (!n48m6::agdc_said(cmd, capType, out, len, &a)) return;
+    const uint32_t hdr = n48dcn::dp2HdrWanted() ? 1u : 0u;
+    const uint64_t sig = ((uint64_t)a.w << 40) ^ ((uint64_t)a.h << 20) ^ ((uint64_t)a.formats << 2) ^ (hdr << 1) ^ 1ull;
+    uint64_t &l = last[((ep & 3u) << 1) | (cmd == N48_AGDC_CMD_LINK_CONFIG ? 1u : 0u)];
+    if (l == sig || lines >= 48u) return;
+    l = sig; ++lines;
+    DPGLOG("agdc: SAID endpoint %u of %u (instance %u) %s: %ux%u formats %#x; monitor A raster %s %ux%u, 10-bit %u, HDR wanted %u", ep, gAgm.nfb, gAgm.nfb > 1u ? n48m6::agdc_instance(gAgm.inst, gAgm.nfb, ep) : 0u,
+           cmd == N48_AGDC_CMD_LINK_CONFIG ? "link" : "scaler", a.w, a.h, a.formats, gAgm.aHave ? "own" : "TABLE (1920x1080)", gAgm.aHave ? gAgm.aT.w : 0u, gAgm.aHave ? gAgm.aT.h : 0u, gAgm.aDeep, hdr);
+}
+
 static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigned long inLen, unsigned long *outp,
                             unsigned long *outLen, void *args) {
-    (void)in; (void)inLen; (void)args;
+    (void)args;
     gAg.calls++;
     agdc_count_cmd(cmd);
+    // d27: the 0x921 call's own input buffer (inline: another buffer than the reply). Read only, one dword, a kernel pointer with a length that holds it.
+    const bool linkIn = cmd == N48_AGDC_CMD_LINK_CONFIG && in && in != outp && inLen >= 4u && inLen <= 0x1000u && dpg_kptr(in);
+    const uint32_t linkInEp = linkIn ? n48_agdc_rd32(reinterpret_cast<const uint8_t *>(in), 0u) : 0u;
     // ---- the one-shot hold. Reply bytes are untouched; only this thread is delayed. ----
     // FAILS CLOSED: n48_agdc_hold_ms returns 0 for anything that is not a positively identified WindowServer,
     // because this same handler is called from AGDC::start (0x13d3c40e / 0x13d3c44f) in IOKit matching context,
@@ -1818,10 +1835,12 @@ static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigne
     {   // roadmap-4k160 873 (S3c step 3): the monitor A's answers follow the raster its pipe was brought up with (software facts only: no register is read)
         uint32_t br[9];
         gAgm.aHave = n48dcn::dp2BaseRaster(br) ? 1u : 0u;
+        gAgm.aDeep = gAgm.aHave && cmd == N48_AGDC_CMD_PIPELINE_CAPS && n48dcn::dp2DeepAdvertise() ? 1u : 0u;      // d26: the DP's own switch and latch-off
         if (gAgm.aHave) { gAgm.aT = n48_agdc_timing{}; gAgm.aT.w = br[0]; gAgm.aT.h = br[1]; gAgm.aT.h_blank = br[2]; gAgm.aT.v_blank = br[3]; gAgm.aT.h_sync_off = br[4]; gAgm.aT.h_sync_w = br[5];
                           gAgm.aT.v_sync_off = br[6]; gAgm.aT.v_sync_w = br[7]; gAgm.aT.pixel_clock = (uint64_t)br[8] * 1000ull; gAgm.aT.live = 0u; }
     }
-    const bool m6done = gAgm.nfb > 1u && n48m6::agdc_answer(gAgm, cmd, reinterpret_cast<uint8_t *>(outp), len, reinterpret_cast<uint64_t>(gAg.pci), &kr);
+    const uint32_t saidEp = (outp && len >= 8u) ? n48_agdc_rd32(reinterpret_cast<const uint8_t *>(outp), 0u) : 0u, saidType = (outp && len >= 8u) ? n48_agdc_rd32(reinterpret_cast<const uint8_t *>(outp), 4u) : 0u;   // before a fill zeroes them (in == out)
+    const bool m6done = gAgm.nfb > 1u && n48m6::agdc_answer(gAgm, cmd, reinterpret_cast<uint8_t *>(outp), len, reinterpret_cast<uint64_t>(gAg.pci), &kr, linkIn, linkInEp);
     if (gAgm.nOor != oor0 && (gAgm.nOor <= 4u || (gAgm.nOor & 0x3ffu) == 0u))
         DPGLOG("agdc: m6: endpoint dword %llu is OUTSIDE the %u-entry 0x980 list (cmd %#x): answered as the DP; #%llu", (unsigned long long)gAgm.lastOor, gAgm.nfb, (unsigned)cmd, (unsigned long long)gAgm.nOor);
     // LOG ONLY: the 0x711 capability type arrives in the OUT buffer at +0x04 and the fill zeroes it (in == out),
@@ -1877,6 +1896,9 @@ static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigne
     } else {
         gAg.other++;
     }
+    if (cmd == N48_AGDC_CMD_LINK_CONFIG && gAg.linkCfg <= 12u)
+        DPGLOG("agdc: LINK ASK #%llu: endpoint in the reply buffer %u, in the input %u (input %s, %lu bytes) -> answered as endpoint %u", (unsigned long long)gAg.linkCfg, saidEp, linkInEp, linkIn ? "read" : "not usable", inLen, m6done ? gAgm.lastEp : 0u);
+    if (kr == 0u) agdc_note_said(cmd, cmd == N48_AGDC_CMD_LINK_CONFIG ? (m6done ? gAgm.lastEp : 0u) : saidEp, saidType, reinterpret_cast<const uint8_t *>(outp), len);
     if (gAg.logged < 48u) {
         gAg.logged++;
         char pn[20] = { 0 };
@@ -2145,6 +2167,8 @@ struct AgdcNativeEnv {
             bool have[n48m6::kInstCount] = { true, mfb[n48m6::kInstMonA] != nullptr, mfb[n48m6::kInstMonB] != nullptr };
             uint32_t order[n48m6::kInstCount];
             const uint32_t k = n48m6::list_insts(have, order);                 // (T1) the DP, then the monitor B, then the monitor A (host-tested order)
+            const bool followed = n48disp_order_list(order, k);                // three displays: a list position is a display pipe's index (amd/m6_order.h)
+            if (k == 3u) DPGLOG("agdc: m6: endpoint list = instances %u %u %u (%s)", order[0], order[1], order[2], followed ? "display pipe order" : "fixed order");
             for (uint32_t j = 0; j < k; ++j) {
                 IOService *o = order[j] == n48m6::kInstDp ? fb : mfb[order[j]];
                 gAgm.fb[j] = reinterpret_cast<uint64_t>(o); gAgm.inst[j] = order[j]; gAgmObj[j] = o;

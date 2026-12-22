@@ -2705,6 +2705,7 @@ void RDNA4FB::initForPM() {
 	}
 	if (s3resume) {
 		s3ResumeBoot = true;
+		if (!fbWakeNotifier) fbWakeNotifier = addFramebufferNotification(&RDNA4FB::fbWakeEvent, this, nullptr);
 		setProperty("RDNA4,S3Resume", "no system sleep veto, no idle sleep assertion: the kernel driver brings the card back after the wake (this boot only)");
 		FBLOG("power: S3 RESUME boot: registered power states WITHOUT the system sleep veto; no idle sleep assertion");
 		return;
@@ -3238,6 +3239,7 @@ bool RDNA4FB::start(IOService *provider) {
 
 void RDNA4FB::stop(IOService *provider) {
 	FBLOG("stop");
+	if (fbWakeNotifier) { fbWakeNotifier->remove(); fbWakeNotifier = nullptr; }
 	if (idleSleepAssertion) {
 		if (IOPMrootDomain *root = getPMRootDomain()) (void)root->releasePMAssertion(idleSleepAssertion);
 		idleSleepAssertion = 0;

@@ -2,7 +2,7 @@
 #ifndef RDNA4FB_I2COWNER_HPP
 #define RDNA4FB_I2COWNER_HPP
 #include "i2caux.hpp"
-#include "../../kernel/navi48-bringup/src/Navi48AuxOwner.h"
+#include "../../../kernel/navi48-bringup/src/Navi48AuxOwner.h"
 namespace I2cOwner {
 using namespace n48auxowner;
 inline I2cAux::Request request(const Request&q,uint8_t *reply) {

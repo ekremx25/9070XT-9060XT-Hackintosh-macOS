@@ -27,9 +27,12 @@ int hdmi_edid_set(void *nub,uint32_t mode,uint32_t *now) {
     if (!now) return N48_SMR_REFUSED;
     *now=0u;
     if (!hdmi_edid_nub(nub)) return N48_SMR_REFUSED;
+    bool same=false;
+    if (n48fbwake::mode_set_held(gLastMode[0],n48dcn::scanS3Held(),mode,now,&same)) return same ? N48_SMR_OK : N48_SMR_BUSY;
 // HDMI47-BEGIN
     if (n48dcn::hdmiRetimeOn()) {
         const int r47=n48dcn::hdmiRetimeSet(mode,now);
+        if (r47==N48_SMR_OK) n48fbwake::mode_note(gLastMode[0],*now);
         FBLOG("HDMI: set_mode %u -> answer %d, now %u (same-clock rate engine)",mode,r47,*now);
         return r47;
     }
@@ -48,7 +51,9 @@ int hdmi_edid_set(void *nub,uint32_t mode,uint32_t *now) {
 int hdmi_edid_state(void *nub,uint32_t *now,uint32_t *flags) {
     if (!hdmi_edid_nub(nub) || !now || !flags) return -1;
 // HDMI47-BEGIN
-    if (n48dcn::hdmiRetimeOn()) { *now=n48dcn::hdmiRetimeMode(); *flags=n48dcn::hdmiRetimeFlags(); return 0; }
+    // the mode is read from the raster on the card, which is not there yet when macOS asks right after a system sleep (Navi48FbWake.h)
+    if (n48dcn::hdmiRetimeOn()) return n48fbwake::mode_state(gLastMode[0],n48dcn::scanS3Held(),now,flags,N48_MST_BUSY,N48_MST_FAILED,
+        [](uint32_t *n,uint32_t *f) { *n=n48dcn::hdmiRetimeMode(); *f=n48dcn::hdmiRetimeFlags(); return 0; });
 // HDMI47-END
     *now=1u; *flags=0u; return 0;
 }

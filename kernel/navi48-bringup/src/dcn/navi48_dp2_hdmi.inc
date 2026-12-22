@@ -139,13 +139,18 @@ bool dp2HdmiLive() { return dp2e::gHdmiLive != 0u; }
 // ---- hp3 (stage P3 / H2): a rate change of the slot while it drives the HDMI connector (navi48_dp2_hdmi_rate_pure.h builds the plan) ----------------------------------
 namespace dp2e {
 // The firmware command of a plan step, rebuilt with the builders H1 proved (the plan's own bytes are not sent). mode: atom digmode of the TARGET.
+bool hdmiTen(uint32_t pix) {
+    return gHdmiLive && n48depth::hdmiFits(pix,gHdmiLimitKhz,gHdmiScdc) &&
+        n48depth::hdmi(gHdmiEdid,gHdmiEdidLen);
+}
 bool hdmi_plan_cmd(Ctx &c, uint32_t arg, uint32_t newKhz) {
+    const bool ten=hdmiTen(newKhz);
     dcn41_dmub_cmd cmd;
     switch (n48dp2hr::cmd_role(arg)) {
     case n48dp2hr::Cmd::XmitDisable: dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, n48dp2h::kActDisable, (uint8_t)gHdmiMode, n48dp2h::kLanes, 0u, hr().hpdSel, 0, hr().connObj, 0, 0); return send(c, cmd, 254);
-    case n48dp2hr::Cmd::PixelClock: dcn41_dmub_build_set_pixel_clock(&cmd, newKhz * 10u, hr().pll, hr().encObj, n48dp2hr::kHdmiMode, 0u, hr().crtc, 0u); return send(c, cmd, 255);
-    case n48dp2hr::Cmd::StreamSetup: dcn41_dmub_build_encoder_control(&cmd, hr().dig, n48dp2h::kActStreamSetup, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, 0u, true); return send(c, cmd, 256);
-    case n48dp2hr::Cmd::XmitEnable: dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, n48dp2h::kActEnable, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, hr().hpdSel, 0, hr().connObj, 0, 0);
+    case n48dp2hr::Cmd::PixelClock: dcn41_dmub_build_set_pixel_clock(&cmd, newKhz * 10u, hr().pll, hr().encObj, n48dp2hr::kHdmiMode, 0u, hr().crtc, ten?1u:0u); return send(c, cmd, 255);
+    case n48dp2hr::Cmd::StreamSetup: dcn41_dmub_build_encoder_control(&cmd, hr().dig, n48dp2h::kActStreamSetup, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, ten?3u:0u, true); return send(c, cmd, 256);
+    case n48dp2hr::Cmd::XmitEnable: dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, n48dp2h::kActEnable, n48dp2hr::kHdmiMode, n48dp2h::kLanes, ten?n48depth::tmds(newKhz):newKhz, hr().hpdSel, 0, hr().connObj, 0, 0);
         if (!send(c, cmd, 257)) return false;
         gHdmiMode = n48dp2hr::kHdmiMode; return true;
     default: return stop(c, N48DP2_STATE, 258, 0, arg);
@@ -153,15 +158,18 @@ bool hdmi_plan_cmd(Ctx &c, uint32_t arg, uint32_t newKhz) {
 }
 // One plan, step by step, inside the engine (its flags, its firmware ring). Every write was judged by the allow-list before the first one.
 bool hdmi_plan_run(Ctx &c, const n48dp2r::Plan &p, uint32_t stageBase) {
+    const bool ten=hdmiTen(p.pix_khz);
+    const bool scramble=(ten?n48depth::tmds(p.pix_khz):p.pix_khz)>340000u;
     c.r->rate_steps = p.count;
     for (unsigned i = 0; i < p.count; ++i) {
         c.r->rate_step = i; c.r->stage = stageBase;
-        const ModeSet::Step &s = p.steps[i].op;
+        ModeSet::Step s = p.steps[i].op;
         if (!alive(c)) return stop(c, N48DP2_STATE, 260, 0, i);
         switch (s.op) {
         case ModeSet::Op::Delay: if (s.arg >= 2000u) IOSleep((s.arg + 999u) / 1000u); else dcn_udelay(nullptr, s.arg); continue;
         case ModeSet::Op::Dmub: if (!hdmi_plan_cmd(c, s.arg, p.pix_khz)) return false; continue;
         case ModeSet::Op::Scdc: {
+            s.value = scramble ? 3u : 0u;
             const uint32_t rc = n48dcn::hdmiScdcWrite(0x20u, s.value, hr().ddcLine);
             if (rc != N48DR_OK && s.value != 0u) return stop(c, N48DP2_AUX, 261, 0x20u, rc, s.value);      // a scrambled link the sink was not told about stays black
             if (rc != N48DR_OK) soft_note(c, 0x20u, rc, s.value);
@@ -178,6 +186,11 @@ bool hdmi_plan_run(Ctx &c, const n48dp2r::Plan &p, uint32_t stageBase) {
         if (s.op == ModeSet::Op::Write) { if (!wr(c, a, s.value & ~p.steps[i].write_zero)) return false; continue; }
         uint32_t v = rd(a);
         if (v == 0xffffffffu) return stop(c, N48DP2_STATE, 262, a, v);
+        if (s.op==ModeSet::Op::Update && a==hr().hdmiControl && s.mask==6u) {
+            const uint32_t target=(v&~0x31000106u)|(ten?0x11000000u:0u)|(scramble?6u:0u);
+            if(!wr(c,a,target)) return false;
+            continue;
+        }
         if (s.op == ModeSet::Op::Update) { if (!wr(c, a, ((v & ~s.mask) | s.value) & ~p.steps[i].write_zero)) return false; continue; }
         if (s.op == ModeSet::Op::Require) { if ((v & s.mask) != s.value) return stop(c, N48DP2_STATE, 263, a, v, s.value); continue; }
         if (s.op != ModeSet::Op::WaitSet && s.op != ModeSet::Op::WaitClear && s.op != ModeSet::Op::WaitValue) return stop(c, N48DP2_STATE, 264, a, (uint32_t)s.op);

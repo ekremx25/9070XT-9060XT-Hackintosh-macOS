@@ -55,8 +55,10 @@ extern "C" {
 #endif
 #ifdef KERNEL
 extern uint32_t n48d2_monb_on_c;
+extern uint32_t n48d2_monb_hdmi;      /* the third display's link in HDMI instead of DVI mode (it can then carry audio): NVRAM navi48-hdmi3audio=1, default 0 */
 #else
 static uint32_t n48d2_monb_on_c;
+static uint32_t n48d2_monb_hdmi;
 #endif      /* local 3display: 1 = instance 2 drives the HDMI connector on PHY C (n48d2_insts row 2); defined in navi48_dcn.cpp */
 
 #define N48D2_ACT 98u
@@ -1002,6 +1004,7 @@ static inline uint32_t n48d2_build_timing2(struct n48d2_step *s, const struct n4
 // `disp2 connect` (dce110_apply_single_controller_ctx_to_hw -> link_set_dpms_on, the TMDS-DVI path, without what the DMUB already did: link_enc->setup and enable_link): enc1_dig_connect_to_otg,
 // optc401_set_out_mux (DIO), enc1_setup_stereo_sync, enc401_stream_encoder_dvi_set_stream_attribute (the register branch: DIG_CLOCK_PATTERN 0x1F, HDMI_CONTROL pixel encoding / colour format 0), then
 // dcn401_enable_stream -> setup_dio_stream_encoder: dcn10_link_encoder_connect_dig_be_to_fe, enc401_stream_encoder_enable (DVI), enc401_stream_encoder_map_to_link, enc401_set_dig_input_mode, enc35_enable_fifo.
+static inline uint32_t n48d2_monb_mode(void) { return n48d2_monb_hdmi ? 3u : N48D2_DVI_MODE; }
 static inline uint32_t n48d2_build_connect2(struct n48d2_step *s)
 {
     uint32_t n = 0u;
@@ -1014,7 +1017,10 @@ static inline uint32_t n48d2_build_connect2(struct n48d2_step *s)
     N48D2_UPD(DIG3_HDMI_CONTROL, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
     N48D2_UPD(DIG3_HDMI_CONTROL, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
     N48D2_UPD(DIG3_BE_CNTL, N48D2_BE_FE3_BIT, N48D2_BE_FE3_BIT, "dcn10_link_encoder_connect_dig_be_to_fe");                 /* FE_SOURCE_SELECT |= 0x08 */
-    N48D2_UPD(DIG3_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable");
+    if (n48d2_monb_hdmi) {      /* enc401_stream_encoder_hdmi_set_stream_attribute: packet generator + keep-out + no extra null packets */
+        N48D2_UPD(DIG3_HDMI_CONTROL, 0x19u, 0x19u, "enc401_stream_encoder_hdmi_set_stream_attribute");
+    }
+    N48D2_UPD(DIG3_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, n48d2_monb_mode(), "enc401_stream_encoder_enable");
     N48D2_UPD(DIG3_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable");
     N48D2_UPD(DIG3_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable");
     N48D2_UPD(DIG3_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, N48D2_LINK_UNIPHY_D, "enc401_stream_encoder_map_to_link");
@@ -1074,7 +1080,10 @@ static inline uint32_t n48d2_build_connect2c(struct n48d2_step *s)
     N48D2_UPD(DIG2_HDMI_CONTROL, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
     N48D2_UPD(DIG2_HDMI_CONTROL, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
     N48D2_UPD(DIG2_BE_CNTL, N48D2_BE_FE2_BIT, N48D2_BE_FE2_BIT, "dcn10_link_encoder_connect_dig_be_to_fe");
-    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable");
+    if (n48d2_monb_hdmi) {
+        N48D2_UPD(DIG2_HDMI_CONTROL, 0x19u, 0x19u, "enc401_stream_encoder_hdmi_set_stream_attribute");
+    }
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, n48d2_monb_mode(), "enc401_stream_encoder_enable");
     N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable");
     N48D2_UPD(DIG2_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable");
     N48D2_UPD(DIG2_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, N48D2_LINK_UNIPHY_C, "enc401_stream_encoder_map_to_link");

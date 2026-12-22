@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-201 names.
+202 names.
 
 | Name | Read by |
 |---|---|
@@ -102,6 +102,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nomotion262` | **metal/navi48metal**: `metal/navi48metal/n48_rt_impl.inc` |
 | `/private/tmp/n48m-nompp267` | **translator/metal2vulkan**: `translator/metal2vulkan/src/mpp267.rs` |
 | `/private/tmp/n48m-noname286` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
+| `/private/tmp/n48m-nonewsurf300` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-nonoucd269` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-noobsquirk` | **metal/navi48metal**: `metal/navi48metal/n48_quirk_obs.inc` |
 | `/private/tmp/n48m-nopace274` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |

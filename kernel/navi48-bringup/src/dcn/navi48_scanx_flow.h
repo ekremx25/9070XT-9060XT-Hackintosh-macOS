@@ -172,8 +172,10 @@ template<class E> inline auto group_lock(E&e,const XDesc&d,int)->decltype(e.grou
 template<class E> inline bool group_lock(E&,const XDesc&,long){return false;}
 template<class E> inline auto group_unlock(E&e,const XDesc&d,int)->decltype(e.group_unlock(d.otgInst)){return e.group_unlock(d.otgInst);}
 template<class E> inline bool group_unlock(E&,const XDesc&,long){return false;}
+template<class E> inline auto set_plane_depth(E &e,bool ten,int)->decltype(e.plane_depth(ten)){return e.plane_depth(ten);}
+template<class E> inline bool set_plane_depth(E &,bool ten,long){return !ten;}
 template <class E>
-inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) {
+inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode, bool ten=false) {
     bool ok = x.descInst == d.inst;                              // The state was acquired through THIS descriptor (a state / descriptor mix-up writes nothing)
     if (!ok) ok = false;
     else if (mode == kModeRestore) ok = x.bufA != 0ull && mc == x.bufA;
@@ -181,10 +183,12 @@ inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) 
     else ok = false;
     if (ok && ((mc >> 48) != 0ull || (mc >> 32) != (x.bufA >> 32) || (mc & 0xFFFFull) != 0ull)) ok = false;
     if (!ok) { x.writeRefused++; e.note("scanx: writer REFUSED %#llx (mode %u): not an address this mode may write", (unsigned long long)mc, (unsigned)mode); return false; }
+    if (ten && (d.inst!=1 || mode!=kModePresent)) return false;
     if (d.paired) {
         // Both halves change in ONE frame or not at all: stage both under the group lock, prove both, then the single unlock. A failure after the
         // lock leaves it HELD (the display keeps its last whole frame instead of tearing); the caller's restore of A takes the lock again.
         if (!group_lock(e, d, 0)) { x.writeFailed++; e.note("scanx: %s: the group update lock of OTG%u was not taken: nothing written", d.name, (unsigned)d.otgInst); return false; }
+        if (!set_plane_depth(e,ten,0)) { (void)group_unlock(e,d,0); x.writeFailed++; return false; }
         if (!e.wr(d.regAddrHigh, (uint32_t)(mc >> 32)) || !e.wr(d.regAddr, (uint32_t)mc) ||
             !e.wr(d.pAddrHigh, (uint32_t)(mc >> 32)) || !e.wr(d.pAddr, (uint32_t)mc)) { x.writeFailed++; return false; }
         const uint64_t l = ((uint64_t)e.rd(d.regAddrHigh) << 32) | e.rd(d.regAddr), r = ((uint64_t)e.rd(d.pAddrHigh) << 32) | e.rd(d.pAddr);
@@ -193,6 +197,7 @@ inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) 
         x.lastWritten = mc;
         return true;
     }
+    if (d.inst==1 && !set_plane_depth(e,ten,0)) { x.writeFailed++; return false; }
     if (!e.wr(d.regAddrHigh, (uint32_t)(mc >> 32))) { x.writeFailed++; return false; }
     if (!e.wr(d.regAddr, (uint32_t)mc)) { x.writeFailed++; return false; }
     x.lastWritten = mc;
@@ -389,7 +394,7 @@ inline uint32_t present(E &e, const XDesc &d, ScanX &x, uint64_t slotId, uint64_
     using namespace n48scan;
     const uint32_t g = e.gate();
     if (g != 0u) return g;
-    if (flags != 0ull) return kBadArg;
+    if (flags != 0ull && !(flags==1ull && d.inst==1u)) return kBadArg;
     if (!id_ok(d, slotId)) { e.lock(); x.untaggedRefused++; x.refused++; e.unlock(); return kBadArg; }     // an instance-0 slot id (0..2) or any untagged value is never presented here
     const uint32_t k = slot_of(d, slotId);
     e.lock();
@@ -416,7 +421,7 @@ inline uint32_t present(E &e, const XDesc &d, ScanX &x, uint64_t slotId, uint64_
         const uint64_t target = fcNow + 1ull;
         const uint64_t mc = present_begin(x.tbl, k, id, target);
         if (mc == 0ull || !flip_target_ok(x.tbl, mc) || mc == x.bufA || mc == x.bufB) { x.tbl = saved; x.refused++; rc = kBadArg; break; }
-        if (!write_addr(e, d, x, mc, kModePresent)) {
+        if (!write_addr(e, d, x, mc, kModePresent, flags==1ull)) {
             x.tbl = saved; x.refused++;
             x.wantRestore = true; x.wantWhy = "a present write failed (fail toward A)";    // the plane may hold a half-written address: the watchdog restores A
             rc = kNotReady; break;

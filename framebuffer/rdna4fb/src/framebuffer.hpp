@@ -19,6 +19,7 @@
 #ifndef RDNA4FB_hpp
 #define RDNA4FB_hpp
 
+#include "Navi48FbWake.h"
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -558,8 +559,13 @@ public:
 	volatile uint32_t mainNowId {0}, mainNowMilliHz {0};
 	// (S3 resume) this boot is armed for the kernel driver's S3 resume (initForPM); the last power request was "system sleep" (0)
 	bool s3ResumeBoot {false}, s3WasAsleep {false};
-	// The kernel assertion that keeps macOS from starting an idle sleep (initForPM); 0 = none. Kept last.
+	// The kernel assertion that keeps macOS from starting an idle sleep (initForPM); 0 = none.
 	uint64_t idleSleepAssertion {0};
+	// (Navi48FbWake.h) the system sleeps this framebuffer's clients were told about and still have to hear the end of. Kept last.
+	n48fbwake::State fbWake {};
+	IONotifier *fbWakeNotifier {nullptr};
+	static IOReturn fbWakeEvent(OSObject *self, void *ref, IOFramebuffer *fb, IOIndex event, void *info);
+	void fbWakeSend();
 };
 
 #endif /* RDNA4FB_hpp */

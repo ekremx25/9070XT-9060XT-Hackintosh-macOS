@@ -681,7 +681,7 @@ void Navi48Bringup::s3Resume() {
 		Navi48DmubBootReport d3r {};
 		if (!navi48_dmub_boot(1u, NAVI48_DMUB_BOOT_MAGIC, &d3r) || d3r.rc != 0u) { stopAt("the DAL firmware start"); return; }
 	}
-	bool secondOK = !gS3Second4K, secondaryFailed=false;
+	bool secondOK = !gS3Second4K, secondaryFailed=false, thirdFailed=false;
 	bool dp4kPrePolicyDone = false, dp4kPreRestDone = false;
 	if (n48dcn::dp4kActive()) {
 		static char epnote[256]; epnote[0] = 0;
@@ -720,7 +720,12 @@ void Navi48Bringup::s3Resume() {
 			if (!allow) snprintf(s2note, sizeof s2note, "second output skipped: return, connector or clock policy failed");
 			if (gS3Second4K) secondOK = n48s3arm::second_replay(dp4kPrePolicyDone, n48dcn::dp2EngineTarget(), !gS3Return60Rc, s2 == 0);
 			setProperty("Navi48,S3ResumeSecond", s2note);
-			(void)s2;
+			if (n48dcn::s3ThirdReady()) {      // after the second display, as at boot
+				static char s3note[200];
+				if (s2 == 0u) thirdFailed = n48dcn::s3ThirdRelight(&gBringup, s3note, sizeof s3note) != 0u;
+				else { thirdFailed = true; snprintf(s3note, sizeof s3note, "NOT lit: the second display did not come back"); }
+				setProperty("Navi48,S3ResumeThird", s3note);
+			}
 		}
 		setProperty("Navi48,S3ResumeScan", snote);
 	}
@@ -770,6 +775,7 @@ void Navi48Bringup::s3Resume() {
 	n48dcn::vcnDisplayYield(false);      // The video engine may start again
 	if (secondaryFailed) snprintf(why,sizeof why,"partial resume: second output not restored, check S3ResumeSecond");
 	else if (!secondOK) snprintf(why, sizeof why, "partial resume: 4K rate held, check S3ResumeSecond and S3ResumeRound");
+	else if (thirdFailed) snprintf(why, sizeof why, "partial resume: the third display was not restored, check S3ResumeThird");
 	else snprintf(why, sizeof why, "resumed after %llu ms: card, memory and both displays back (return before the sleep rc %u); the main display's rate follows macOS again", (unsigned long long)s3_ms(t0), gS3Return60Rc);
 	setProperty("Navi48,S3ResumeState", why);
 	N48LOG("s3resume: %s", why);

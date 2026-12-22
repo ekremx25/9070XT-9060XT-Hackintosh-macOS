@@ -1,5 +1,6 @@
 // DP51-BEGIN
 #include "dp51_policy.h"
+#include "n48_auto_depth.h"
 // DP51-END
 // VCN50-BEGIN
 #include "../amd/vcn50.h"
@@ -33,6 +34,8 @@
 #include "navi48_hdmiretime.h"
 // HDMI47-END
 #include "navi48_dcn.hpp"
+#include "n48_audio_path_pure.h"
+#include "../../../navi48-audio/src/Navi48AudioABI.h"
 #include "../Navi48MainRates.h"
 // HDMI40-BEGIN
 #include "navi48_hdmiedid.hpp"
@@ -163,6 +166,7 @@ extern "C" {
 #include "navi48_dp_dto_io.hpp"         // roadmap-4k160: n48shared::Registers readback
 #include "navi48_ufclear_pure.h"      // Verb 109 `ufclear` (the OPTC underflow clear strobe, ODM0 / ODM2 only)
 #include "navi48_disp2_flow.h"       // (M4d) the sequence of `disp2 timing|connect|off|status` (host-tested over a register-file model with the real allowlist)
+#include "navi48_s3_third_pure.h"      // three displays: the idle words of pipe 2 after a sleep
 extern "C" {
 #include "dcn41_dmub.h"             // Dcn41_dmub_probe (reads only)
 }
@@ -2288,6 +2292,9 @@ static bool dp2EngineOwnsLink(){return n48e2r::link_owned(dp2EngineTarget(),dpWa
 // pipeline capabilities (DisplayPipeGuard 0x711): with it ARGB2101010 is listed next to ARGB8888 and CoreDisplay may pick 'l10r'.
 bool hdrDeepAdvertise() { n48dphdr::State s{}; return !__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) && dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }   // Not after the latch-off
 
+// d26: the same question for the second display: only the 4K the DSC pair engine drives (its reply listed no ARGB2101010; its HDR frames arrived as 8-bit BGRA, 21 Dec 2026).
+bool dp2DeepAdvertise() { return dp2EngineTarget() && hdrDeepAdvertise(); }
+
 // (F4) the dispatcher asks this BEFORE bind(): with navi48-dmubcmd absent (the default) verb 95 must not even bind the display layer (bind() allocates a lock, reads registers and arms gDcn).
 bool dmubCmdLatchedOn() { return dm_latched_on(); }
 
@@ -2459,6 +2466,7 @@ struct D2KextEnv {
 }  // namespace
 
 namespace n48dcn {
+bool scanS3Held() { return __atomic_load_n(&gScanS3Hold, __ATOMIC_ACQUIRE) != 0u; }
 void scanS3Hold(bool on) {
 	if (on) {
 		__atomic_store_n(&gScanS3Hold, 1u, __ATOMIC_RELEASE);
@@ -2806,6 +2814,8 @@ bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lane
 #include "navi48_dp2_cursor.inc"   // The second display's hardware cursor (the nub's cursor hook)
 #include "navi48_dp2_hdr.inc"   // HDR on the second DisplayPort display (looked at by the VRR tick)
 #include "navi48_vrr_tick.inc"   // The VRR decision for every DisplayPort monitor (own tick)
+#include "navi48_dp2_i2c.inc"   // d30: DDC/CI of the monitor on the second link
+#include "navi48_audio_path.inc"   // DisplayPort audio, trial (Navi48Audio.kext)
 
 // (S3 resume) the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
 // on its connector, training, stream) and then the plane on buffer A (`plane`, `show`). The plane record stays HELD for the boot and
@@ -2904,4 +2914,8 @@ namespace n48dcn {
 #include "navi48_ownership_diag.inc"
 
 #include "navi48_owned_clock_diag.inc"
-extern "C" { uint32_t n48d2_monb_on_c = 0; }      // local 3display: see navi48_disp2.h (instance 2 on PHY C)
+#include "navi48_ws_close_clean_pure.h"
+namespace n48dcn {
+#include "navi48_ws_close_clean.inc"
+}
+extern "C" { uint32_t n48d2_monb_on_c = 0; uint32_t n48d2_monb_hdmi = 0; }      // local 3display: see navi48_disp2.h (instance 2 on PHY C)

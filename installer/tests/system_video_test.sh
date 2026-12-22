@@ -80,14 +80,14 @@ fixture() {   # $1 case name; sets case_dir root efi rel sv P G REAL V VREAL NB
   mkdir -p "$sv/System/Library/Extensions" "$sv/System/Library/CoreServices" "$sv/System/Library/Video/Plug-Ins"
   plutil -create xml1 "$sv/System/Library/CoreServices/SystemVersion.plist"
   $PB -c "Add :ProductVersion string $OSV" "$sv/System/Library/CoreServices/SystemVersion.plist"
-  AUTH=enabled; BLESSFAIL=0; SYSVOL=$sv
+  AUTH=enabled; BLESSFAIL=0; SYSVOL=$sv; SYSVIDEO=1
 }
 
 run() {   # n48-install-root.sh <args> in fake mode; output appended to $case_dir/out
   N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
-    N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
+    N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_SYSTEM_VIDEO="$SYSVIDEO" N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
 }
-plan() { : > "$case_dir/plan"; N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_AUTHROOT="$AUTH" /bin/sh "$SCRIPT" plan "$efi" "$rel" > "$case_dir/plan" 2>&1; }
+plan() { : > "$case_dir/plan"; N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_AUTHROOT="$AUTH" N48_SYSTEM_VIDEO="$SYSVIDEO" /bin/sh "$SCRIPT" plan "$efi" "$rel" > "$case_dir/plan" 2>&1; }
 boot_guard() {   # one start: the installed guard helper with this case's paths
   N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DATA="$root/$SD" N48G_DIR="$NB" \
     N48G_LOG="$case_dir/guard.log" /bin/sh "$NB/gpubundle-links.sh"
@@ -125,6 +125,22 @@ expect_eq "$(lines "$case_dir/guard.log")" 0 "the guard is silent after the inst
 run uninstall || fail "uninstall failed"
 expect_absent "$root/$receipt"; expect_absent "$G"; expect_absent "$V"; expect_absent "$REAL"; expect_absent "$VREAL"; expect_absent "$root/$SD"
 expect_eq "$(blesses)" 0 "no snapshot on uninstall"
+ok
+
+# ---------- 1b. authenticated root off, nothing asked for (0.10.6): the system volume stays as it is; the command by hand still works ----------
+fixture default_off
+AUTH=disabled; SYSVIDEO=
+plan || fail "plan failed"
+expect_grep "macOS system volume: not changed (the installer leaves" "$case_dir/plan"
+run install "$efi" "$rel" || fail "install failed"
+expect_grep "^done	ok" "$root/$receipt"
+expect_absent "$sv/$SA"; expect_nogrep "^sysvol-file" "$root/$receipt"
+expect_eq "$(blesses)" 0 "no snapshot unless asked for"
+expect_eq "$(count "(fake) mount" "$case_dir/out")" 0 "not mounted"
+safari_ok
+run system-video "$rel" || fail "system-video by hand failed"
+expect_dir "$sv/$SA"
+expect_eq "$(blesses)" 1 "one snapshot by hand"
 ok
 
 # ---------- 2. authenticated root off: the AV1 decoder on the system volume (one snapshot), Safari's path on the Data volume; the guard
@@ -415,5 +431,21 @@ expect_grep "ResizeAppleGpuBars could not be set" "$case_dir/out"
 $PB -c "Print :Booter" "$c" >/dev/null 2>&1 && fail "a Booter section was invented"
 run uninstall || fail "uninstall failed"
 ok
+
+# ---------- 13. 0.10.6: UEFI -> Output -> Resolution: empty / 1080p -> Max, back on uninstall; 4K, 1440p, Max and a missing section left alone ----------
+for r in 1920x1080 1920x1080@32 "" 3840x2160 2560x1440@32 Max none; do
+  case "$r" in 1920*|"") want=Max ;; *) want=$r ;; esac
+  fixture "resolution_$(printf %s "${r:-empty}" | tr '@' '_')"
+  c="$efi/EFI/OC/config.plist"
+  [ "$r" = none ] || { $PB -c "Add :UEFI dict" "$c"; $PB -c "Add :UEFI:Output dict" "$c"; $PB -c "Add :UEFI:Output:Resolution string $r" "$c"; }
+  plan || fail "plan failed"
+  if [ "$want" = Max ] && [ "$r" != Max ]; then expect_grep "Resolution: .* -> Max" "$case_dir/plan"; else expect_nogrep "Output -> Resolution" "$case_dir/plan"; fi
+  run install "$efi" "$rel" || fail "install failed"
+  if [ "$r" = none ]; then $PB -c "Print :UEFI" "$c" >/dev/null 2>&1 && fail "a UEFI section was invented"
+  else expect_eq "$($PB -c "Print :UEFI:Output:Resolution" "$c")" "$want" "installed value"; fi
+  run uninstall || fail "uninstall failed"
+  [ "$r" = none ] || expect_eq "$($PB -c "Print :UEFI:Output:Resolution" "$c")" "$r" "uninstall puts it back"
+  ok
+done
 
 echo "system video tests: $TESTS passed"

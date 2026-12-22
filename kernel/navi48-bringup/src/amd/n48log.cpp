@@ -1,5 +1,6 @@
 #include "n48log.h"
 #include "n48log_ring.h"   // roadmap-4k160 805 (A2)
+#include "n48log_console_pure.h"   // d33: a verbose boot console that takes long per line
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <stdarg.h>
@@ -37,6 +38,7 @@ IOSimpleLock *lock() {
 }
 } // namespace
 
+static volatile uint32_t g_console;   // d33 (n48log_console_pure.h): the slow-console score and line counter
 static uint32_t g_quiet;   // (issue #27) open timed SMU windows: lines go to the ring only while it is not 0
 void n48_log_quiet_enter(void) { __atomic_add_fetch(&g_quiet, 1u, __ATOMIC_ACQ_REL); }
 void n48_log_quiet_leave(void) { uint32_t v = __atomic_load_n(&g_quiet, __ATOMIC_ACQUIRE); while (v && !__atomic_compare_exchange_n(&g_quiet, &v, v - 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} }
@@ -58,7 +60,20 @@ void n48_logf(const char *fmt, ...)
 
     // Keep IOLog too: when the unified log does work it is still the most
     // convenient place to watch a run live.
-    if (!__atomic_load_n(&g_quiet, __ATOMIC_ACQUIRE)) IOLog("%s", line);   // (issue #27) the ring below keeps it either way
+    if (!__atomic_load_n(&g_quiet, __ATOMIC_ACQUIRE)) {   // (issue #27) the ring below keeps it either way
+        // d33 (RX 9070, 3840x2160 on HDMI, boot-arg -v, 21 Dec 2026): each line took 47 to 107 ms to draw, start() 100 to 150 s, the
+        // boot guard gave up after 90 s and the native boot was switched off on every start. A console that slow gets every 256th line.
+        const uint32_t was = __atomic_load_n(&g_console, __ATOMIC_RELAXED);
+        if (n48console::print(was)) {
+            uint64_t a = 0, b = 0, ns = 0;
+            clock_get_uptime(&a); IOLog("%s", line); clock_get_uptime(&b);
+            absolutetime_to_nanoseconds(b - a, &ns);
+            const uint32_t now = n48console::next(was, ns);
+            __atomic_store_n(&g_console, now, __ATOMIC_RELAXED);
+            if (n48console::slow(now) && !n48console::slow(was))
+                IOLog("Navi48Bringup: log: the boot console takes %llu ms per line (boot-arg -v): most lines now go to the driver's own log only\n", (unsigned long long)(ns / 1000000ull));
+        } else __atomic_store_n(&g_console, n48console::skipped(was), __ATOMIC_RELAXED);
+    }
     if (pf) clock_get_uptime(&pt2);
 
     IOSimpleLock *l = lock();

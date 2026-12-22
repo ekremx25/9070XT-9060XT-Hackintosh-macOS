@@ -160,6 +160,7 @@ N48_SHARED void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needConten
 // OFF (13 Nov: the user's complaint was frame RATE, not stale frames, and the attempts only added work to an overloaded present path);
 // the file /private/tmp/n48m-catchup turns it on while the process runs (looked at once a second).
 #include "n48_catchup.h"
+#include "n48_newsurf.h"
 // A presentable frame of display `inst` that wrote surface t got no slot.
 #define N48CU_FORCE_NS 100000000ull   /* Metal 238: how long a forced catch-up may keep trying (the switch stays off for everything else) */
 // Metal 54 END catchup
@@ -330,6 +331,7 @@ N48_SHARED void n48cu_b_kick(int inst, uint64_t delayNs);
 N48_SHARED void n48cu_b_note_f(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q, BOOL force);
 N48_SHARED void n48cu_b_note(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q);
 N48_SHARED void n48cu_b_taken(int inst);
+N48_SHARED void n48ns_b_lost(N48Texture *t, uint32_t mask, N48CommandQueue *q);   // Metal 300: a frame of a surface the kernel's table does not know yet
 N48_SHARED void n48cu_b_unplanned(N48CommandBuffer *cb, BOOL again);
 N48_SHARED BOOL n48cu_b_done(int inst);
 N48_SHARED BOOL n48so_on(void);

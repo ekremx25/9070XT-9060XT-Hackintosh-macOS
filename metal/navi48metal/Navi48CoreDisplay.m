@@ -281,7 +281,17 @@ void n48s_vivid278(void) {
         if (lv != sent && n48v278_send(w, lv, now) != 0) return;
     }
 }
-int n48x_k_present(int inst, uint32_t slot, uint64_t o[3]) { const uint64_t in[3] = { (uint64_t)inst, slot, 0 }; uint32_t no = 3; return N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL) ?: (no == 3 ? 0 : -EIO); }
+_Atomic uint8_t n48auxfmt[N48N_SCAN_MAX_SLOTS];
+int n48aux10(void) {
+    uint64_t in[3]={1,0,0x200}, out[3]={}; uint32_t count=3;
+    return N48X.call && !N48X.call(N48R.dev,N48N_SEL_SCANX_PRESENT,in,3,NULL,0,out,&count,NULL,NULL) && count==3 && out[0]==10;
+}
+int n48x_k_present(int inst, uint32_t slot, uint64_t o[3]) {
+    uint64_t flags=0;
+    if (inst==N48X_PLAN_MONA) for(unsigned i=0;i<N48N_SCAN_MAX_SLOTS;i++) {
+        if (N48XI(inst).sid[i]==slot && atomic_load(&n48auxfmt[i])==10) flags=1;
+    }
+    const uint64_t in[3] = { (uint64_t)inst, slot, flags }; uint32_t no = 3; return N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL) ?: (no == 3 ? 0 : -EIO); }
 int n48x_k_status(int inst, struct n48n_scan_status *st, uint64_t o[4]) {
     const uint64_t in[1] = { (uint64_t)inst }; uint32_t no = 4; size_t sz = sizeof *st; memset(st, 0, sizeof *st);
     const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_STATUS, in, 1, NULL, 0, o, &no, st, &sz);
@@ -332,6 +342,45 @@ static void n48s_m6_refresh_locked(void) {
     N48S.m6.refreshes++;
     if (rc == 0) { if (n48m6_store(&N48S.m6, &tmp) != 0 && N48S.m6.store_refused <= 3) N48LOG("m6: an OLDER table read (generation %u < cached %u) was not stored (out-of-order refresh)", tmp.gen, N48S.m6.gen); }   // bundle 13 (R2): never store an older generation over a newer one
     else { N48S.m6.refresh_fail++; if (N48S.m6.refresh_fail <= 3) N48LOG("m6: the kernel's surface table could not be read (rc %d, accelerator port 0x%x)", rc, n48_acc_port); }
+}
+// ---- Metal 300 (22 Dec 2026): A NEW DISPLAY SURFACE UNDER AN OLD NUMBER ----------------------------------------------------------------------------------------------------------------------------------
+// After a system sleep macOS makes its display surfaces again, and the numbers (IOSurface IDs) of the freed ones are handed out afresh, often to another display. The kernel's table still named the old display: the
+// first frames of the second monitor were shown on the third one and stayed there, and when a number was seen on two displays its frames were shown nowhere (the monitor changed between an older and a newer picture).
+// A surface is recognised by a mark ON it (a value on an IOSurface lives exactly as long as the surface): one without the mark is new, the kernel is told (selector 24, instance 0, word 0x400; kernel 0.1.186) and
+// forgets what it knew about the number, and so does the cached table. Until its first display transaction such a surface is "unknown", as at the start of WindowServer; the frames drawn meanwhile are kept
+// (n48_newsurf.h). An older kernel refuses the word: nothing changes then. Kill file /private/tmp/n48m-nonewsurf300 (looked at once a second).
+#define N48NS_KEY CFSTR("N48DisplaySurface")
+void n48s_surface_met(IOSurfaceRef s) {
+    static _Atomic uint64_t next, retry; static _Atomic int on = 1, fails, told;
+    if (!s || !N48X.call) return;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&on, access("/private/tmp/n48m-nonewsurf300", F_OK) != 0);
+    if (!atomic_load(&on) || now < atomic_load(&retry)) return;
+    pthread_mutex_lock(&N48S.mu); const int latch = N48S.m6.latch; pthread_mutex_unlock(&N48S.mu);
+    if (!latch) return;
+    CFTypeRef v = IOSurfaceCopyValue(s, N48NS_KEY);
+    if (v) { CFRelease(v); return; }
+    const uint32_t sid = IOSurfaceGetID(s);
+    const uint64_t in[3] = { 0, sid, 0x400 }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
+    const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
+    if (rc || no != 3) {   // an older kernel, or another session holds the displays: asked again later
+        const int k = atomic_fetch_add(&fails, 1) + 1;
+        if (k % 8 == 0) atomic_store(&retry, now + 10000000000ull);
+        if (k <= 8) N48LOG("Metal 300: the kernel did not take the word about the new display surface %u (rc %d, %u words)", sid, rc, no);
+        return;
+    }
+    IOSurfaceSetValue(s, N48NS_KEY, kCFBooleanTrue);
+    pthread_mutex_lock(&N48S.mu); const int had = n48m6_forget(&N48S.m6, sid, (uint32_t)o[1]); pthread_mutex_unlock(&N48S.mu);
+    const int k = atomic_fetch_add(&told, 1);
+    if (k < 32 || ((o[0] || had) && k < 512)) N48LOG("Metal 300: display surface %u (%zux%zu) is new%s", sid, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), o[0] || had ? ": its number belonged to an earlier surface, which is forgotten" : "");
+}
+int n48s_m6_inst_now(uint32_t sid) {
+    pthread_mutex_lock(&N48S.mu);
+    n48s_m6_refresh_locked();
+    const n48m6_ent_t *const e = n48m6_find(&N48S.m6, sid);
+    const int inst = e && !(e->flags & N48M6_ENT_AMBIGUOUS) ? (int)e->inst : -1;
+    pthread_mutex_unlock(&N48S.mu);
+    return inst;
 }
 // bundle 12 (queue 290 S3): an unknown ID is refreshed ASYNCHRONOUSLY - the registry read is an IPC, and it must never run (or sleep) on the serial present queue. At most one read is in flight; the result is stored
 // under N48S.mu like every refresh. The completion that asked is not blocked: it is queued again N48M6_RETRY_NS later (n48s_complete_run).

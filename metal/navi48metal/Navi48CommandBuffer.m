@@ -642,9 +642,52 @@ void n48cu_b_note_f(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q, 
     if (kick) n48cu_b_kick(inst, force ? N48CU_RETRY_NS / 2 : N48CU_RETRY_NS);   // forced: the superseded frame frees its slot within ~1 ms
 }
 void n48cu_b_note(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q) { n48cu_b_note_f(inst, t, mask, q, NO); }
+// Metal 300: the frames of display surfaces the kernel's table does not know yet (n48_newsurf.h). The table is read again on a background queue until it names the display; the frame then goes through the catch-up.
+static struct { pthread_mutex_t mu; n48ns l; BOOL running; } N48NS = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static N48Texture *n48ns_tex[N48NS_MAX];
+static N48CommandQueue *n48ns_q[N48NS_MAX];
+static _Atomic uint64_t n48ns_taken[N48CU_INST];   // the place in the frame order at which each display last took a frame of its own
+static void n48ns_b_run(uint64_t pause) {
+    uint64_t after = 0; BOOL again = NO;
+    for (;;) {
+        pthread_mutex_lock(&N48NS.mu);
+        int k = n48ns_next(&N48NS.l, after);
+        if (k < 0) { if (!again) N48NS.running = NO; pthread_mutex_unlock(&N48NS.mu); break; }
+        const n48ns_ent e = N48NS.l.e[k];
+        pthread_mutex_unlock(&N48NS.mu);
+        after = e.seq;
+        const int inst = n48s_m6_inst_now(e.sid);   // a registry read: no lock of ours held
+        N48Texture *t = nil; N48CommandQueue *q = nil; int d = N48NS_WAIT;
+        pthread_mutex_lock(&N48NS.mu);
+        if (N48NS.l.e[k].valid && N48NS.l.e[k].seq == e.seq) {   // not replaced by a newer frame of the surface meanwhile
+            d = n48ns_decide(&N48NS.l, k, n48cu_inst_ok(inst) ? inst : -1, n48cu_inst_ok(inst) ? atomic_load(&n48ns_taken[inst]) : 0, n48_now());
+            if (d != N48NS_WAIT) { t = n48ns_tex[k]; q = n48ns_q[k]; n48ns_tex[k] = nil; n48ns_q[k] = nil; }
+        }
+        const uint64_t shown = N48NS.l.shown;
+        pthread_mutex_unlock(&N48NS.mu);
+        if (d == N48NS_WAIT) again = YES;
+        else if (d == N48NS_SHOW) {
+            n48cu_b_note_f(inst, t, e.mask, q, YES);
+            if (shown <= 32) N48LOG("Metal 300: the frame in the new display surface %u belongs to instance %d: shown %llu us after it was drawn", e.sid, inst, (unsigned long long)((n48_now() - e.t) / 1000));
+        }
+    }
+    if (again) { const uint64_t p = n48ns_pause(pause); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)p), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ n48ns_b_run(p); }); }
+}
+void n48ns_b_lost(N48Texture *t, uint32_t mask, N48CommandQueue *q) {
+    if (!t || !q) return;
+    const uint64_t now = n48_now(), seq = atomic_fetch_add(&N48S.seq, 1) + 1;
+    N48Texture *ot = nil; N48CommandQueue *oq = nil; BOOL start = NO;
+    pthread_mutex_lock(&N48NS.mu);
+    const int k = n48ns_note(&N48NS.l, [t n48DispSid], mask, seq, now);
+    if (k >= 0) { ot = n48ns_tex[k]; oq = n48ns_q[k]; n48ns_tex[k] = t; n48ns_q[k] = q; if (!N48NS.running) { N48NS.running = YES; start = YES; } }
+    pthread_mutex_unlock(&N48NS.mu);
+    (void)ot; (void)oq;   // released outside the lock
+    if (start) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48NS_FIRST_NS), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ n48ns_b_run(N48NS_FIRST_NS); });
+}
 // A frame of `inst` that is not a catch-up took a slot.
 void n48cu_b_taken(int inst) {
     if (!n48cu_inst_ok(inst)) return;
+    atomic_store(&n48ns_taken[inst], atomic_load(&N48S.seq));
     N48Texture *t = nil; N48CommandQueue *q = nil;
     pthread_mutex_lock(&N48CU.mu);
     if (N48CU.c.pend[inst].valid) { n48cu_taken(&N48CU.c, inst); t = n48cu_tex[inst]; q = n48cu_q[inst]; n48cu_tex[inst] = nil; n48cu_q[inst] = nil; }

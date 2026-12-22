@@ -324,6 +324,22 @@ inline bool fb4_row_ok(const N48DispSnap *s, const N48DispMode4 *m) {
     if (m->w > 7680u || m->h > 4320u || m->refresh1616 < (10u << 16) || m->refresh1616 > (500u << 16)) return false;
     return (uint64_t)m->pitchBytes * m->h <= kFb4DrawCap;
 }
+inline bool fb4_aux30(const N48DispSnap &snap, const N48DispMode4 *m) {
+        if (!m || (m->flags & N48_DM4_VRR) || snap.edidLen < 128) return false;
+        // 4K DSC HDR twins must offer the same depth index as the SDR drawing mode.
+        const bool hdr = (m->flags & N48_DM4_HDR) != 0;
+        if (hdr != ((m->id & N48_DM4_HDR_ID) != 0)) return false;
+        if (hdr && (m->flags & 0x20u)) return false;
+        if (m->flags & 0x20u) return m->pixHz && m->pixHz<=576000000ull;
+        const unsigned bits=(snap.edid[20]>>4)&7;
+        if (snap.edid[19]<4 || !(snap.edid[20]&128) || bits<3 || bits>6) return false;
+        const uint32_t hz = (m->refresh1616+32768u)>>16;
+        // The snapshot describes the physical raster. Mode rows carry the drawing
+        // dimensions, including scaled HiDPI surfaces larger than the 4K raster.
+        const uint32_t base=m->id & 0xffu;
+        const bool dsc=(base==0xe0 && hz==120) || (base==0xe1 && hz==144) || (base==0xe2 && hz==160);
+        return snap.w==3840 && snap.h==2160 && dsc;
+}
 struct Fb4List { uint32_t n; N48DispMode4 m[N48_DISP_MODES4_MAX]; };
 inline void fb4_single(const N48DispSnap *s, Fb4List *l) {
     l->n = 1u;

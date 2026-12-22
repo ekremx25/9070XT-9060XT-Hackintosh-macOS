@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include "../src/dcn/navi48_s3_third_pure.h"
 #include "n48_s3_arm_pure.h"
 #include "smu_early_dal.h"
 #include "source_text.h"
@@ -116,6 +117,28 @@ int main() {
     expect(will_not_sleep(1u, false) == NotSleep::Reopen, "phase 1, no wake yet: the sleep was called off after the save: reopen");
     expect(will_not_sleep(1u, true) == NotSleep::Resume, "phase 1 after HasPoweredOn (dark wake, re-sleep vetoed): resume, do not reopen");
     for (uint32_t ph : { 0u, 2u, 3u, 9u }) for (int on = 0; on < 2; on++) expect(will_not_sleep(ph, on != 0) == NotSleep::Nothing, "other phases: nothing");
+    for (unsigned i = 0; i < 4; ++i) {
+        expect(third_template(false, i) == (i < 3 ? 8 + 2 * i : 0), "third display on PHY D: pclk-otg2-on, phyd-enable, digd-setup");
+        expect(third_template(true, i) == (i < 3 ? 21 + i : 0), "third display on PHY C: pclk-otg2c-on, phyc2-enable, digc2-setup");
+    }
+    {
+        n48s3third::Word w[n48s3third::kMax]; const uint32_t n = n48s3third::words(w);
+        auto has = [&](uint32_t a, uint32_t v) { for (uint32_t i = 0; i < n; ++i) if (w[i].abs == a) return w[i].val == v; return false; };
+        expect(n > 10u && n < n48s3third::kMax, "pipe 2's idle words fit");
+        for (const auto &r : { n48s3third::Word { 0x3c74u, ~0u, 0x100u }, { 0x3cbau, ~0u, 0x1a4u }, { 0x3cbcu, ~0u, 0x1a4u }, { 0x3cc1u, ~0u, 0x200u }, { 0x3cc2u, ~0u, 0xd249u }, { 0x3cc5u, ~0u, 0x20u }, { 0x3cc6u, ~0u, 0xd24u } })
+            expect(has(r.abs, r.val), "a word the wake of 22 Dec 2026 lost");
+        expect(has(n48s3third::kCmControl, 1u), "the colour bypass bit, as on pipe 1");
+        for (uint32_t i = 0; i < n; ++i) expect(n48s3third::own_block(w[i].abs) && w[i].abs != 0x3c6cu && w[i].abs != 0x3c6du && w[i].abs != 0x3c82u && w[i].abs != 0x3c83u && !n48s3third::vm(w[i].abs), "pipe 2's private blocks only, never its clock, blank, address or translation");
+    }
+    expect(third_sink(true, true, true, 0, 3000) == ThirdSink::Go && third_sink(true, true, true, 3000, 3000) == ThirdSink::Go, "the boot's monitor answers: lit");
+    expect(third_sink(true, true, false, 0, 3000) == ThirdSink::GiveUp, "another monitor: not lit");
+    expect(third_sink(false, false, false, 0, 3000) == ThirdSink::Wait && third_sink(true, false, false, 2900, 3000) == ThirdSink::Wait, "still waking: asked again");
+    expect(third_sink(false, false, false, 3000, 3000) == ThirdSink::GiveUp && third_sink(true, false, false, 3000, 3000) == ThirdSink::GiveUp, "bounded");
+    {
+        const std::string r = n48test::read_file("src/s3_resume.inc");
+        const size_t two = r.find("n48dcn::s3SecondRelight("), three = r.find("n48dcn::s3ThirdRelight("), open = r.find("n48dcn::scanS3Hold(false);", two);
+        expect(two != std::string::npos && two < three && three < open, "the third display after the second, before the scan watchdogs run");
+    }
     {   // wiring
         const std::string s = n48test::read_file("src/s3_resume.inc");
         expect(!s.empty(), "s3_resume.inc is readable (run from kernel/navi48-bringup)");

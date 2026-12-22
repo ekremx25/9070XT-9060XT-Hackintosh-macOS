@@ -28,6 +28,9 @@ enum {
 };
 
 struct n48_av1_info {
+    /* Borrowed from the current sample, never retained across calls. */
+    const uint8_t *hdr10plus;
+    size_t hdr10plus_len;
     uint32_t width, height;               /* frame size (UpscaledWidth x FrameHeight) */
     uint32_t render_width, render_height;
     uint32_t slot;                        /* session slot written (DECODE) / holding the picture to show (SHOW) */

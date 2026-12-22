@@ -1,4 +1,10 @@
 // navi48_dcn_scanx.inc — part of navi48_dcn.cpp: the scan owner of the further pipes (sx_*, scanX*), the HDMI buffers, lease and prehold, and the engine freeze (sxEngine*).
+bool auxTenRow(uint32_t mode,uint64_t pixHz) {
+    if (!pixHz || pixHz>720000000ull) return false;
+    const uint32_t pix=(uint32_t)((pixHz+999)/1000);
+    if(dp2e::gHdmiLive) return (mode&255u)!=1 && dp2e::hdmiTen(pix);
+    return dp2e::gLinkLive && n48depth::dp(dp2e::gEdid,dp2e::gEdidLen) && n48depth::fits(pix,dp2e::gLinkKhz);
+}
 namespace {
 IOLock *sx_lock(uint32_t inst) {
 	if (inst != 1u && inst != 2u) return nullptr;
@@ -16,7 +22,47 @@ void sx_watchdog(void *arg, wait_result_t);
 volatile uint32_t gSxEngineHold = 0;
 struct SXEnv {
 	const n48scanx::XDesc &d;
-	explicit SXEnv(const n48scanx::XDesc &dd) : d(dd) {}
+	bool ten_capable() {
+        if (d.inst!=1 || d.otgInst!=1 || !gDcn.armed || !gDcn.dev || (d.paired && d.pInst!=3) ||
+            __atomic_load_n(&gSxEngineHold,__ATOMIC_ACQUIRE)) return false;
+        if (d.paired) return d.w==3840 && d.h==2160;
+        if (dp2e::gHdmiLive)
+            return dp2e::gHdmiMode==n48dp2hr::kHdmiMode && (rd(dp2e::hr().hdmiControl)&0x31000000u)==0x11000000u;
+        if (!dp2e::gLinkLive) return false;
+        const auto &r=dp2e::R;
+        return n48maindepth::stream_bpc(dp2e::rd(dp2e::abs2(r.kPixelFormat)),dp2e::rd(dp2e::abs2(r.kMsaColorimetry)))==10;
+    }
+    // Called with the instance lock and, for ODM, the group update lock.
+    bool plane_depth(bool ten) {
+        if (d.inst!=1 || d.otgInst!=1 || (d.paired && d.pInst!=3)) return !ten;
+        if (ten && !ten_capable()) return false;
+        const uint32_t target=ten?10u:8u, count=d.paired?4u:2u;
+        const uint32_t reg[]={gDcn.seg[2]+0xccfu+0x16bu,d.regSurfConfig,
+                              gDcn.seg[2]+0xccfu+3u*0x16bu,d.pSurfConfig};
+        uint32_t old[4]={}, next[4]={}; bool dirty=false;
+        for(uint32_t i=0;i<count;++i) {
+            old[i]=rd(reg[i]);
+            const uint32_t f=old[i]&127u;
+            if (f!=8u && f!=10u) return false;
+            next[i]=(old[i]&~127u)|target;
+            if(old[i]==next[i]) continue;
+            if(!dcn41_allow_write(&gDcn.allow,reg[i],next[i],"scanfmt") ||
+               !dcn41_allow_write(&gDcn.allow,reg[i],old[i],"scanfmt")) return false;
+            dirty=true;
+        }
+        if (!dirty) return true;
+        if (!d.paired && dcn41_otg_lock(&gDcn.d,1)!=DCN41_OK) return false;
+        for(uint32_t i=0;i<count;++i) if(old[i]!=next[i]) amdgpu::WREG32(*gDcn.dev,reg[i],next[i]);
+        bool ok=true;
+        for(uint32_t i=0;i<count;++i) if((rd(reg[i])&127u)!=target) ok=false;
+        if(!ok) for(uint32_t i=0;i<count;++i) if(old[i]!=next[i]) amdgpu::WREG32(*gDcn.dev,reg[i],old[i]);
+        if(!d.paired && dcn41_otg_unlock(&gDcn.d,1)!=DCN41_OK) return false;
+        static uint32_t logs=0;   // a format change per frame filled the log (18878 lines in one boot)
+        if(!ok || logs<24u || !(logs&1023u)) N48LOG("aux scanout: %u bpc, %u pipes, readback %u (change %u)",target,count/2,(unsigned)ok,logs+1u);
+        ++logs;
+        return ok;
+    }
+    explicit SXEnv(const n48scanx::XDesc &dd) : d(dd) {}
     void observe(n48scanx::ScanX&x,n48scanx::Observation event){
         if(event==n48scanx::Observation::Prepared){
             x.observationScope={reinterpret_cast<uintptr_t>(gDcn.dev),__atomic_load_n(&gDcn.dev->smuMetrics.generation,__ATOMIC_ACQUIRE)};
@@ -460,7 +506,15 @@ uint32_t scanXPresent(uint32_t inst, uint64_t slotId, uint64_t flags, uint64_t o
 	n48hdmilease::Admission hdmiAdmission(gHdmiLease, inst == 2u, true);
 	if (!hdmiAdmission) return n48scan::kBusy;
 	SXEnv env(*d);
-	firstFaultSample(n48firstfault::BeforePresent,inst,slotId,0,0);
+	if (inst==1u && flags==0x200ull && slotId==0 && out) {
+        if (env.gate()!=0) return n48scan::kBusy;
+        env.lock();
+        out[0]=(gSX[1].acquired && !gSX[1].restoring && env.ten_capable())?10:8;
+        out[1]=out[2]=0;
+        env.unlock();
+        return 0;
+    }
+    firstFaultSample(n48firstfault::BeforePresent,inst,slotId,0,0);
 	const uint32_t rc=n48scanx::present(env, *d, gSX[inst], slotId, flags, out);
 	if (rc == 0u && d->otgInst == 1u) vrr_frame(1u);   // The second DisplayPort display's variable range
 	firstFaultSample(n48firstfault::AfterPresent,inst,slotId,rc==0?out[0]:0,rc);
@@ -569,6 +623,9 @@ static void sxFreezeWatch(void *, wait_result_t) {
 // Right before a take-back: the frame the bundle shows now -> A. Nothing happens when the plane is not the bundle's or does not show one of its slots.
 static void sxEngineFreeze(const char *when) {
 	if (!sxFreezeOn() || !gSXLock[1]) return;
+	if (__atomic_load_n(&gDpBootRound, __ATOMIC_ACQUIRE) && dp2HdrWanted()) {      // d29: the login screen's frame is HDR10, the round runs without the HDR packet: A stays black
+		N48LOG("DP2 engine producer: frame for the %s: not copied (an HDR frame, the packet is off until the link is live): black", when); return;
+	}
 	const n48scanx::XDesc d = gSXDescA;
 	SXEnv env(d);
 	uint64_t prog = 0, early = 0, A = 0, src = 0; bool pend = true;
@@ -582,8 +639,12 @@ static void sxEngineFreeze(const char *when) {
 	    n48scanx::read_plane(env, d, &prog, &early, &pend))
 		for (uint32_t i = 0; i < n48scan::kMaxSlots; ++i)
 			if (x.tbl.s[i].used && x.tbl.s[i].mc == prog && x.tbl.s[i].bytes >= kSxFreezeBytes) src = prog;
-	if (src != 0u && A != 0u && A != src) ok = navi48_dp2_freeze_copy(src, A, t0 + 200000000ull, &r);
+	// d32: the 4K draws 10-bit frames in SDR too (d26), and the engine scans A as ARGB8888: such a frame would show wrong colours through the whole round
+	// (the login screen's 60 -> 160 Hz, every later rate change). It is not copied: A stays black.
+	const bool ten = src != 0u && (env.rd(d.regSurfConfig) & 0x7fu) != 8u;
+	if (src != 0u && A != 0u && A != src && !ten) ok = navi48_dp2_freeze_copy(src, A, t0 + 200000000ull, &r);
 	IOLockUnlock(gSXLock[1]);
+	if (ten) { N48LOG("DP2 engine producer: frame for the %s: not copied (a 10-bit frame, the round scans 8-bit): black", when); return; }
 	N48LOG("DP2 engine producer: frame for the %s: plane %#llx (pending %u) -> A %#llx: %s (status %u attempted %u completed %u, %llu us)", when,
 	       (unsigned long long)prog, pend ? 1u : 0u, (unsigned long long)A, ok ? "copied" : src ? "NOT copied (A stays as it is)" : "no slot on the plane (nothing copied)",
 	       (unsigned)r.status, (unsigned)r.attempted, (unsigned)r.completed, (unsigned long long)((::now_ns() - t0) / 1000ull));

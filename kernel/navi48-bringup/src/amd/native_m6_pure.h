@@ -116,6 +116,7 @@ constexpr uint32_t ents_verdict(const EntsIn &x) {
 //   refused (fail closed) for at most ~256 events, never forever.
 constexpr uint32_t kMaxSurf = 16u;
 constexpr uint32_t kEntAmbiguous = 1u;
+constexpr uint32_t kEntRetired = 2u;       // d28 (always together with kEntAmbiguous): a surface its display stopped submitting while that display is in HDR; see retire_idle
 constexpr uint32_t kStaleSubmits = 4u * kMaxSurf;
 constexpr uint32_t kStaleEvents = 256u;
 struct SurfEnt {
@@ -243,6 +244,68 @@ inline bool reset_table(SurfTable &t) {
     t.resets++;
     __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
     return true;
+}
+// d28: HDR on the second display. CoreDisplay composes into a WORKING surface and a final pass encodes it (PQ) into the surface that is submitted. The working surface is a former SDR scanout surface with the SAME ID, so the
+// table still says "this display's" and the bundle showed it un-encoded (log of 21 Dec 2026: every 4K frame in HDR was surface 3, a composite; only 234 / 235 were submitted) = wrong colours. While that display is in HDR an
+// entry its pipe has not submitted for kRetireSubmits of its own submits is RETIRED: ambiguous for every reader (no slot, no present, never tentatively on another display) with no owner, so the next submit of the ID on any
+// pipe makes it that pipe's again (learn_surface's healing rule). HDR off gives the retired entries back at once: in SDR the table is what it was. CoreDisplay cycles through at most 3 or 4 surfaces; 16 is margin.
+constexpr uint32_t kRetireSubmits = 16u;
+inline uint32_t retire_idle(SurfTable &t, uint32_t inst) {              // returns how many entries were retired (the caller republishes)
+    if (!inst_valid(inst) || !acquire_busy(t)) return 0u;
+    uint32_t c = 0u;
+    const uint32_t n = __atomic_load_n(&t.n, __ATOMIC_ACQUIRE), tn = __atomic_load_n(&t.txn[inst], __ATOMIC_RELAXED);
+    for (uint32_t i = 0; i < n && i < kMaxSurf; ++i) {
+        SurfEnt &e = t.e[i];
+        if (e.id == 0u || e.inst != inst || e.flags != 0u || (uint32_t)(tn - e.tx[inst]) < kRetireSubmits) continue;
+        __atomic_store_n(&e.mask, 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&e.flags, kEntAmbiguous | kEntRetired, __ATOMIC_RELEASE);
+        ++c;
+    }
+    __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
+    return c;
+}
+inline uint32_t unretire(SurfTable &t, uint32_t inst) {                 // HDR off: the retired entries are this display's again
+    uint32_t tries = 0u, c = 0u;
+    if (!inst_valid(inst)) return 0u;
+    while (!acquire_busy(t)) { if (++tries > (1u << 16)) return 0u; }
+    const uint32_t n = __atomic_load_n(&t.n, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n && i < kMaxSurf; ++i) {
+        SurfEnt &e = t.e[i];
+        if (e.id == 0u || e.inst != inst || (e.flags & kEntRetired) == 0u) continue;
+        __atomic_store_n(&e.mask, ent_bit(inst), __ATOMIC_RELAXED);
+        __atomic_store_n(&e.flags, 0u, __ATOMIC_RELEASE);
+        ++c;
+    }
+    __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
+    return c;
+}
+// FORGET one ID. macOS makes its display surfaces again after a system sleep (and at a size change), and hands the IDs of the freed ones out afresh: the same
+// number may then belong to ANOTHER display. The rules above notice that only from the display transactions, that is after the frame was routed by the old entry,
+// and with three displays reallocating at once the old owner is not stale yet: the ID turned AMBIGUOUS and its frames were shown nowhere (22 Dec 2026: IDs 2, 8,
+// 10 and 12 of 16). The bundle knows better: it marks every display surface it meets (a value ON the IOSurface, which lives and dies with it), so an unmarked one
+// is new, and it says so here before its first frame. true = the ID was in the table. The hole is filled with the last entry (its old copy lies beyond n).
+inline bool forget_surface(SurfTable &t, uint32_t id) {
+    uint32_t tries = 0u;
+    if (id == 0u) return false;
+    while (!acquire_busy(t)) { if (++tries > (1u << 20)) return false; }
+    const uint32_t n = __atomic_load_n(&t.n, __ATOMIC_ACQUIRE) > kMaxSurf ? kMaxSurf : __atomic_load_n(&t.n, __ATOMIC_ACQUIRE);
+    bool hit = false;
+    for (uint32_t i = 0; i < n && !hit; ++i) {
+        if (__atomic_load_n(&t.e[i].id, __ATOMIC_ACQUIRE) != id) continue;
+        hit = true;
+        SurfEnt &e = t.e[i], &l = t.e[n - 1u];
+        __atomic_store_n(&e.id, 0u, __ATOMIC_RELEASE);                    // as ent_fill: through id 0, the new id last
+        if (i != n - 1u) {
+            __atomic_store_n(&e.inst, l.inst, __ATOMIC_RELAXED); __atomic_store_n(&e.flags, l.flags, __ATOMIC_RELAXED);
+            for (uint32_t k = 0; k < kInstCount; ++k) { __atomic_store_n(&e.tx[k], l.tx[k], __ATOMIC_RELAXED); __atomic_store_n(&e.sq[k], l.sq[k], __ATOMIC_RELAXED); }
+            __atomic_store_n(&e.mask, l.mask, __ATOMIC_RELAXED); __atomic_store_n(&e.seen, l.seen, __ATOMIC_RELAXED);
+            __atomic_store_n(&e.id, l.id, __ATOMIC_RELEASE);
+        }
+        __atomic_store_n(&t.n, n - 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&l.id, 0u, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
+    return hit;
 }
 struct Look { bool found; bool ambiguous; uint32_t inst; };
 // `mid(i, tries)` runs between the field reads and the second read of the id (the host test uses it to play a writer that rewrites the entry at that very instant); the kernel's lookup_surface passes an empty one.
@@ -417,11 +480,18 @@ struct AgdcList {
     // roadmap-4k160 873 (S3c step 3): the monitor A's raster when its pipe was NOT brought up at the table's 1920x1080@60 (aHave; the caller fills it from the display layer before every answer).
     uint32_t aHave;
     n48_agdc_timing aT;
+    uint32_t aDeep;                // d26: the monitor A runs its own 4K raster and the 10-bit desktop is on: its scaler entries list ARGB2101010 too, as the DP's do (they said 8 bit only; its HDR frames arrived as BGRA8 on 21 Dec 2026)
 };
+// d27: WHERE the endpoint dword of a 0x921 call is. The 0x711 reply (0x196c bytes) is one shared buffer, so its dword is found in the reply buffer; the 0x921 struct (0xb0 bytes) travels inline, with an input
+// buffer of its own, and the reply buffer reads 0 there: the log of 21 Dec 2026 has only endpoint 0 for BOTH displays' link calls, so the 4K was told the main display's 1920x1080 and its HDR frames were made
+// that small. The input's dword is used only when it names the monitor A while that runs its own raster; every other call keeps the reply buffer's dword and so its old answer.
+constexpr uint32_t agdc_link_ep(uint32_t outEp, bool haveIn, uint32_t inEp, const uint32_t *listInst, uint32_t nfb, bool aHave) {
+    return (haveIn && aHave && nfb > 1u && inEp < nfb && agdc_instance(listInst, nfb, inEp) == kInstMonA) ? inEp : outEp;
+}
 constexpr uint32_t agdc_ep_bit(uint32_t ep) { return ep < 31u ? (1u << ep) : (1u << 31); }
 // true = answered here (*kr is the IOReturn: 0 or kIOReturnBadArgument); false = the DP's endpoint (or a command this list does not own): the caller runs 0.0.658's code unchanged.
 // The endpoint dword is read from out+0 BEFORE any fill zeroes the buffer (IOPresentment calls with in == out).
-inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uint64_t pci, uint32_t *kr) {
+inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uint64_t pci, uint32_t *kr, bool haveIn = false, uint32_t inEp = 0u) {
     if (g.nfb <= 1u || g.nfb > kInstCount || !out || !kr) return false;
     if (cmd == N48_AGDC_CMD_GPU_CAPABILITY) {
         g.lastNfb = g.nfb;
@@ -430,7 +500,8 @@ inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uin
     }
     if (cmd != N48_AGDC_CMD_LINK_CONFIG && cmd != N48_AGDC_CMD_PIPELINE_CAPS) return false;
     if (len < 4u) return false;
-    const uint32_t ep = n48_agdc_rd32(out, 0u);
+    const uint32_t outEp = n48_agdc_rd32(out, 0u);
+    const uint32_t ep = cmd == N48_AGDC_CMD_LINK_CONFIG ? agdc_link_ep(outEp, haveIn, inEp, g.inst, g.nfb, g.aHave != 0u) : outEp;
     g.lastEp = ep;
     if (!agdc_ep_in_range(ep, g.nfb)) { g.nOor++; g.lastOor = ep; }       // An endpoint the 0x980 list does not have: the DP answers it (position 0), and it is counted
     const uint32_t inst = agdc_instance(g.inst, g.nfb, ep);
@@ -448,9 +519,19 @@ inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uin
         g.n711++;
         const bool ok = n48disp_geom_for_index(index_of_inst(inst), &geo) != 0;
         if (ok && inst == kInstMonA && g.aHave) { geo.w = g.aT.w; geo.h = g.aT.h; }      // 873
-        *kr = (ok && !n48_agdc_fill_pipeline_caps(out, len, geo.w, geo.h)) ? 0u : 0xe00002c2u;
+        const uint32_t fmt = (inst == kInstMonA && g.aHave && g.aDeep) ? N48_AGDC_FMT_10BPC : N48_AGDC_FMT_8BPC;      // d26
+        *kr = (ok && !n48_agdc_fill_pipeline_caps_fmt(out, len, geo.w, geo.h, fmt)) ? 0u : 0xe00002c2u;
     }
     return true;
+}
+
+// d26 (log only): what a finished 0x921 / 0x711-scaler reply says, read back from its bytes. false = another reply (nothing to say).
+struct AgdcSaid { uint32_t w, h, formats; };
+inline bool agdc_said(uint32_t cmd, uint32_t capType, const uint8_t *out, size_t len, AgdcSaid *a) {
+    if (!out || !a) return false;
+    if (cmd == N48_AGDC_CMD_LINK_CONFIG && len >= 0x58u) { *a = AgdcSaid { n48_agdc_rd32(out, 0x44u), n48_agdc_rd32(out, 0x54u), 0u }; return true; }
+    if (cmd == N48_AGDC_CMD_PIPELINE_CAPS && capType == N48_AGDC_SCALER_TYPE && len >= 0x44u) { *a = AgdcSaid { n48_agdc_rd32(out, 0x30u), n48_agdc_rd32(out, 0x34u), n48_agdc_rd32(out, 0x40u) }; return true; }
+    return false;
 }
 
 // ---- 0.0.660 (queue 290 S2): the table property is published by ONE publisher at a time, and the LAST publish carries the newest table ---------------------------------------------------------------------------

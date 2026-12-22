@@ -1,4 +1,5 @@
 // Host unit tests for event-driven dpWantTick re-arm rules (Navi48DpWant.h & dcn/navi48_dp4k_pure.h).
+#include "../src/dcn/navi48_ws_close_clean_pure.h"
 #include <cstdio>
 #include <cstdint>
 #include "Navi48DpWant.h"
@@ -71,6 +72,22 @@ int main() {
 		CHECK(ws_close_should_zero_scanout(true, false, true));   // Actual shutdown -> zero once
 		CHECK(!ws_close_should_zero_scanout(true, true, true));   // Already blanked -> idempotent
 		CHECK(!ws_close_should_zero_scanout(false, false, true)); // Non-WS app close -> NO zero
+	}
+
+	// 7. The console surfaces made black when WindowServer goes away.
+	{
+		using namespace n48wsclean;
+		const uint64_t base = 0x8000000000ull, win = 1ull << 30;
+		CHECK(range_ok(base, 33177600ull, base, win));                      // the 4K boot console at the start of VRAM
+		CHECK(range_ok(base + win - 8ull, 8ull, base, win));
+		CHECK(!range_ok(base + win - 8ull, 16ull, base, win));              // past the window
+		CHECK(!range_ok(base - 8ull, 8ull, base, win));                     // before VRAM
+		CHECK(!range_ok(base + win * 4ull, 8ull, base, win));
+		CHECK(!range_ok(0ull, 8ull, 0ull, win) && !range_ok(base, 0ull, base, win));
+		CHECK(!range_ok(base + 8ull, ~0ull, base, win));                    // no wrap
+		CHECK(repeat_ok(false, false, false));
+		CHECK(!repeat_ok(true, false, false) && !repeat_ok(false, true, false) && !repeat_ok(false, false, true));
+		for (uint32_t i = 1; i < kRepeats; ++i) CHECK(kRepeatAtMs[i] > kRepeatAtMs[i - 1]);
 	}
 
 	std::printf("dp_want_tick_test: %d checks, %d failed\n", gChecks, gFails);

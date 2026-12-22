@@ -99,3 +99,92 @@ static uint32_t s3MixedRelight(amdgpu::BringupContext *ctx,char *note,size_t cap
     IODelete(report,Navi48Dp2Report,1);
     return ok&&same?result(0,"restored"):result(8,"restore incomplete");
 }
+
+// Three displays: the HDMI monitor on pipe 2 beside two DisplayPort links. The routes above know one HDMI output beside ONE DisplayPort
+// display, so after a sleep this monitor stayed without a signal (RX 9070 XT, 22 Dec 2026). Lit again by the boot's own steps, after the
+// second display, on the plane pair it holds since the boot. The firmware commands go through the sender the boot used for them.
+static const n48dp2h::Route *s3Third=nullptr;
+static uint8_t s3ThirdEdid[256];
+static uint32_t s3ThirdLen;
+constexpr unsigned kS3ThirdWaitMs=3000u;
+void s3RememberThird(){
+    const auto &route=::n48d2_monb_on_c?n48dp2h::kRouteC:n48dp2h::kRouteD;
+    uint32_t len=0;
+    if(!gDcn.armed || !amdgpu::n1c_d2_pinned(N48D2_INST_MONB) || gD2Pl[d2i(N48D2_INST_MONB)].stage!=N48D2_PL_HELD)return;
+    if(hdmiEdidReadNow(s3ThirdEdid,&len,route.ddcLine)!=N48DR_OK || len<128 || len>sizeof s3ThirdEdid){
+        N48LOG("s3resume: third display: EDID not read at boot, it will not be lit after a sleep");return;
+    }
+    s3ThirdLen=len;s3Third=&route;
+    N48LOG("s3resume: third display (HDMI %s) will be lit again after a sleep",route.name);
+}
+// Pipe 2's idle words back (navi48_s3_third_pure.h). false = a word did not take: the plane is not tried.
+static bool s3ThirdIdle(){
+    auto *w=static_cast<n48s3third::Word*>(IOMalloc(sizeof(n48s3third::Word)*n48s3third::kMax));
+    if(!w)return false;
+    const uint32_t n=n48s3third::words(w);
+    uint32_t wrote=0,bad=0;
+    for(uint32_t i=0;i<n;++i){
+        const uint32_t v=dp2e::cold::R32(w[i].abs);
+        if((v&w[i].mask)==w[i].val)continue;
+        if(v!=0xffffffffu)dp2e::cold::W32(w[i].abs,(v&~w[i].mask)|w[i].val);
+        ++wrote;
+        const uint32_t now=dp2e::cold::R32(w[i].abs);
+        if(now==0xffffffffu || (now&w[i].mask)!=w[i].val)++bad;
+        N48LOG("s3resume: third display: idle word 0x%x: 0x%08x -> 0x%08x (wanted 0x%08x under 0x%08x)",w[i].abs,v,now,w[i].val,w[i].mask);
+    }
+    IOFree(w,sizeof(n48s3third::Word)*n48s3third::kMax);
+    N48LOG("s3resume: third display: %u idle words of pipe 2, %u written back, %u did not take",n,wrote,bad);
+    return n!=0u && bad==0u;
+}
+bool s3ThirdReady(){return s3Third!=nullptr;}
+uint32_t s3ThirdRelight(amdgpu::BringupContext *ctx,char *note,size_t cap){
+    using namespace dp2e;
+    using n48s3arm::ThirdSink;
+    const uint64_t t0=::now_ns();
+    unsigned waited=0;
+    auto result=[&](uint32_t rc,const char *step,unsigned st){
+        if(note&&cap)snprintf(note,cap,"%s: %s (status %u), monitor awake after %u ms, %llu ms in all",rc?"NOT lit":"LIT",step,st,waited,(unsigned long long)((::now_ns()-t0)/1000000ull));
+        N48LOG("s3resume: third display: %s",note?note:step);return rc;
+    };
+    constexpr uint32_t inst=N48D2_INST_MONB;
+    auto &pl=gD2Pl[d2i(inst)];
+    if(!s3Third || !ctx || !amdgpu::n1c_d2_pinned(inst) || pl.stage!=N48D2_PL_HELD || !pl.mc[0] || !pl.mc[1] || pl.mc[0]==pl.mc[1])return result(6,"no held plane",pl.stage);
+    for(;;){
+        uint8_t edid[256]={};uint32_t len=0;
+        const bool plugged=n48dp2h::hpd_high(rd(abs2(n48port::kHpdY)),*s3Third);
+        const bool got=plugged && hdmiEdidReadNow(edid,&len,s3Third->ddcLine)==N48DR_OK && len>=128 && len<=sizeof edid;
+        const auto v=n48s3arm::third_sink(plugged,got,got&&len==s3ThirdLen&&!memcmp(edid,s3ThirdEdid,len),waited,kS3ThirdWaitMs);
+        if(v==ThirdSink::Go)break;
+        if(v==ThirdSink::GiveUp)return result(7,!plugged?"hot-plug pin low":!got?"no EDID":"another monitor",len);
+        IOSleep(100);waited+=100;
+    }
+    auto *report=IONew(Navi48Dp2Report,1);
+    if(!report)return result(4,"no memory",0);
+    const uint64_t a=pl.mc[0],b=pl.mc[1];
+    uint64_t words[13]={};
+    const char *step="";unsigned st=0;
+    auto command=[&](unsigned i,const char *name){      // busy = nothing was sent yet: asked again; any other answer ends it
+        step=name;
+        for(unsigned t=0;t<10u;++t){
+            const uint32_t bad=dp2ThirdTemplate(n48s3arm::third_template(::n48d2_monb_on_c!=0u,i),report,ctx);
+            st=bad?99u:report->rc;
+            if(st!=N48DP2_BUSY)break;
+            IOSleep(100);
+        }
+        return st==N48DP2_OK;
+    };
+    auto stage=[&](uint32_t op,const char *name){step=name;st=disp2((uint64_t(inst)<<8)|op,words,13,ctx);return st==N48D2_OK;};
+    auto idle=[&](){step="idle words";st=0;return s3ThirdIdle();};
+    __atomic_store_n(&s3HdmiOwner,reinterpret_cast<uintptr_t>(current_thread()),__ATOMIC_RELEASE);
+    __atomic_store_n(&gD2S3Relight,inst,__ATOMIC_RELEASE);
+    __atomic_store_n(&pl.stage,(uint32_t)N48D2_PL_NONE,__ATOMIC_RELEASE);
+    const bool ok=command(0,"pixel clock") && stage(N48D2_OP_TIMING,"timing") && command(1,"PHY") && command(2,"stream setup") &&
+                  stage(N48D2_OP_CONNECT,"connect") && idle() && stage(N48D2_OP_PLANE,"plane") && stage(N48D2_OP_SHOW,"show");
+    const bool same=pl.mc[0]==a&&pl.mc[1]==b;
+    pl.mc[0]=a;pl.mc[1]=b;pl.cur=0;
+    __atomic_store_n(&pl.stage,(uint32_t)N48D2_PL_HELD,__ATOMIC_RELEASE);
+    __atomic_store_n(&gD2S3Relight,0u,__ATOMIC_RELEASE);
+    __atomic_store_n(&s3HdmiOwner,uintptr_t(0),__ATOMIC_RELEASE);
+    IODelete(report,Navi48Dp2Report,1);
+    return ok&&same?result(0,"restored",0):result(8,ok?"buffers changed":step,st);
+}

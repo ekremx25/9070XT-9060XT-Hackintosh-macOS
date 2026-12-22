@@ -83,7 +83,7 @@ fixture() {   # $1 case name; sets case_dir root efi rel sv P G REAL V VREAL NB
 
 run() {   # n48-install-root.sh <args> in fake mode; output appended to $case_dir/out
   N48_ROOT="$root" N48_FAKE=1 N48_CARD="$test_card" N48_SIGN_TOOL="$STUB" N48_SYSVOL="$SYSVOL" N48_AUTHROOT="$AUTH" \
-    N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
+    N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_SYSTEM_VIDEO=1 N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
 }
 boot_guard() {
   N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DATA="$root/$SD" N48G_DIR="$NB" \
@@ -114,6 +114,19 @@ printf 'guard state\n' > "$NB/state"; printf 'Chess\nMaps\nMyApp\n' > "$root/usr
 printf 0 > "$nv/navi48-gva"                            # the user turned hardware video off (the card's default is 1)
 printf '45:30,90:80' > "$nv/navi48-fan-curve"          # an RDNA4 Settings choice
 upd installed; expect_eq "$(cat "$case_dir/upd")" "installed 237" "installed says the Metal version"
+ok
+
+# ---------- 1b. (0.10.6) an install from before: Resolution 1920x1080 -> Max once; put back by the user, the next update leaves it ----------
+c="$efi/EFI/OC/config.plist"; cp "$c" "$case_dir/config.keep"; cp "$root/$receipt" "$case_dir/receipt.keep"
+$PB -c "Add :UEFI dict" "$c"; $PB -c "Add :UEFI:Output dict" "$c"; $PB -c "Add :UEFI:Output:Resolution string 1920x1080" "$c"
+upd update-plan "$efi" "$rel" || fail "plan refused"; expect_grep "Resolution: 1920x1080 -> Max" "$case_dir/upd"
+expect_eq "$($PB -c 'Print :UEFI:Output:Resolution' "$c")" 1920x1080 "the plan changes nothing"
+upd update "$efi" "$rel" || fail "update failed"
+expect_eq "$($PB -c 'Print :UEFI:Output:Resolution' "$c")" Max "updated value"
+expect_grep "^config-resolution-before	1920x1080" "$root/$receipt"
+$PB -c "Set :UEFI:Output:Resolution 1920x1080" "$c"
+upd update-plan "$efi" "$rel" || fail "plan refused"; expect_grep "Nothing to update" "$case_dir/upd"
+cp "$case_dir/config.keep" "$c"; cp "$case_dir/receipt.keep" "$root/$receipt"; rm -rf "${root:?}/$ST/update-backup"
 ok
 
 # ---------- 2. nothing new: update-plan and update say so and change nothing ----------

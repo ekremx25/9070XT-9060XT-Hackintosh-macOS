@@ -264,7 +264,7 @@ inline n48d2_out run(E &e, uint32_t op, uint32_t inst = N48D2_INST_MONA, bool dp
         const uint32_t ctl = e.rd(d.otg_control);
         if ((ctl & (N48D2_OTG_MASTER_EN_MASK | N48D2_OTG_CUR_MASTER_EN_MASK)) != (N48D2_OTG_MASTER_EN_MASK | N48D2_OTG_CUR_MASTER_EN_MASK)) { o.pre_abs = d.otg_control; o.pre_val = ctl; o.status = N48D2_NO_TIMING; return o; }
         const uint32_t beClk = e.rd(d.be_clk);
-        if ((beClk & N48D2_BE_MODE_MASK) != N48D2_DVI_MODE || (beClk & N48D2_BE_CLK_EN_MASK) == 0u) { o.pre_abs = d.be_clk; o.pre_val = beClk; o.status = N48D2_NO_PHY; return o; }
+        if ((beClk & N48D2_BE_MODE_MASK) != (inst == N48D2_INST_MONB ? n48d2_monb_mode() : N48D2_DVI_MODE) || (beClk & N48D2_BE_CLK_EN_MASK) == 0u) { o.pre_abs = d.be_clk; o.pre_val = beClk; o.status = N48D2_NO_PHY; return o; }
         const uint32_t beEn = e.rd(d.be_en);
         if ((beEn & N48D2_BE_ENABLE_MASK) == 0u) { o.pre_abs = d.be_en; o.pre_val = beEn; o.status = N48D2_NO_PHY; return o; }
         const uint32_t feEn = e.rd(d.fe_en);

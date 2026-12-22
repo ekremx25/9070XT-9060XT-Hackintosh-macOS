@@ -2794,9 +2794,19 @@ size_t navi48_nvram_text(const char *name, char *out, size_t cap) { return nb_nv
 
 #include "Navi48AuxOwner.h"
 #include "Navi48DpCoord.h"
+#include "../../navi48-audio/src/Navi48AudioABI.h"
 IOReturn Navi48Bringup::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*p2,void*p3,void*p4){
  const bool aux=fn&&fn->isEqualTo(N48_AUX_OWNER_FUNCTION);
  const bool coord=fn&&fn->isEqualTo(N48_DP_COORD_FUNCTION);
+ if(fn&&fn->isEqualTo(N48_AUDIO_PATH_FUNCTION)){   // the card's own HD Audio function (same slot, our kext) only
+  auto*from=p1?OSDynamicCast(IOService,static_cast<OSObject*>(p1)):nullptr;
+  auto*hda=from&&from->metaCast("Navi48Audio")?OSDynamicCast(IOPCIDevice,from->getProvider()):nullptr;
+  auto*gpu=OSDynamicCast(IOPCIDevice,getProvider());
+  if(wait||p3||p4||!p2||!hda||!gpu||hda->getBusNumber()!=gpu->getBusNumber()||hda->getDeviceNumber()!=gpu->getDeviceNumber())return kIOReturnNotPermitted;
+  auto&m=*static_cast<n48audabi::Message*>(p2);
+  if(isInactive()&&m.op!=n48audabi::OpEnd)return kIOReturnNotReady;
+  return n48dcn::audioPathCall(m);
+ }
  if(!aux&&!coord)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));

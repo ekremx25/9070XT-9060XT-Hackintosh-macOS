@@ -486,10 +486,12 @@ bool stage_exit(Ctx &c) {        // dcn41_dp_stream exit_training: sink out of t
     N48LOG("DP2 training exit: lane status %02x %02x align %02x", st[0], st[1], st[2]);
     return ((st[0] & 0x77) == 0x77 && (st[1] & 0x77) == 0x77 && (st[2] & 1) && st[0] != 255) || stop(c, N48DP2_TRAINING, 2, 0x80000202u, ((uint32_t)st[0] << 16) | ((uint32_t)st[1] << 8) | st[2]);
 }
-bool stage_attributes(Ctx &c) {  // enc401_stream_encoder_dp_set_stream_attribute, RGB 8 bpc, no DSC, no secondary data
+bool stage_attributes(Ctx &c) {
+    const bool ten = n48depth::dp(gEdid,gEdidLen) && (c.plan.lane_count_set&31u)==4u &&
+        n48depth::fits(c.pixKhz,c.plan.link_khz);
     c.r->stage = 11;
-    if (!upd_soft(c, abs2(R.kPixelFormat), 0x00010731u, kPixelFormat8)) return false;                   // encoding type 0, RGB, depth code 1, not compressed
-    if (!upd_soft(c, abs2(R.kMsaColorimetry), 0xff000000u, kMisc0Rgb8) || !wr(c, abs2(R.kMsaMisc), 0u)) return false;
+    if (!upd_soft(c, abs2(R.kPixelFormat), 0x00010731u, ten ? 0x200u : kPixelFormat8)) return false;                   // encoding type 0, RGB, depth code 1, not compressed
+    if (!upd_soft(c, abs2(R.kMsaColorimetry), 0xff000000u, ten ? 0x40000000u : kMisc0Rgb8) || !wr(c, abs2(R.kMsaMisc), 0u)) return false;
     if (!wr(c, abs2(R.kMsa1), c.msa[0]) || !wr(c, abs2(R.kMsa2), c.msa[1]) || !wr(c, abs2(R.kMsa3), c.msa[2]) || !wr(c, abs2(R.kMsa4), c.msa[3])) return false;      // 866: of the mode the pipe runs (= kMsa1Value.. at 60 Hz)
     if (!upd_soft(c, abs2(R.kSteerFifoCntl), 0x00030000u, 0x00020000u)) return false;              // as the firmware's lit stream reads (854: kept nothing before the stream runs)
     return upd_soft(c, abs2(R.kPixelFormatDb), 1u, 1u);
@@ -835,9 +837,11 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
         else if (disp2Held() || dp2e::gHdmiLive) ok = stop(*c, N48DP2_STATE, 248, tpl, dp2e::gHdmiLive);      // the monitor B's plane is held, or the slot's HDMI row owns PHY D / DIG3 / PLL3
         else {
             dcn41_dmub_cmd cmd; dcn41_dmub_cmd_zero(&cmd);
-            cmd.header = t->dw[0]; memcpy(cmd.payload, &t->dw[1], 16);
+            uint32_t dw[5]; memcpy(dw, t->dw, sizeof(dw));
+            if (::n48d2_monb_hdmi) n48dm_tpl_hdmi(dw);      // the same command with encoder mode HDMI
+            cmd.header = dw[0]; memcpy(cmd.payload, &dw[1], 16);
             ok = send(*c, cmd, 249);
-            N48LOG("DP2 engine: template %s (%08x %08x %08x %08x %08x) %s, firmware mode %u", t->name, t->dw[0], t->dw[1], t->dw[2], t->dw[3], t->dw[4], ok ? "sent and consumed" : "NOT sent", c->mode);
+            N48LOG("DP2 engine: template %s (%08x %08x %08x %08x %08x) %s, firmware mode %u", t->name, dw[0], dw[1], dw[2], dw[3], dw[4], ok ? "sent and consumed" : "NOT sent", c->mode);
         }
     }
     else if (op == N48DP2_OP_PROBE) ok = preconditions(*c, false) && stage_pad(*c) && stage_caps(*c);

@@ -19,6 +19,16 @@ IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 	}
 }
 
+// (Navi48FbWake.h) every "will sleep" IOGraphics sends is counted; the same number of "did wake" goes out with the power-on after the sleep.
+IOReturn RDNA4FB::fbWakeEvent(OSObject *self, void *, IOFramebuffer *, IOIndex event, void *info) {
+	if (event == kIOFBNotifyWillSleep && self) n48fbwake::will_sleep(static_cast<RDNA4FB *>(self)->fbWake, info != nullptr);
+	return kIOReturnSuccess;
+}
+void RDNA4FB::fbWakeSend() {
+	const uint32_t n = n48fbwake::did_wake(fbWake, [this](bool info) { (void)deliverFramebufferNotification(kIOFBNotifyDidWake, reinterpret_cast<void *>(static_cast<uintptr_t>(info))); });
+	FBLOG("power: S3 RESUME boot: the display's clients were told the system is awake (%u sleep(s) answered)", n);
+}
+
 IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 	// (S3 resume) in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
 	// no hardware here: the kernel driver saves the card before the sleep and re-creates the display after it (this path's AUX and stream
@@ -29,6 +39,8 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 	// calls back). 0.0.39 looked only at kIOPowerAttribute, AFTER the first call had already met the writer admission below - which is
 	// refused while the kernel driver owns the display (live 160 Hz pair): the request ended there as Busy, no event was reported, and
 	// WindowServer waited in IOFramebuffer::_extEntry again (28 Nov 03:54, watchdog after 120 s). Both forms are answered here now.
+	// A sleep that was called off after the clients heard of it: no request 0 came, so the end of it goes out with this ordinary power-on.
+	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) && s3ResumeBoot && value >= 2 && !s3WasAsleep && n48fbwake::owed(fbWake)) fbWakeSend();
 	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) && s3ResumeBoot && (value == 0 || s3WasAsleep)) {
 		if (value == 0) {
 			if (!s3WasAsleep) handleEvent(kIOFBNotifyWillPowerOff);
@@ -37,6 +49,7 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 		} else if (value >= 2) {
 			s3WasAsleep = false;
 			displayPowerOn = true; displayPowerStreamReg = 0;
+			if (n48fbwake::owed(fbWake)) fbWakeSend();
 			handleEvent(kIOFBNotifyDidPowerOn);
 			FBLOG("power: S3 RESUME boot: power-on after the system sleep: no hardware action here (the kernel driver lit the display); frame buffer marked powered");
 		}

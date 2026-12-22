@@ -75,6 +75,14 @@ spot (`TG0d`) as GPU 1 and the memory (`TG1d`) as GPU 2. Both temperatures come 
 Edge temperature is also available on `TG0P` and `TG0p`. To disable synchronization, set `Enabled` to `false`
 on `SMCNavi48GPU.kext` in OpenCore's `Kernel → Add` and restart. Set it back to `true` to re-enable it.
 
+### Sound over HDMI (optional, 0.10.6)
+
+Off by default. With two DisplayPort monitors and one HDMI monitor on an RX 9070 / 9070 XT, the HDMI monitor can be a sound output in
+macOS (48 kHz, stereo). The folder `HDMI Sound (optional)` on the release DMG has the kext, a script and a README. Copy it to the
+Desktop, run `zsh hdmi-sound.sh on` in it, allow the kext in Privacy & Security if macOS asks, and restart. Off: `zsh hdmi-sound.sh off`.
+The script sets NVRAM `navi48-hdmi3audio=1`, which lights that monitor in HDMI mode instead of DVI mode. Tested with one monitor.
+No sound over DisplayPort yet, and none with one or two displays. On an RX 9060 XT it is experimental and has not been tried.
+
 ### If something goes wrong: switches back to the older behaviour
 
 Each new fix has a switch that turns it off, so you can tell whether it is the cause. Send **RDNA4 Report** (zip) either way.
@@ -97,9 +105,9 @@ Each new fix has a switch that turns it off, so you can tell whether it is the c
 | Last frame instead of black while the 4K second display changes its rate (0.1.4) | boot-arg `navi48-d2freeze=0` |
 | Second display starts black instead of colour bars (0.1.4) | boot-arg `navi48-d2bars=1` |
 
-**A short pink flash is normal.** In a newly opened app (more often with HDR on) a window or part of it can be pink for a moment.
-The first time a shader is needed, it is translated for the card and drawn pink until then; the result is saved in
-`/private/var/tmp/n48m-spv`, so the same app / view is never pink again. It is not a fault and needs no action.
+**A part of a window can be missing for a moment.** The first time an app needs a shader, it is translated for the card, and what it draws
+is left out until then (up to 0.10.5 it was drawn pink). The result is saved in `/private/var/tmp/n48m-spv`, so it does not happen again
+for the same app / view. It is not a fault and needs no action.
 
 > **Türkçe - Ayarlar rehberi:** hepsi isteğe bağlı; sürücü bunlara dokunmadan da çalışır. Komutlar **Terminal**'e yazılır.
 > - **HDR aç / kapat** (RX 9070 / 9070 XT; HDR10 bildiren her DisplayPort monitör: ana ekran ve 0.1.1'den beri ikinci ekran; HDMI'da henüz yok; varsayılan açık):
@@ -127,9 +135,9 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.
 >   Her durumda **RDNA4 Report** (zip) gönderin.
 >
-> **Kısa bir pembe ekran normaldir.** Yeni açılan bir uygulamada (HDR açıkken daha sık) pencere ya da bir kısmı bir an pembe
-> olabilir. Bir shader ilk kez gerektiğinde kart için çevrilir, o sırada pembe çizilir; sonuç `/private/var/tmp/n48m-spv` içine
-> kaydedilir, aynı uygulama / görünüm bir daha pembe olmaz. Hata değildir, bir şey yapmanız gerekmez.
+> **Pencerenin bir kısmı bir an eksik olabilir.** Bir shader ilk kez gerektiğinde kart için çevrilir; hazır olana kadar çizeceği kısım
+> boş kalır (0.10.5'e kadar pembe çiziliyordu). Sonuç `/private/var/tmp/n48m-spv` içine kaydedilir, aynı uygulama / görünümde
+> tekrarlanmaz. Hata değildir, bir şey yapmanız gerekmez.
 
 > **中文 - 设置指南：** 以下全部可选；不做任何更改驱动也能正常工作。命令在 **终端**（应用程序 -> 实用工具）中输入。
 > - **开 / 关 HDR**（RX 9070 / 9070 XT；所有声明 HDR10 的 DisplayPort 显示器：主屏，以及自 0.1.1 起的副屏；HDMI 暂不支持；默认开启）：
@@ -157,8 +165,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` 末尾加一个空格后添加，保存并重启；文件类用 `touch /private/tmp/<名称>`
 >   开启，重新打开应用后生效，重启后自动消失。无论如何请发送 **RDNA4 Report**（zip）。
 >
-> **短暂显示粉色属正常现象。** 新打开的应用（开启 HDR 时更常见）中，窗口或其一部分可能短暂显示为粉色。着色器第一次被使用时
-> 需要为显卡转换，转换完成前显示为粉色；结果保存在 `/private/var/tmp/n48m-spv`，同一应用 / 画面以后不会再变粉。
+> **窗口的一部分可能短暂缺失。** 着色器第一次被使用时需要为显卡转换，转换完成前相应内容不绘制（0.10.5 及更早版本显示为粉色）。
+> 结果保存在 `/private/var/tmp/n48m-spv`，同一应用 / 画面以后不会再出现。
 > 这不是故障，无需任何操作。
 
 ### AV1 hardware decoding (YouTube, Safari, Edge)
@@ -166,10 +174,13 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 Kernel driver 0.1.91 decodes AV1 on the RX 9070 XT's video engine (VCN 5.0): 8-bit and 10-bit, film grain, up to 4096x2304.
 macOS sees it through our VideoToolbox plug-in `Navi48AV1Decoder.bundle` (0.2.1) in `/System/Library/Video/Plug-Ins`, so every
 app that asks VideoToolbox for AV1 gets the card. The same plug-in carries a second decoder for **VP9** (profile 0 / 2, 8- and
-10-bit): Safari decodes VP9 inside its GPU process, where Apple's own VP9 path does not reach our card.
+10-bit): with the plug-in installed macOS prefers it. Without it Safari decodes VP9 on the card too, through Apple's own VP9 decoder and
+our video driver `Navi48VADriver` (measured on 22 Dec 2026, see below).
 
 **Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra.** Since rc7l, drawing and
-H.264 / HEVC need nothing on the system volume; AV1 and VP9 in Safari need `authenticated-root` disabled (see below).
+H.264 / HEVC need nothing on the system volume, and neither does VP9 (22 Dec 2026, RX 9070 XT, macOS 26.7.5, `authenticated-root`
+enabled, no plug-in: YouTube 3840x2160 8-bit VP9 at 30 fps, hardware decoder, no dropped frames, Safari's GPU process 1-2 % CPU).
+Only **AV1** needs `authenticated-root` disabled (see below). 10-bit VP9 was not measured without the plug-in.
 
 Measured on the developers' RX 9070 XT:
 
@@ -188,12 +199,12 @@ installer's SIP setting `03000000`): hard links, the same files, no copy. `/Libr
 `Navi48VADriver.bundle` link there. The installer makes it, the boot guard checks it at every start (`nb/gpubundle-links.sh`);
 off: RDNA4 Settings -> "Safari on the card" or RDNA4 Control -> Video (file `/usr/local/navi48/nb/no-safari-gpu`).
 
-**Requirement for AV1 / VP9: `authenticated-root` disabled.** The plug-in must live in `/System/Library/Video/Plug-Ins` on the
+**AV1 is optional and not recommended for most people: it needs `authenticated-root` disabled.** The plug-in must live in `/System/Library/Video/Plug-Ins` on the
 system volume (macOS loads third-party video decoders only from there), and macOS lets anything be written there only while
-`authenticated-root` is disabled. The installer never changes this setting: it adds the plug-in only when it finds
-`authenticated-root` already disabled (and says so in its plan otherwise). To disable it: in OpenCore add bit `0x800`
-(`CSR_ALLOW_UNAUTHENTICATED_ROOT`) to `csr-active-config` (the installer's `03000000` becomes `03080000`) and restart. Without it
-AV1 videos are decoded in software and Safari decodes VP9 in software; everything else works as before.
+`authenticated-root` is disabled: macOS then no longer checks its own system files at start. The installer never changes this setting
+and since 0.10.6 never adds the plug-in by itself; Macs that already have it keep it and get its updates. How to add it by hand:
+[README-INSTALL](../installer/README-INSTALL.md#optional-av1-hardware-decode-system-volume-not-recommended). Without it
+AV1 videos are decoded in software; VP9, H.264 and HEVC stay on the card, in Safari too.
 
 - **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
 - **Edge / Chrome:** nothing to do, no extension is needed. YouTube picks the format itself and the card decodes both (Edge 158
@@ -214,9 +225,9 @@ Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 de
 > (`Navi48AV1Decoder.bundle` 0.2.1) VP9'u da (profil 0 / 2, 8/10-bit) Safari'nin GPU işleminde kartta çözer. `authenticated-root`
 > kapalıysa **Safari AV1, VP9 (YouTube canlı yayınları dahil) ve H.264 / HEVC'yi hiçbir ek şey gerekmeden kartta çözer.** Ölçümler:
 > YouTube'da (AV1) Safari'nin GPU işlemi ~%100'den %2,6 CPU'ya, WindowServer %30-46'dan %11'e; YouTube canlı yayında (VP9) GPU işlemi
-> %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
-> (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür ve Safari
-> VP9'u yazılımla çözer; Safari'nin çizimi ve H.264 / HEVC rc7l'den beri yine kartta. Edge / Chrome'da eklenti şart değildir: biçimi YouTube seçer (boş profilli Edge 158'de 1080p'ye kadar AV1, 1440p'de VP9), kart ikisini de çözer; önceki sürümlerdeki Tampermonkey betiği artık gerekmez,
+> %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Bu koruma kapalıyken macOS kendi sistem dosyalarını
+> açılışta denetlemez, bu yüzden önerilmez. Kurulum programı ayarı değiştirmez ve 0.10.6'dan beri eklentiyi kendiliğinden kurmaz. Açıksa AV1 işlemcide çözülür ve Safari
+> VP9'u eklenti olmadan da kartta çözer (22 Aralık 2026, RX 9070 XT, macOS 26.7.5: YouTube 4K 8-bit VP9, kaçan kare yok, %1-2 CPU); çizim ve H.264 / HEVC de kartta. Edge / Chrome'da eklenti şart değildir: biçimi YouTube seçer (boş profilli Edge 158'de 1080p'ye kadar AV1, 1440p'de VP9), kart ikisini de çözer; önceki sürümlerdeki Tampermonkey betiği artık gerekmez,
 > isteğe bağlı bir araç olarak durur ([tools/youtube-av1](../tools/youtube-av1/README.md)). YouTube canlı yayınları da kartta çözülür
 > (aynı denemede 1080p'ye kadar AV1, 1440p'de VP9). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
 > 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.

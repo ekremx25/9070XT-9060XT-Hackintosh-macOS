@@ -35,6 +35,13 @@ bool rate_execute(RateRun &x, const n48dp2r::Plan &p, uint32_t stage) {
         const ModeSet::Step &s = p.steps[i].op;
         if (s.op == ModeSet::Op::Delay) { rate_pause(s.arg); if (!rate_alive(x)) return rate_stop(x, stage, 3); continue; }
         const uint32_t a = n48dp2r::address(s);
+        if (s.op==ModeSet::Op::Write && a==abs2(R.kMsa1) && gLinkLive && !gHdmiLive && n48depth::dp(gEdid,gEdidLen)) {
+            const bool ten=n48depth::fits(p.pix_khz,gLinkKhz);
+            const uint32_t fmt=rd(abs2(R.kPixelFormat)), col=rd(abs2(R.kMsaColorimetry));
+            if(fmt==0xffffffffu || col==0xffffffffu) return rate_stop(x,stage,4,a);
+            if(!rate_wr(x,stage,abs2(R.kPixelFormat),(fmt&~0x700u)|(ten?0x200u:0x100u)) ||
+               !rate_wr(x,stage,abs2(R.kMsaColorimetry),(col&~0xe0000000u)|(ten?0x40000000u:0x20000000u))) return false;
+        }
         if (s.op == ModeSet::Op::Write) { if (!rate_wr(x, stage, a, s.value & ~p.steps[i].write_zero)) return false; continue; }
         uint32_t v = rd(a);
         if (v == 0xffffffffu) return rate_stop(x, stage, 4, a, v);

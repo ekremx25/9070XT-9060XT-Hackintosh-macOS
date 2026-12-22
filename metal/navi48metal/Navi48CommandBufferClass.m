@@ -715,6 +715,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             uint32_t pgen = 0;   // The instance-geometry generation of the size gate
             int pinst = 0, ptent = 0;   // bundle 13/15: the instance this frame is PLANNED for (0 = the DP, 1 = the monitor A, 2 = the monitor B) and whether the plan is only tentative (unknown surface: instance 0 only)
             BOOL take = n48s_disp_account(dmask, [dt n48DispSid], dfns, atomic_fetch_add(&N48S.cbno, 1) + 1, dwr, &pinst, &ptent, &pgen);   // native #12 P1/P2/D1: only a presentable frame takes a slot
+            if (!take && ptent == 2 && !_cuIs) n48ns_b_lost(dt, dmask, _nq);   // Metal 300: shown when the kernel has learnt its display
             if (take) n48p274_pace(pinst);   // At most one present per 6 ms per display
             n48df_plan_t pl; pl.slot = -1; pl.inst = 0; pl.tent = 0;
             const n48x_desc_t *const pxd = n48x_desc((uint32_t)pinst);   // bundle 15: the planned instance's geometry (the DP's plane for instance 0)
@@ -730,11 +731,11 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             const BOOL l10_ = [dt n48DispPF] == N48S_FOURCC_L10R;
             const VkFormat vf_ = [dt vkFormat];   // the blit converts only from a real 10-bit view (a BGRA8 view of the surface would copy the bits unchanged)
             // On the DP the 10-bit frame goes raw whenever the kernel says so (HDR or not); ARGB8888 under a format hold, as in 229
-            // outside HDR when the switch file is there or the kernel does not answer. The other monitors: always ARGB8888 (no 10-bit plane there).
+            // outside HDR when the switch file is there or the kernel does not answer. Instance 1 requires a positive answer from the kernel before a raw copy.
             if (pinst == N48X_PLAN_DP) n48s_vivid278();
             BOOL conv = NO;
             if (l10_ && n48s_conv10_on()) {
-                if (pinst != N48X_PLAN_DP) conv = YES;
+                if (pinst != N48X_PLAN_DP) conv = !(pinst == N48X_PLAN_MONA && n48aux10());
                 else {
                     const BOOL hdr277 = n48s_hdr_wanted();
                     const int k277 = (hdr277 || n48s_sdr10_277()) ? n48s_k10ok_277() : -1;
@@ -770,6 +771,8 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             // Metal 54 END catchup_finish
             if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);
             if (sl >= 0) { n48_full_barrier(_vk); if (blit_) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); if (pl.inst == 0 && n48cbl_on()) n48lum_record(_vk, sl); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
+                if (pl.inst == N48X_PLAN_MONA && sl < (int)N48N_SCAN_MAX_SLOTS)
+                    atomic_store(&n48auxfmt[sl],(l10_ && !conv) ? 10 : 8);
                 if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // What this DP slot now holds
                     const uint8_t f = (l10_ && !conv) ? 10 : 8;   // the surface's own code (the one classified), not the view format; Metal 229: 8 when the copy converted it
                     if (atomic_exchange(&n48s_slotfmt[sl], f) != f) { static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 16) N48LOG("scanout: DP slot %d now holds %s (display surface %u)", sl, f == 10 ? "ARGB2101010 (10 bpc)" : "ARGB8888", [dt n48DispSid]); }

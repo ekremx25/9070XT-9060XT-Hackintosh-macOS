@@ -40,6 +40,8 @@ struct Base {
 };
 struct Fake : Base {
     bool lockOk = true; unsigned locks = 0, unlocks = 0; uint32_t lockedOtg = 99u;
+    bool ten=false;
+    bool plane_depth(bool t) { if (!held) return false; ten=t; return true; }
     bool group_lock(uint32_t otg) { if (!lockOk) return false; held = true; ++locks; lockedOtg = otg; return true; }
     bool group_unlock(uint32_t otg) { if (!held || otg != lockedOtg) return false; held = false; ++unlocks; latch(); return true; }
 };
@@ -90,13 +92,14 @@ int main() {
     // 3. Present: lock, both halves (HIGH then LOW each), readback, ONE unlock; the latch is seen only when both halves took it.
     const uint64_t s0 = reg_slot(f, P, x, 0u), s1 = reg_slot(f, P, x, 0x2000000ull);
     f.writes.clear();
-    CHECK(present(f, P, x, s0, 0u, out3) == n48scan::kOk);
+    CHECK(present(f, P, x, s0, 2u, out3) == n48scan::kBadArg && !f.ten);
+    CHECK(present(f, P, x, s0, 1u, out3) == n48scan::kOk && f.ten);
     CHECK(f.locks == 1u && f.unlocks == 1u && f.lockedOtg == 1u && !f.held);
     CHECK(f.writes.size() == 4u && f.writes[0] == P.regAddrHigh && f.writes[1] == P.regAddr && f.writes[2] == P.pAddrHigh && f.writes[3] == P.pAddr);
     CHECK(f.rd(P.pAddr) == (uint32_t)BO && f.rd(P.regAddr) == (uint32_t)BO);
     CHECK(poll_locked(f, P, x) && !x.tbl.pendActive);
     // The right half's flip still pending: not a latch.
-    CHECK(present(f, P, x, s1, 0u, out3) == n48scan::kOk);
+    CHECK(present(f, P, x, s1, 0u, out3) == n48scan::kOk && !f.ten);
     f.r[P.pFlipControl] = kFlipPendingMask;
     CHECK(!poll_locked(f, P, x) && x.tbl.pendActive);
     f.r[P.pFlipControl] = 0u;

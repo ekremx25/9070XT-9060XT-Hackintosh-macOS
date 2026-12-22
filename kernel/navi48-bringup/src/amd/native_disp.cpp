@@ -48,6 +48,14 @@ void n48disp_arrival(uint32_t inst) {
         __atomic_compare_exchange_n(&gArrival, &waiting, inst, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
+// The order of the three display pipes as adopt read it, and what to do with it (m6_order.h). kFixed until the boot chose three displays on an RX 9070 / 9070 XT.
+static uint32_t gOrderMode = n48order::kFixed, gPipeIds[3], gPipeCount;
+void n48disp_order_enable(uint32_t nvram) { __atomic_store_n(&gOrderMode, n48order::mode(nvram), __ATOMIC_RELEASE); }
+bool n48disp_order_list(uint32_t *list, uint32_t count) {
+    const uint32_t n = __atomic_load_n(&gPipeCount, __ATOMIC_ACQUIRE);
+    return n48order::follow(__atomic_load_n(&gOrderMode, __ATOMIC_ACQUIRE), gPipeIds, n, list, count);
+}
+
 namespace {
 
 // ---- the latch ----------------------------------------------------------------------------------------------------------------------------------------
@@ -145,6 +153,7 @@ struct KernelEnv {
     uint32_t guard_ws_pid() {
         char name[32] = {}; proc_selfname(name, sizeof(name));
         const int pid = proc_selfpid();
+        if (pid == 0) return n48disp::kGuardKernelTask;
         return pid > 0 && strcmp(name, "WindowServer") == 0 ? static_cast<uint32_t>(pid) : 0u;
     }
     n48disp::CrashGuard &guard() { return gD.guard; }
@@ -180,6 +189,7 @@ struct KernelEnv {
         uint64_t perSec = 0;
         nanoseconds_to_absolutetime(1000000000ull, &perSec);
         if (perSec == 0ull || perSec > 0xffffffffull) return false;
+        if (n48dcn::scanS3Held()) return false;                          // the card is being brought back after a system sleep: no register is read
         if (!n48dcn::vblSample(&s->periodNs, &s->delayNs, &s->nowAbs)) return false;
         s->numer = 1000000000u; s->denom = (uint32_t)perSec;
         return true;
@@ -194,7 +204,7 @@ struct KernelEnv {
             DLOG("vbl stamps: %s (reason %u) #%llu; t_vbl %llu next %llu (abs), period %llu ns, to next vblank %llu ns", n48disp::vbl_name(r), (unsigned)r, (unsigned long long)n,
                  (unsigned long long)p.t, (unsigned long long)p.next, (unsigned long long)periodNs, (unsigned long long)delayNs);
     }
-    bool scan_active() { return n48dcn::scanActive(); }                  // (K6) one atomic load
+    bool scan_active() { return n48dcn::scanActive() || n48dcn::scanS3Held(); }   // (K6) atomic loads; from the save before a system sleep to the end of the resume nothing is copied to the card either
     void note_scan_owned_submit() { __atomic_add_fetch(&gD.submitScanSkipped, 1ull, __ATOMIC_RELAXED); }
     // -- 0.0.659 (M6 Stage 1a): the latch, the framebuffer -> instance map, the surface table, the routing guard's counters (flows: native_disp_flow.h m6_*) --
     bool m6_on() { return n48m6_latched_on(); }
@@ -232,7 +242,25 @@ struct KernelEnv {
                  n48m6::count_for_inst(gD.m6Surf, 0), n48m6::count_for_inst(gD.m6Surf, 1), n48m6::count_for_inst(gD.m6Surf, 2), n48m6::count_ambiguous(gD.m6Surf)); }
             m6_publish();
         }
+        uint32_t br[9];
+        if (inst == n48m6::kInstMonA && n48dcn::dp2HdrWanted() && n48dcn::dp2BaseRaster(br)) {      // d28: the second display runs its own raster (the 4K; a 1080p one keeps the old rule) and is in HDR: its un-encoded working surfaces are not scanout surfaces any more
+            const uint32_t c = n48m6::retire_idle(gD.m6Surf, inst);
+            if (c) {
+                static uint32_t lines = 0;
+                if (__atomic_add_fetch(&lines, 1u, __ATOMIC_RELAXED) <= 32u) DLOG("m6: %u surface(s) of instance %u retired: not submitted for %u submits in HDR (working surfaces, never shown)", c, inst, n48m6::kRetireSubmits);
+                m6_publish();
+            }
+        }
         return r;
+    }
+    void m6_hdr_off(uint32_t inst) {                                     // d28: SDR again: the retired surfaces are this display's as before
+        const uint32_t c = n48m6::unretire(gD.m6Surf, inst);
+        if (c) { DLOG("m6: %u retired surface(s) given back to instance %u (HDR off)", c, inst); m6_publish_now(); }
+    }
+    void m6_note_size(uint32_t id, uint32_t inst, uint64_t w, uint64_t h, uint32_t fmt) {      // d26 (log only)
+        static uint32_t lines = 0;
+        if (__atomic_add_fetch(&lines, 1u, __ATOMIC_RELAXED) <= 96u)
+            DLOG("m6: surface %u of instance %u is %llux%llu format %#x (HDR wanted on the second display: %u)", id, inst, (unsigned long long)w, (unsigned long long)h, fmt, n48dcn::dp2HdrWanted() ? 1u : 0u);
     }
     void m6_reset() {                                                    // (S1) the table is emptied (a new WindowServer start allocates its surfaces afresh) and the empty table republished
         if (!n48m6::reset_table(gD.m6Surf)) { DLOG("m6: the surface table could not be reset (a learn held it); the next arm / restart window retries"); return; }
@@ -271,6 +299,7 @@ struct KernelEnv {
         uint64_t perSec = 0;
         nanoseconds_to_absolutetime(1000000000ull, &perSec);
         if (perSec == 0ull || perSec > 0xffffffffull) return false;
+        if (n48dcn::scanS3Held()) return false;
         if (!n48dcn::vblSampleInst(inst, g.w, g.h, g.pixHz, &s->periodNs, &s->delayNs, &s->nowAbs)) return false;
         s->numer = 1000000000u; s->denom = (uint32_t)perSec;
         return true;
@@ -521,11 +550,9 @@ struct KernelEnv {
         if (ok) __atomic_store_n(&gD.capsDone, 1u, __ATOMIC_RELEASE);
         return ok;
     }
-    bool hdmi_first(const n48m6::FbMap &map) {
-        const uint32_t first = __atomic_load_n(&gArrival, __ATOMIC_ACQUIRE);
-        if (first != 2) return false;
+    bool pipe_order(const n48m6::FbMap &map, uint32_t (&ids)[3]) {      // ids[i] = the instance of display pipe i; three pipes only
         uint64_t dm = 0;
-        uint32_t count = 0, ids[3] = {};
+        uint32_t count = 0;
         if (!rd64(accel_addr() + n48disp::kAccelDm, &dm) || !class_is(dm, "Navi48DisplayMachine") ||
             !rd32(dm + n48disp::kDmCount, &count) || count != 3) return false;
         for (unsigned i = 0; i < 3; ++i) {
@@ -534,7 +561,22 @@ struct KernelEnv {
                 !rd64(pipe + n48disp::kPipeFb, &fb) || !fb) return false;
             ids[i] = n48m6::inst_of_fb(map, fb);
         }
-        return n48order::reversed(first, count, ids);
+        return true;
+    }
+    bool hdmi_first(const n48m6::FbMap &map) {
+        const uint32_t first = __atomic_load_n(&gArrival, __ATOMIC_ACQUIRE);
+        uint32_t ids[3] = {};
+        return first == 2 && pipe_order(map, ids) && n48order::reversed(first, 3, ids);
+    }
+    bool note_order(const n48m6::FbMap &map) {                           // keeps the pipe order for the endpoint list; true = exchange the two auxiliary pipes
+        const uint32_t m = __atomic_load_n(&gOrderMode, __ATOMIC_ACQUIRE);
+        uint32_t ids[3] = {};
+        if (!pipe_order(map, ids)) return false;
+        __atomic_store_n(&gPipeCount, 0u, __ATOMIC_RELEASE);
+        for (unsigned i = 0; i < 3; ++i) gPipeIds[i] = ids[i];
+        __atomic_store_n(&gPipeCount, 3u, __ATOMIC_RELEASE);
+        DLOG("m6: display pipes 0..2 are instances %u %u %u; order mode %u (0 = the endpoint list follows the pipes, 1 = fixed list, 2 = fixed list, auxiliary pipes exchanged)", ids[0], ids[1], ids[2], m);
+        return n48order::crossed(m, ids, 3);
     }
     void m6_record_map() {                                               // the framebuffer -> instance map the hooks use, re-resolved NOW (adopt just verified the same registry state) and kept referenced until withdraw
         n48m6::FbMap map; IOService *refs[n48m6::kInstCount];
@@ -547,10 +589,11 @@ struct KernelEnv {
             __atomic_store_n(&gD.m6Fb.fb[i], map.fb[i], __ATOMIC_RELEASE);
         }
         (void)Navi48MetalNub::setPublishedNumber(N48M6_PROP_LATCH, 1ull);   // tells the bundle the latch is ON (its other channel is the scan_query flag)
-        const uint32_t reverse = hdmi_first(map);
+        const bool cross = note_order(map);
+        const uint32_t reverse = hdmi_first(map) || cross;
         if (__atomic_exchange_n(&gReverse, reverse, __ATOMIC_ACQ_REL) != reverse) {
             m6_reset();
-            DLOG("m6: issue 29 HDMI-first routing %u", reverse);
+            DLOG("m6: auxiliary pipes exchanged %u", reverse);
         }
         n48disp_xgeom_publish();                                               // 872: and the geometry of the HDMI-class instances, before the bundle classifies its first surface
         m6_publish();
@@ -676,9 +719,27 @@ void n48disp_xgeom_publish(void) {
     const bool ok = n != 0u && Navi48MetalNub::setPublishedData("Navi48,XGeom", b, n);
     DLOG("xgeom: %s (%u bytes)", ok ? "published on the Metal nub" : "NOT published (no nub yet, or no blob)", n);
 }
+// The bundle met a display surface that is new under this ID (native_m6_pure.h forget_surface). Returns the generation from which on a table no longer has the old entry.
+uint32_t n48disp_m6_forget(uint32_t id, bool *known) {
+    *known = false;
+    if (!(n48m6_latched_on() && n48m6flip_latched_on())) return 0u;
+    KernelEnv ke;
+    *known = n48m6::forget_surface(gD.m6Surf, id);
+    if (*known) {
+        ke.m6_publish_now();
+        static uint32_t lines = 0;
+        if (__atomic_add_fetch(&lines, 1u, __ATOMIC_RELAXED) <= 64u) DLOG("m6: surface %u is a new surface under an old number: its entry is forgotten (table now %u IDs)", id, __atomic_load_n(&gD.m6Surf.n, __ATOMIC_ACQUIRE));
+    }
+    return __atomic_load_n(&gD.m6Pub.gen, __ATOMIC_ACQUIRE);
+}
 void n48disp_m6_flush(void) {
     if (!(n48m6_latched_on() && n48m6flip_latched_on())) return;
     KernelEnv ke; (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [&ke]() { ke.m6_publish_now(); });
+}
+void n48disp_m6_hdr2_off(void) {                                            // d28: the nub, after macOS left HDR on the second display
+    if (!n48m6_latched_on()) return;
+    KernelEnv e;
+    e.m6_hdr_off(n48m6::kInstMonA);
 }
 
 uint32_t n48disp_fact_bits(void) { return __atomic_load_n(&gD.factBits, __ATOMIC_ACQUIRE); }

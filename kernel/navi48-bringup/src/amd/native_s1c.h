@@ -90,6 +90,7 @@ IOReturn n1c_scan_query(const N1cRef &ref, n48n_scan_query *out);
 IOReturn n1c_scan_acquire(const N1cRef &ref, uint64_t flags, uint64_t out[2]);
 IOReturn n1c_scan_register(const N1cRef &ref, const n48n_scan_reg *in, uint64_t out[2]);
 IOReturn n1c_scan_present(const N1cRef &ref, uint64_t slot, uint64_t flags, uint64_t out[3]);
+IOReturn n1c_m6_new_surface(const N1cRef &ref, uint64_t id, uint64_t out[3]);   // selector 24, instance 0, word 0x400
 IOReturn n1c_scan_slot_format(const N1cRef &ref, uint64_t slot, uint64_t flags, uint64_t out[3]);   // 0.0.997
 IOReturn n1c_scan_status(const N1cRef &ref, n48n_scan_status *out);
 IOReturn n1c_scan_release(const N1cRef &ref, uint64_t out[2]);

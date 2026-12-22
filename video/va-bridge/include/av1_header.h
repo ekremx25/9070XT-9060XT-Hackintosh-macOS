@@ -7,7 +7,7 @@
 
 struct n48_av1_seq_info {
     uint32_t valid, profile, bit_depth, mono, subsampling_x, subsampling_y, max_width, max_height, film_grain, still,
-        reduced_still, use_128, enable_superres, order_hint_bits;
+        reduced_still, use_128, enable_superres, order_hint_bits, color_range;
     uint32_t enable_filter_intra, enable_intra_edge_filter, enable_interintra_compound, enable_masked_compound,
         enable_dual_filter, enable_jnt_comp, enable_ref_frame_mvs, enable_cdef, enable_restoration, enable_warped_motion;
 };

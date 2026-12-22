@@ -1400,6 +1400,14 @@ static void ws_zero_scanout_unlocked(const VRAMAllocation allocs[4]) {
     amdgpu_hdp_flush(dev);
 }
 bool n1c_dp_pause_closing(const N1cRef &ref) {
+    // WindowServer goes away: what its planes fall back to is made black while its own frames are still shown (no lock held; once per
+    // session: a second close call finds gWsClosing set).
+    if (Session *w = sess_peek(ref)) {
+        if (__atomic_load_n(&w->ws, __ATOMIC_ACQUIRE) && __atomic_load_n(&gWsClosing, __ATOMIC_ACQUIRE) == 0u) {
+            __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
+            n48dcn::wsCloseClean();
+        }
+    }
     if (!n48native::dppath::close_needs_lock(dp_producer_enabled())) {
         // Unqualified protocol: nothing can ATTACH, so nothing can be held. Set the latch without taking a lock and return at once:
         // the WindowServer close then disarms the display pipe FIRST with no lock held, exactly as 0.0.672 (0.0.617 K1).
@@ -2866,6 +2874,21 @@ IOReturn n1c_scan_present(const N1cRef &ref, uint64_t slot, uint64_t flags, uint
 // Selector 24 with instance 0 = "the main DisplayPort monitor's slot `slot` holds ARGB2101010 / ARGB8888" (flags = 0x100 | 1 for
 // 10 bpc). The Vulkan library's exported calls pass selectors 22..26 through unchanged but refuse a flag on selector 12 and on the DP frame
 // request, so the bundle notes the format here before the Present. Same admission as a Present; no register is touched.
+// (Metal 300) a display surface the bundle has not met before: whatever the surface table says under its ID belongs to a freed one. out: [0] 1 = there was an entry
+// [1] the table generation that no longer has it [2] 0. No register, no plane, no lock of the display layer; allowed before the plane is acquired.
+IOReturn n1c_m6_new_surface(const N1cRef &ref, uint64_t id, uint64_t out[3]) {
+    if (!sess_hello(ref)) return kIOReturnNotReady;
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;
+    if (!(n48m6_latched_on() && n48m6flip_latched_on())) return kIOReturnUnsupported;
+    if (id == 0ull || id > 0xFFFFFFFFull) return kIOReturnBadArgument;
+    Session *p = sess_peek(ref);
+    if (p == nullptr) return kIOReturnNotReady;
+    if (scan_foreign(p)) return kIOReturnNotPermitted;
+    bool known = false;
+    out[1] = n48disp_m6_forget((uint32_t)id, &known);
+    out[0] = known ? 1ull : 0ull; out[2] = 0ull;
+    return kIOReturnSuccess;
+}
 IOReturn n1c_scan_slot_format(const N1cRef &ref, uint64_t slot, uint64_t flags, uint64_t out[3]) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
     if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;

@@ -23,6 +23,8 @@ void     n48disp_on_withdraw(void);                // the nub was withdrawn / th
 // Pipeadopt succeeded this boot (gD.adopted); one atomic load. fbpublish refuses while it is true (and the display nub's presence refuses pipeadopt / pipearm 1: n48disp::fb_interlock_refuses).
 void n48disp_arrival_enable(bool enabled);
 void n48disp_arrival(uint32_t inst);
+void n48disp_order_enable(uint32_t nvram);                      // three displays on an RX 9070 / 9070 XT: NVRAM navi48-m6order (m6_order.h)
+bool n48disp_order_list(uint32_t *list, uint32_t count);        // the endpoint list in display pipe order; false = left as it is
 bool     n48disp_pipe_adopted(void);
 // Navi48DisplayNub.cpp: a Navi48DisplayNub is published (never withdrawn in M5). One atomic load.
 bool     n48fb_nub_exists(void);
@@ -39,6 +41,8 @@ bool     n48m6flip1_latched_on(void);
 uint32_t n48disp_m6_gen(void);
 // (R5) flush a deferred (rate-limited) table publish when its gap has passed; Status2 calls it (the 1 s keep-alive).
 void     n48disp_m6_flush(void);
+uint32_t n48disp_m6_forget(uint32_t id, bool *known);   // a new display surface under this ID (the bundle's word 0x400): the old entry goes
+void     n48disp_m6_hdr2_off(void);   // d28: HDR off on the second display: its retired working surfaces are scanout surfaces again
 void     n48disp_xgeom_publish(void);   /* 872 (S3c step 2): (re)write the Metal nub's "Navi48,XGeom" from the display layer's current geometry; no-op while no nub is published */
 // Navi48DisplayNub.cpp: the nub of ONE display index (1 = the monitor B, 2 = the monitor A) is published. One atomic load.
 bool     n48fb_nub_exists_idx(uint32_t index);

@@ -140,9 +140,12 @@ static void dpHdrOffLocked(const char *why) {
  dpHdrPublish(text);
 }
 // Before every operation that may move the link: the packet off (taking the lock for it), then the hold.
-void dpHdrSuspend(const char *why) {
+void dpHdrSuspend(const char *why, bool mayStart = false) {
  vrrSuspendPipe(0u, why);   // The variable range off before the link may move (0.1.149: the main display's only; the second display's
                            // own operations suspend OTG1, the system sleep both: navi48_dp_want_runtime.inc)
+ // The 4K engine on the SECOND display: the link this operation moves is OTG1's, so ITS packet must be off (dcn41_dp_profile60_check refuses a 60 Hz stream
+ // with DP_SEC_STREAM_ENABLE set: plan rc 1 pre 10 for as long as HDR was on, 21 Dec 2026) and must be sent again after the round.
+ if (dp2EngineTarget()) vrrSuspendPipe(1u, why, mayStart);
  __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
  if (!gDcn.dev || !gDcn.armed) return;
  vividBypass(why);   // Before the operation, lock or not (the operation has not started yet)

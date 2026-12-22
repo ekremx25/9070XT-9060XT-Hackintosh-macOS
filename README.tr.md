@@ -81,7 +81,7 @@ Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir. 0.10.0'ın do�
 
 HDR, VRR, fan, video ve sensör ayarları kılavuzda açıklanır. [Ayarlar](docs/SETTINGS.md)
 
-Kurulumdan sonra 4K monitör için EFI `config.plist` içindeki OpenCore `UEFI -> Output -> Resolution` değerini `3840x2160`, 2K/1440p monitör için `2560x1440` yapın. Önce EFI yedeği alın; monitörün desteklediği değeri seçin. macOS masaüstü çözünürlüğünü ve Hz değerini ayrıca Sistem Ayarları -> Ekranlar bölümünden ayarlayın.
+Açılış çözünürlüğü için bir şey yapmanız gerekmez: RDNA4 Install (0.10.6 ve sonrası) EFI `config.plist` içindeki OpenCore `UEFI -> Output -> Resolution` değeri boş veya 2560 pikselden darsa onu `Max` yapar. `Max` ile açılışta görüntü gelmezse monitörün desteklediği bir değer yazın (örneğin `3840x2160`, `2560x1440`); kurucu buna dokunmaz. macOS masaüstü çözünürlüğünü ve Hz değerini ayrıca Sistem Ayarları -> Ekranlar bölümünden ayarlayın.
 
 RDNA4 Control -> Performance bölümünde normal kullanım için **Busy boost** seçeneğini kapatın ve **GPU clock floor -> Use a floor** işaretini kaldırın. Frekans tabanı boşta güç tüketimini artırır.
 

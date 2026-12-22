@@ -240,6 +240,12 @@ static const struct n48dm_tpl n48dm_tpls_c2[3] = {
     { "phyc2-enable-dvi", { N48DM_HDR_XMIT, 0x04020102u, 0x00003A02u, 0x000C0003u, 0u } },
     { "digc2-setup-dvi",  { N48DM_HDR_DIGENC, 0x04020F02u, 0x00003A02u, 0x00000000u, 0u } },
 };
+// Encoder mode DVI (2) -> HDMI (3) in the three commands of a TMDS bring-up; the byte is the third of d2 (pixel clock) and of d1 (transmitter, stream setup).
+static inline void n48dm_tpl_hdmi(uint32_t dw[5])
+{
+    uint32_t *d = dw[0] == N48DM_HDR_PCLK ? &dw[2] : (dw[0] == N48DM_HDR_XMIT || dw[0] == N48DM_HDR_DIGENC) ? &dw[1] : (uint32_t *)0;
+    if (d && (*d >> 16 & 255u) == 2u) *d = (*d & 0xFF00FFFFu) | 0x00030000u;
+}
 static inline const struct n48dm_tpl *n48dm_tpl_get(uint32_t id) { return (id >= 1u && id <= N48DM_TPL_COUNT) ? &n48dm_tpls[id - 1u] : (const struct n48dm_tpl *)0; }
 /* 0.0.652 (M5), widened in 0.0.653: while the monitor B's plane is HELD (disp2 fbhold 2) the DMUB must not touch what the framebuffer scans. 0.0.652 refused only the two monitor B TEARDOWN templates (pclk-otg2-off, phyd-disable); the M5 review found the
  * ON templates (pclk otg2-on / otg2-1440-on, phyd-enable*, digd-setup*) and raw `dmubsend disable 0x7800` still passed. 0.0.653: EVERY monitor B template (ids 8..15: otg2 / phyd / digd) is refused while HELD; the monitor A's (3..7: otg1 / phyc / digc) and

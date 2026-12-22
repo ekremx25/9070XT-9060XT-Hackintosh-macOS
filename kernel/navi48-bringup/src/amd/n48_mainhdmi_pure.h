@@ -53,6 +53,12 @@ inline uint32_t ddc_line_fourth(const n48ports::Table &t, uint32_t litMask, uint
     if (!found || found->ddc > kMaxLine || !n48ports::plugged(*found, hpdY)) return kNone;
     return found->ddc;
 }
+// d33: is the monitor on DDC line `line` the main display itself (mainLine = gMainHdmiDdc, kNone = the main display is not HDMI)?
+constexpr bool is_main(uint32_t mainLine, uint32_t line) { return mainLine != kNone && mainLine == line; }
+// d34 (22 Dec 2026): the foreign clock floor is for a SECOND display's 4K. An HDMI main display that is alone keeps the firmware's own mode and
+// clocks and has no rate engine, so the floor gives it nothing, but its DP memory policy stays owned for the boot and every power-up of the
+// video engine is then refused (a tester's RX 9070, 4K60 HDMI: 18000 times "owner-unavailable", no hardware video at all).
+constexpr bool floor_needed(bool hdmiMain, bool anySecond) { return !hdmiMain || anySecond; }
 constexpr const char *edid_key(uint32_t line) {
     return line == 0u ? "EDID,DDC0" : line == 1u ? "EDID,DDC1" : line == 2u ? "EDID,DDC2" : line == 3u ? "EDID,DDC3" : nullptr;
 }

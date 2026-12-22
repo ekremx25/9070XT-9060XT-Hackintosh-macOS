@@ -13,9 +13,9 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-226 names: 19 settings, 23 named in the notes, 184 for development.
+230 names: 20 settings, 23 named in the notes, 187 for development.
 
-## Settings (19): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (20): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -28,6 +28,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-foreign-clk` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign-pref` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-hdmi3audio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | installer/optional |
 | `navi48-hdr2` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp` |  |
 | `navi48-hdrpkt` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
 | `navi48-hdryield` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
@@ -67,7 +68,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (184): no user document
+## Development (187): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -85,6 +86,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-bootrates` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | services/navi48 |
 | `navi48-clock-capture` | boot-arg |  | `kernel/navi48-bringup/src/service_boot_capture.inc` | installer/defaults |
 | `navi48-cp-legacy-rb` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
+| `navi48-d2ddc` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp2_i2c.inc` |  |
 | `navi48-dal-dmubwait` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_early_dal.inc` |  |
 | `navi48-dal-numdisplays` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/smu_early_dal.inc` | installer/defaults |
 | `navi48-dal-uclkpstate` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_early_dal.inc` |  |
@@ -148,6 +150,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-m6arrive` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-m6flip` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/native_disp.cpp` | installer/defaults, mesa/new-files, metal/navi48metal, services/navi48 |
 | `navi48-m6flip1` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_disp.cpp` | metal/navi48metal |
+| `navi48-m6order` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-mainrates` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp`, `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-mes-nonfatal` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-metal` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48MetalNub.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults, mesa/new-files, services/navi48 |
@@ -221,6 +224,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-vmfrag-novalid` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-vmfrag-test` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-wc` | boot-arg |  | `kernel/navi48-bringup/src/amd/n48_wc.inc` |  |
+| `navi48-wsclean` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_ws_close_clean.inc` |  |
 | `navi48-wspoke` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-wsvram` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` | metal/navi48metal |
 | `navi48-zero-rpm` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` |  |

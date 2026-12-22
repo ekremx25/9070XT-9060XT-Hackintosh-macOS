@@ -96,6 +96,12 @@ int main(int argc, char **argv) {
     // the 4K typed timing over HDMI would classify Typed without the rule: make sure the constant the rule guards is the one classify() uses
     { n48role::Info i{ n48role::kMainW, n48role::kMainH, n48role::kMainHTotal, n48role::kMainVTotal, n48role::kMainKhz }; EXPECT(n48role::typed(i)); }
 
+    // d33: the monitor on DDC line 3 is the main display itself, not a second one
+    EXPECT(is_main(3u, 3u) && !is_main(kNone, 3u) && !is_main(1u, 3u) && !is_main(kNone, kNone));
+
+    // d34: the clock floor is skipped only for an HDMI main display that is alone; a DisplayPort main display and every pair keep it
+    EXPECT(!floor_needed(true, false) && floor_needed(true, true) && floor_needed(false, false) && floor_needed(false, true));
+
     // ---- the glue (source order) ----
     if (argc > 1) {
         const std::string src = argv[1];
@@ -125,6 +131,11 @@ int main(int argc, char **argv) {
         EXPECT(r1 < off4 && off4 < r4 && r4 < offAll && offAll < setv);
         const size_t be3 = at("regRead32((seg2 + n48port::kDigBeEn0 + n48port::kEncStride * 3u) * 4u)", rps);
         EXPECT(be3 != std::string::npos && disc < be3 && be3 < mask);
+        // d33: the HDMI stage beside a foreign main display never for the main display's own monitor
+        const size_t own = at("const bool mainIsHdmiD = n48mainhdmi::is_main(amdgpu::gMainHdmiDdc, 3u);", fn), stage = at("const bool foreignHdmi = foreign && !mainIsHdmiD && n48role::hdmi_stage_allowed(", fn);
+        EXPECT(own != std::string::npos && stage != std::string::npos && knd < own && own < stage);
+        const size_t need = at("const bool clkFloor = n48mainhdmi::floor_needed(mainHdmi, dp2 || hdmi || hdmiSlot || hdmic || hdmi3 || third != 0u);", stage);
+        EXPECT(need != std::string::npos && at("if (foreign && !dp2 && clkFloor && nb_switch_on(\"navi48-foreign-clk\")) {", need) != std::string::npos);
         // the key: HDMI first, then the DisplayPort names exactly as before
         const size_t key = regs.find("static inline const char *dp_edid_key()"), h = regs.find("if (h != 0xffffffffu) return", key), dp = regs.find("return p == 0u ? \"EDID,AUX0\" : p == 2u ? \"EDID,AUX2\" : \"EDID,AUX1\";", key);
         EXPECT(key != std::string::npos && h != std::string::npos && dp != std::string::npos && key < h && h < dp);

@@ -259,6 +259,8 @@ BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cb
                 { static int gl; if (gl < 24) { gl++; const n48x_desc_t *gd = n48x_desc((uint32_t)pi);
                     N48LOG("scanout: size gate REFUSED #%d: surface %u %ux%u (bpr %u, size %s) planned for instance %d (%ux%u)%s", gl, sid, gw, gh, gb, have ? "known" : "unknown",
                            pi, gd ? gd->w : N48S.pw, gd ? gd->h : N48S.ph, tent ? " (tentative)" : ""); } }
+                // Metal 300: the kernel does not know the surface yet, and it has the size of an HDMI-class display: the caller keeps the frame until the table names its display
+                if (tent && have && ptent && (n48x_classify_mask_s(N48S.scaleOn, 0, 0, 0, xon, gw, gh, gb) & 6u)) *ptent = 2;
                 pthread_mutex_unlock(&N48S.mu); return NO;
             }
             if (pi != N48X_PLAN_DP) n48x_diag_plan_locked(pi, sid, gw, gh, n48df_class(mask));   // Metal 298: the 10 s list of the surfaces this instance shows
@@ -569,7 +571,7 @@ static int n48x_op_register(void *c, int i) {
     const int rc = n48x_k_register(a->inst, X->mem[i], d->pitch_bytes, d->w, d->h, &sl, &mc);   // the registered rectangle is the INSTANCE'S
     if (rc) { snprintf(a->why, sizeof a->why, "%s slot %d SCANX_REGISTER rc %d", d->name, i, rc); X->xs.alloc_fail++; return -1; }
     if (!n48x_id_ok((uint32_t)a->inst, sl)) { snprintf(a->why, sizeof a->why, "%s slot %d: kernel slot id %#x is not a tagged instance-%d id", d->name, i, sl, a->inst); X->xs.alloc_fail++; return -1; }
-    X->sid[i] = sl;
+    X->sid[i] = sl; if (a->inst==N48X_PLAN_MONA) atomic_store(&n48auxfmt[i],8);
     N48LOG("scanout (instance %d, %s): slot %d: %llu B, kernel slot id %#x, MC 0x%llx (64 KiB aligned: %d)", a->inst, d->name, i, (unsigned long long)d->slot_bytes, sl, (unsigned long long)mc, (mc & 0xFFFF) == 0);
     return 0;
 }

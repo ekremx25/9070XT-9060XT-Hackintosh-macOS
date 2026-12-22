@@ -32,6 +32,14 @@ constexpr uint32_t stream_bpc(uint32_t pixelFormat, uint32_t msaColorimetry) {
     if (bpc_of_code(code) == 0u || ((msaColorimetry & kMiscDepthMask) >> kMiscDepthShift) != code) return kUnknown;
     return bpc_of_code(code);
 }
+// The depth the VSC SDP (BT.2020 colorimetry) names. As stream_bpc, and also a DSC stream of the 4K engine: dcn41_dp_stream writes PIXEL_ENCODING_TYPE 1 with
+// COMPRESSED_PIXEL_FORMAT 0 (4:4:4) and keeps the SOURCE depth in UNCOMPRESSED_COMPONENT_DEPTH and MISC0 (0x201 / 0x40 = 10 bpc). Only for the packet:
+// stream_bpc stays "not understood" for DSC, because its callers count link bandwidth and write depth fields from it.
+constexpr uint32_t vsc_bpc(uint32_t pixelFormat, uint32_t msaColorimetry) {
+    if (pixelFormat == 0xffffffffu || msaColorimetry == 0xffffffffu) return kUnknown;
+    const uint32_t b = stream_bpc((pixelFormat & kFmtKnown & ~kFmtDepthMask) == 1u ? pixelFormat & ~1u : pixelFormat, msaColorimetry);
+    return b == 8u || b == 10u || b == 12u ? b : kUnknown;
+}
 // kHz of pixel clock the link carries at a depth: 8b/10b, RGB (3 components)
 constexpr uint32_t link_max_khz(uint32_t linkKhz, uint32_t lanes, uint32_t bpc) { return bpc ? (uint32_t)((uint64_t)linkKhz * lanes * 8ull / (3ull * bpc)) : 0u; }
 constexpr uint32_t kNotListed = 0xffffffffu;

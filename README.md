@@ -34,7 +34,7 @@ Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your
 Download **RDNA4-macOS-0.10.5.dmg** and **SHA256SUMS-0.10.5.txt** from the release page.
 [Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.5)
 
-> **After installation:** Restart. In EFI `config.plist`, set OpenCore `UEFI → Output → Resolution` to `3840x2160` for a 4K monitor or `2560x1440` for a 1440p monitor, using a supported mode. Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
+> **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
@@ -60,7 +60,7 @@ The macOS 27 port has its own release history and installation instructions. [ma
 2. Read `READ FIRST.txt` in the DMG and back up your EFI folder to a USB stick.
 3. Open **RDNA4 Install**. If macOS blocks it, use the steps in the installation guide. For an existing installation, choose **Update**.
 4. Review the changes, enter your password in macOS's dialog and restart. If macOS requests approval for RDNA4FB, allow it in **System Settings -> Privacy & Security**.
-5. If you use a 4K monitor, set OpenCore `UEFI -> Output -> Resolution` in your EFI `config.plist` to `3840x2160`; for a 2K/1440p monitor use `2560x1440`. Back up the EFI first, and choose a resolution your monitor supports. This is the OpenCore boot display setting; set the desktop resolution and refresh rate separately in macOS System Settings -> Displays.
+5. Nothing to do for the boot resolution: RDNA4 Install (0.10.6 and later) sets OpenCore `UEFI -> Output -> Resolution` to `Max` where it was empty or below 2560 pixels wide. If the monitor does not show a picture at start with `Max`, set a resolution it supports, e.g. `3840x2160` or `2560x1440`; the installer leaves such a value alone. This is the OpenCore boot display setting; set the desktop resolution and refresh rate separately in macOS System Settings -> Displays.
 6. In RDNA4 Control -> Performance, turn off **Busy boost** and uncheck **Use a floor** under GPU clock floor for normal use. A clock floor holds the GPU at a minimum frequency and raises idle power.
 7. After the first boot, wait about three minutes before opening applications. [First-boot details](docs/INSTALL.md#good-to-know-before-you-start)
 

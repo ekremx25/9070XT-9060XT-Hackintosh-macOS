@@ -7,6 +7,7 @@
 | Folder | What | Licence |
 |---|---|---|
 | `kernel/navi48-bringup` | `Navi48Bringup.kext`: the kernel driver (PSP, SMU, GFX, SDMA, MES, display, VCN, memory, Apple accelerator glue) | MIT / BSD-3 base, per file |
+| `kernel/navi48-audio` | `Navi48Audio.kext`: sound over HDMI, optional (`build.sh`) | MIT |
 | `kernel/dcn41`, `kernel/dml` | display engine and AMD display mode library pieces | MIT (AMD) |
 | `kernel/xlat12`, `kernel/shadercache` | GPU command / shader translation helpers used by the kernel | MIT |
 | `kernel/navi48-bringup/firmware` | AMD firmware files from linux-firmware | AMD redistributable licence |

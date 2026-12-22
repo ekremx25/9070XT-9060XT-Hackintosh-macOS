@@ -570,8 +570,10 @@ static void a8_framebuffer(const std::string &root) {
                              "registerForInterruptType", "unregisterInterrupt", "setInterruptState", "stop",      // aux 0.0.13 (ABI 5): the connect-change interrupt and the watcher's withdrawal
                              "setCursorImage", "setCursorState",        // aux 0.0.21: the hardware cursor (kernel >= 0.1.133)
                              "getTimingInfoForDisplayMode",             // the timing of a Variable (Adaptive-Sync) row, of every row while the list has HDR10 twins or the rotation is on
-                             "validateDetailedTiming", "setDetailedTimings" };      // the rotated modes CoreDisplay makes from this list's rows
-      expect_u("exactly 29 overrides (start, stop, enableController, the apertures, the mode / pixel answers, the attributes, the DDC pair, the connect-change interrupt, the hardware cursor, the timing of a mode, the detailed timings)", ovr.size(), 29);
+                             "validateDetailedTiming", "setDetailedTimings",      // the rotated modes CoreDisplay makes from this list's rows
+                             "doI2CRequest" };      // aux 0.0.31: DDC/CI of the second display's monitor
+     //      // the rotated modes CoreDisplay makes from this list's rows
+      expect_u("exactly 30 overrides (DDC/CI, start, stop, enableController, the apertures, the mode / pixel answers, the attributes, the DDC pair, the connect-change interrupt, the hardware cursor, the timing of a mode, the detailed timings)", ovr.size(), 30);
       for (const char *w : want) { bool f = false; for (const std::string &o : ovr) if (o == w) f = true; expect(f, (std::string("override present: ") + w).c_str()); }
       for (const std::string &o : ovr) { bool f = false; for (const char *w : want) if (o == w) f = true; expect(f, ("no other override: " + o).c_str()); } }
     expect(decl.find("isConsoleDevice") == std::string::npos && src.find("Navi48Framebuffer::isConsoleDevice") == std::string::npos, "isConsoleDevice is NOT overridden (the base returns 0)");
@@ -604,7 +606,7 @@ static void a8_framebuffer(const std::string &root) {
         const E spec[] = { { 305, "isConsoleDevice" }, { 310, "getVRAMRange" }, { 311, "enableController" }, { 319, "setDisplayMode" }, { 322, "getStartupDisplayMode" }, { 325, "setAttribute" }, { 326, "getAttribute" }, { 330, "getConnectionCount" },
                            { 331, "setAttributeForConnection" }, { 332, "getAttributeForConnection" }, { 344, "hasDDCConnect" }, { 345, "getDDCBlock" }, { 346, "registerForInterruptType" }, { 347, "unregisterInterrupt" }, { 348, "setInterruptState" },
                            { 334, "setCursorImage" }, { 335, "setCursorState" },        // aux 0.0.21: the hardware cursor
-                           { 327, "getTimingInfoForDisplayMode" }, { 328, "validateDetailedTiming" }, { 329, "setDetailedTimings" } };      // the timing of a mode and the rotated modes
+                           { 327, "getTimingInfoForDisplayMode" }, { 328, "validateDetailedTiming" }, { 329, "setDetailedTimings" }, { 271, "doI2CRequest" } };      // the timing of a mode and the rotated modes
         for (const E &e : spec) expect(row.count(e.slot) && row[e.slot].first.find(std::string("::") + e.name + "(") != std::string::npos, (std::string("KC slot ") + std::to_string(e.slot) + " is " + e.name).c_str());
         const E pure[] = { { 309, "getApertureRange" }, { 312, "getPixelFormats" }, { 313, "getDisplayModeCount" }, { 314, "getDisplayModes" }, { 315, "getInformationForDisplayMode" }, { 316, "getPixelFormatsForDisplayMode" }, { 317, "getPixelInformation" }, { 318, "getCurrentDisplayMode" } };
         // pure rows show as __cxa_pure_virtual in the listing: the slot numbers are pinned to the 8 PURE rows (309, 312-318) and their names to the SDK header's order
@@ -612,7 +614,7 @@ static void a8_framebuffer(const std::string &root) {
         expect_u("the listing has 8 pure slots (309, 312-318)", np, 8);
         for (const E &e : pure) expect(row.count(e.slot) && row[e.slot].second, (std::string("KC slot ") + std::to_string(e.slot) + " is pure (" + e.name + ")").c_str());
         // leaves.py: FB_EXTRA are exactly the non-pure overrides above, FB_PURE the pure ones
-        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327, 328, 329]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
+        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327, 328, 329, 271]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
         expect(row.count(184) && row[184].first.find("::start(") != std::string::npos, "KC slot 184 is start"); } }
     expect(lv.find("('Navi48Framebuffer',   'IOFramebuffer',            FB_EXTRA)") != std::string::npos && lv.find("FB_LEAF = 'Navi48Framebuffer'") != std::string::npos, "leaves: the framebuffer leaf vs IOFramebuffer and its negative-control class");
     // the start ORDER: kill switch < metal-ws < nub class < ops < snapshot < snapshot check < verdict < IOFramebuffer::start.
@@ -1052,8 +1054,9 @@ static void a13_abi4(const std::string &root) {
              "A13: ORDER in start4: snapshot < validation < verdict (kill switch, metal-ws, nub class, layout gate again) < refuse < keep < the mode list ONCE < IOFramebuffer::start");
       expect(count_of(b, "o4->mode_at") == 1 && count_of(src, "->mode_at") == 2 && count_of(body_of(src, "void Navi48Framebuffer::takeChange() {"), "dops4->mode_at") == 1, "A13 / A15: the mode list is asked in exactly two places: start4, and takeChange after a display change"); }
     { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::setDisplayMode4(");
-      const size_t lf = b.find("if (modeFailed) return kIOReturnUnsupported;"), vd = b.find("fb4_setmode_verdict(&list4, curMode, (uint32_t)displayMode, (int64_t)depth)"), cur = b.find("if (v4 == N48_DSM_CURRENT) return kIOReturnSuccess;"), call = b.find("dops4->set_mode((void *)getProvider(), (uint32_t)displayMode, &now4)"),
+      const size_t lf = b.find("if (modeFailed) return kIOReturnUnsupported;"), vd = b.find("fb4_setmode_verdict(&list4, curMode, (uint32_t)displayMode, 0)"), cur = b.find("if (v4 == N48_DSM_CURRENT) { auxDepth = depth; return kIOReturnSuccess; }"), call = b.find("dops4->set_mode((void *)getProvider(), (uint32_t)displayMode, &now4)"),
                    aft = b.find("fb4_setmode_after(&list4, (uint32_t)displayMode, curMode, rc4, now4)"), rec = b.find("curMode = r4.cur;");
+      expect(b.find("if (depth != 0 && !(depth == 1 && aux30((uint32_t)displayMode))) return kIOReturnUnsupported;") < vd, "depth validated before timing verdict");
       expect(lf != std::string::npos && vd > lf && cur > vd && call > cur && aft > call && rec > aft && vd != std::string::npos && cur != std::string::npos && call != std::string::npos && aft != std::string::npos && rec != std::string::npos, "A13: setDisplayMode4 keeps ABI 3's contract");
       expect(count_of(b, "curMode =") == 1 && count_of(b, "->set_mode(") == 1 && count_of(b, "modeFailed = true") == 1 && count_of(src, "->set_mode(") == 1, "A13: one hook call, one place that records the mode"); }
     { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::getCurrentDisplayMode4(");
@@ -1202,6 +1205,42 @@ static void a15_live(const std::string &root) {
 }
 
 int main(int argc, char **argv) {
+    { N48DispSnap s{}; N48DispMode4 m{};
+      s.edidLen=128; s.edid[19]=4; s.edid[20]=0xb5;
+      m.id=226; s.w=m.w=3840; s.h=m.h=2160; m.refresh1616=160u<<16;
+      expect(fb4_aux30(s,&m),"DSC 160");
+      const uint32_t steps[]={0,1,2,3,8,9,10};
+      const uint32_t widths[]={3840,5120,6016,6720,4608,5760,6400};
+      const uint32_t rates[]={0x77ffb8,0x8fd9f2,0xa00026};
+      for(unsigned i=0;i<7;i++) {
+          m.w=widths[i]; m.h=m.w*9/16;
+          for(unsigned j=0;j<3;j++) {
+              m.id=(steps[i]<<8)|(224+j); m.refresh1616=rates[j];
+              expect(fb4_aux30(s,&m),"DSC rate at every drawing size");
+              m.id |= N48_DM4_HDR_ID; m.flags=N48_DM4_HDR;
+              expect(fb4_aux30(s,&m),"HDR10 DSC twin at every drawing size");
+              m.flags|=N48_DM4_VRR;
+              expect(!fb4_aux30(s,&m),"VRR remains excluded");
+              m.flags=0; m.id &= ~N48_DM4_HDR_ID;
+          }
+          m.id=(steps[i]<<8)|1; m.refresh1616=60u<<16;
+          expect(!fb4_aux30(s,&m),"base mode preserves 8 bpc");
+          m.flags=N48_DM4_HDR;
+          expect(!fb4_aux30(s,&m),"HDR twin unchanged"); m.flags=0;
+      }
+      m.id=482; m.w=5120; m.h=2880; m.refresh1616=0x00a00026;
+      expect(fb4_aux30(s,&m),"XG27UCS mode 482 HiDPI");
+      m.refresh1616=60u<<16; expect(!fb4_aux30(s,&m),"uncompressed 60 excluded");
+      m.refresh1616=160u<<16; s.w=1920; s.h=1080;
+      expect(!fb4_aux30(s,&m),"scaled frame alone cannot prove 4K");
+      s.w=3840; s.h=2160;
+      m.flags=N48_DM4_HDR; expect(!fb4_aux30(s,&m),"HDR flag without HDR id refused"); m.flags=0;
+      s.edid[20]=0xa5; expect(!fb4_aux30(s,&m),"8 bpc excluded"); s.edid[20]=0xb5;
+      s.w=m.w=1920; s.h=m.h=1080; m.refresh1616=165u<<16; m.pixHz=389880000;
+      expect(!fb4_aux30(s,&m),"other single-pipe sinks excluded");
+      m.flags=0x20u;
+      expect(fb4_aux30(s,&m),"GB 165"); m.pixHz=600000000; expect(!fb4_aux30(s,&m),"link budget"); }
+
     const std::string root = argc > 1 ? argv[1] : ".";
     const std::string bring = argc > 2 ? argv[2] : root;
     a1_kill_switch(); a1_source(root); a2_gate(); a3_ops(); a3_source(root); a3b_tramp(root); a4_em(root); a5_thin(root); a6_plist(root, bring); a7_display(root); a8_framebuffer(root); a13_abi4(root); a14_draw(root); a15_live(root); a9_native_open(root, bring); a10_mona_framebuffer(root); a11_m6_install(root); a12_modes(root, bring);

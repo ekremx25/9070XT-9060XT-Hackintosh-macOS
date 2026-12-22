@@ -18,6 +18,8 @@
 #   --applet   compile one of the release's applets again from its source, e.g.
 #              --applet "RDNA4 Install.app=installer/apps/install.applescript"
 #              (the applets came from the base release too: a change in installer/apps/*.applescript reached nobody without this)
+#   --extra    a folder placed next to the applets on the DMG (never installed by RDNA4 Install), e.g.
+#              --extra "HDMI Sound (optional)=/path/to/folder"
 #   --readfirst  a new READ FIRST.txt for the DMG (default: keep the base release's)
 #   --out      where the new release folder, the DMG and SHA256SUMS-<version>.txt go (must not exist yet)
 #
@@ -33,7 +35,7 @@
 set -euo pipefail
 die() { echo "build-release: $*" >&2; exit 1; }
 
-BASE= VER= OUT= READFIRST=; SWAPS=(); FILES=(); IFILES=(); APPLETS=()
+BASE= VER= OUT= READFIRST=; EXTRAS=(); SWAPS=(); FILES=(); IFILES=(); APPLETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=${2:?}; shift 2 ;;
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
     --file) FILES+=("${2:?}"); shift 2 ;;
     --installer-file) IFILES+=("${2:?}"); shift 2 ;;
     --applet) APPLETS+=("${2:?}"); shift 2 ;;
+    --extra) EXTRAS+=("${2:?}"); shift 2 ;;
     --readfirst) READFIRST=${2:?}; shift 2 ;;
     *) die "unknown argument: $1 (see the comment at the top)" ;;
   esac
@@ -121,6 +124,14 @@ sort -u "$RESIGN" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2- | w
 done
 rm -f "$RESIGN"
 
+for s in ${EXTRAS[@]+"${EXTRAS[@]}"}; do
+  rel=${s%%=*}; src=${s#*=}
+  case "$rel" in ''|*/*|.*) die "--extra $rel: only a folder name" ;; esac
+  [ -d "$src" ] || die "--extra $rel: $src is not a folder"
+  rm -rf "${DST:?}/${rel:?}"; /usr/bin/ditto "$src" "$DST/$rel"; find "$DST/$rel" -name .DS_Store -delete
+  for k in "$DST/$rel"/*.kext; do [ -d "$k" ] || continue; /usr/bin/codesign --verify --strict "$k" || die "--extra $rel: $(basename "$k") does not verify"; done
+  echo "added folder $rel"
+done
 if [ -n "$READFIRST" ]; then [ -f "$READFIRST" ] || die "--readfirst: $READFIRST not found"; cp "$READFIRST" "$DST/READ FIRST.txt"; fi
 if [ -f "$DST/README.txt" ]; then
   sed -i '' -E "1s/^(RDNA4 driver )[0-9][^ ]* /\1$VER /" "$DST/README.txt"

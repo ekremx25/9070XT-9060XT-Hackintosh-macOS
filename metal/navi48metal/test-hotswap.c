@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <pthread.h>
 #include "n48_hotswap.h"
+#include "n48_fallback_spv.h"
 static int fails, checks;
 #define CK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 #define S 1000000000LL
@@ -96,6 +97,11 @@ static void t_publish_race(void) {
     }
 }
 int main(void) {
+    {   // Metal 299: the placeholder draws nothing visible: every float constant of its fragment shader is 0
+        int consts = 0, nonzero = 0; const uint32_t *w = (const uint32_t *)(const void *)n48_fb_fs_spv; const size_t nw = sizeof n48_fb_fs_spv / 4;
+        for (size_t i = 5; i < nw && (w[i] >> 16); i += w[i] >> 16) if ((w[i] & 0xffffu) == 43u) { consts++; if (w[i + 3]) nonzero++; }
+        checks++; if (consts != 2 || nonzero != 0 || sizeof n48_fb_vs_spv == 0) { fails++; printf("FAIL: the placeholder's colour is not transparent black\n"); }
+    }
     t_basic(); t_partial_file(); t_meta(); t_failure_backoff(); t_deferred_destroy(); t_publish_race();
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails != 0;

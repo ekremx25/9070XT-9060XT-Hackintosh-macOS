@@ -28,6 +28,7 @@ struct n48n_mode_result;   // Navi48NativeABI.h
 namespace n48hdmiregs { struct Image; }
 
 struct n48d1_geom;   // 871: dcn/navi48_disp2.h
+namespace n48auxowner { struct Request; struct Reply; }
 namespace n48dcn {
 // Raw DMU debug writes share the topology barrier; no SMU or engine lock.
 bool displayTopologyWriterEnter();
@@ -352,6 +353,7 @@ bool dp2IdleSlot(); uint32_t dp2IdleConnector();
 // An HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+bool auxTenRow(uint32_t mode, uint64_t pixHz);
 void dp2SetHdmiBootRelease(bool on);   // The boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
 void scanXSetRevokeLate(bool late);   // NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
 void dp2SetRingCarryOff(bool off); uint32_t dp2RingCarries();   // The pre-OS firmware ring is carried over its end before a transaction (NVRAM navi48-noringcarry=1 = off)
@@ -369,6 +371,9 @@ bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id);
 bool dp2EngineTarget();
 void s3RememberHdmi(unsigned phy);
 bool s3MixedReady();
+void s3RememberThird();                                                                  // three displays: the HDMI monitor on pipe 2, lit again after a sleep
+bool s3ThirdReady();
+uint32_t s3ThirdRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);      // 0 = lit
 bool s3SecondReady();
 uint32_t dp2EngineViewBoot(uint32_t port);   // stage 5: the native boot turns the engine's view on (0 = on)
 void dp2EngineSetMaxHz(uint32_t hz);         // the second display's own top rate (its EDID): engine rows above it are not listed
@@ -390,6 +395,7 @@ bool dp2RateBusy();
 // (A1b) the link follows the mode macOS selects (navi48_dp_want_runtime.inc). Arm: idempotent, after a successful op 6.
 void dpWantArm();
 void dpWantBootArm(uint32_t displays);   // 851 (N3)
+bool scanS3Held();
 void scanS3Hold(bool on);                // (S3 resume) the scan watchdogs stand still / run again (navi48_dcn.cpp)
 uint32_t coldSinkWake(char *note, size_t cap, bool second = false);   // The main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
 uint32_t coldLinkKhz();   // The link (x 4 lanes) the last cold light trained; 0 = none (navi48_coldlight.inc)
@@ -427,6 +433,10 @@ void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // The nub: macOS sel
 bool dp2VrrWanted();
 void dp2HdrWant(bool on, const uint8_t *sdp);   // The nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
 bool dp2HdrWanted();
+bool dp2I2cOffered();                // d30: DDC/CI of the second display's monitor (boot-arg navi48-d2ddc=0: off)
+bool dp2I2cPhase(const n48auxowner::Request &q, n48auxowner::Reply &r);
+void dp2HdrKick();                   // d29: look at the second display's HDR now
+bool dp2DeepAdvertise();              // d26: ARGB2101010 in the capability reply of the 4K on the second DisplayPort port
 bool dp2LinkLive();
 void dp2HotplugStart();              // Declared here for single-display boot arming (navi48_dp2_hotplug.inc)
 void dp2HotplugPause(bool paused);   // Declared here for the S3 resume (navi48_dp2_hotplug.inc)
@@ -479,6 +489,7 @@ uint32_t hdmiLeaseBeginForTrial(bool *adopted);  // adopt the hold token instead
 bool hdmiLeaseEndAdopted(uint32_t token, bool verified, bool mutationAttempted);
 bool dpHdrPendingSdrWhilePq(uint32_t slot, bool flag10);
 void zeroConsoleIfGraphical(uint64_t vramStart);
+void wsCloseClean();   // navi48_ws_close_clean.inc
 bool shutdownBlankDisplays(const char *why, bool powerOff);
 
 }  // namespace n48dcn
@@ -488,6 +499,8 @@ int auxOwnerPhase(IOService *, void *, void *);
 int dpCoordPhase(IOService *, void *, void *);
 void dpWantKick();
 }
+namespace n48audabi { struct Message; }
+namespace n48dcn { int audioPathCall(n48audabi::Message &); bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status); }
 
 #endif /* Navi48Dcn_hpp */
 

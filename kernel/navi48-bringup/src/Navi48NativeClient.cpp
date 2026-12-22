@@ -372,6 +372,7 @@ IOReturn IOAccelNavi48NativeClient::externalMethod(uint32_t selector, IOExternal
 		return amdgpu::n1c_scanx_register(r, si[0], static_cast<const n48n_scan_reg *>(args->structureInput), so);
 	case N48N_SEL_SCANX_PRESENT:
 		if (!shape(3, 3, 0, 0)) return kIOReturnBadArgument;
+		if (si[0] == 0ull && si[2] == 0x400ull) return amdgpu::n1c_m6_new_surface(r, si[1], so);   // a new display surface under this ID
 		if (si[0] == 0ull) { (void)n48dcn::bind(owner); return amdgpu::n1c_scan_slot_format(r, si[1], si[2], so); }   // Instance 0 = the main monitor's slot-format note
 		if (n48m6_latched_on() && n48m6flip_latched_on()) (void)n48dcn::bind(owner);   // N1: the display layer is bound only AFTER the latch check, so 'latch off -> nothing touched' is literal
 		return amdgpu::n1c_scanx_present(r, si[0], si[1], si[2], so);

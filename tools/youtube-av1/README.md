@@ -16,8 +16,8 @@ VP9 at 1440p.
 
 ## Safari
 
-Nothing to do, and the script is not needed there: Safari picks AV1 by itself, and with the installer's system-volume step
-(`authenticated-root` disabled) it decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card.
+Nothing to do, and the script is not needed there: Safari decodes VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra. AV1 needs the optional
+plug-in on the system volume (`authenticated-root` disabled, not recommended).
 Version 2.2-n48 hid VP9 from Safari on live streams (so YouTube sent H.264); 2.3-n48 drops that again, because Safari now decodes
 VP9 on the card (plug-in 0.2.1).
 

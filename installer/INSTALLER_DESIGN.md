@@ -173,6 +173,7 @@ plug-in's second decoder, `vp09`, which runs inside the GPU process: YouTube liv
 
 The app: there is no per-component consent screen; the plan ("Changes that will be made") lists the system-volume lines or the
 reason the step is skipped, before the Install button. `N48_SYSTEM_VIDEO=0` in the environment turns the step off (manual runs).
+0.10.6: the step is opt-in. A new install leaves the system volume alone unless `N48_SYSTEM_VIDEO=1`; `system-video` by hand still works.
 
 Tests (`installer/tests/system_video_test.sh`, fake mode: `N48_SYSVOL` = a folder standing for the mounted volume, `N48_AUTHROOT`,
 `N48_FAKE_BLESS_FAIL`, `N48_SIGN_TOOL` = stub signer), 20 checks: authenticated root on (plan line, skipped, nothing touched); full

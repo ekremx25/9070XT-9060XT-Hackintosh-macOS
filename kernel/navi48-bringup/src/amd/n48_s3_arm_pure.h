@@ -47,6 +47,13 @@ constexpr Mixed mixed(unsigned primary,unsigned phy,bool slot,bool adopted,bool 
 constexpr unsigned template_id(Mixed m,unsigned i){
     return i>=3 ? 0 : m==Mixed::AdoptedB ? 16+2*i : m==Mixed::AdoptedC ? 3+2*i : m==Mixed::BootD ? 8+2*i : 0;
 }
+// Three displays (two DisplayPort links and the HDMI monitor on pipe 2): the boot's three firmware commands, in the boot's order.
+constexpr unsigned third_template(bool onC,unsigned i){ return i>=3 ? 0 : onC ? 21+i : 8+2*i; }
+enum class ThirdSink { Wait, GiveUp, Go };
+// The monitor may still be waking: its hot-plug pin and its EDID are only read, until both are there or the time is over. Another monitor is not lit.
+constexpr ThirdSink third_sink(bool plugged,bool edidRead,bool sameEdid,unsigned waitedMs,unsigned limitMs){
+    return plugged && edidRead ? (sameEdid ? ThirdSink::Go : ThirdSink::GiveUp) : waitedMs>=limitMs ? ThirdSink::GiveUp : ThirdSink::Wait;
+}
 constexpr bool second_layout(bool supported, bool foreign, unsigned primary, unsigned second,
                              bool live, bool generic4k, bool disabled) {
     return supported && foreign && dp_pair(primary,second) && live && !generic4k && !disabled;
