@@ -29,19 +29,27 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.5
+## Current release — 0.10.6
 
-Download **RDNA4-macOS-0.10.5.dmg** and **SHA256SUMS-0.10.5.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.5)
+Download **RDNA4-macOS-0.10.6.dmg** and **SHA256SUMS-0.10.6.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.6)
 
 > **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-- **Sleep and GPU video decoding** — On a dual-DisplayPort RX 9070 XT, opening a video after S3 wake could freeze the browser and desktop. The driver now waits for the first display to become active before sending the pending display count and memory watermark table. It stages video firmware before playback and checks that the hardware consumes the first command.
-- **Verified on RX 9070 XT** — After wake, the 4K monitor returned to 160 Hz, the 1080p monitor returned to 165 Hz, and the GPU decoded 1080p AV1. All 76 kernel host tests passed.
-- **Experimental configurations** — The driver can now select other supported DP port pairs and restore a secondary HDMI display with DP as the primary. These new routes and the RX 9060 XT have not been hardware-tested with this release. Existing RX 9060 XT sleep settings are preserved. The new wake path excludes HDMI as the primary display and three-display layouts. Available rates depend on the monitor and link.
-- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.5.txt`, install `RDNA4-macOS-0.10.5.dmg` and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+- **HDR on a 4K DisplayPort monitor** — HDR now also works when the 4K monitor is the second DisplayPort display, with correct colours from the login screen on. Tested on an RX 9070 XT.
+- **4K and 1440p monitors at start** — RDNA4 Install sets OpenCore `UEFI -> Output -> Resolution` to `Max` when it is empty or below 2560 pixels wide. A 4K main monitor started at 1920x1080 did not work properly. A larger value you chose is kept, and Uninstall restores the old one.
+- **One monitor on HDMI** — The driver took a single HDMI monitor for a second display and started without acceleration. Fixed; confirmed by a tester on an RX 9070 with a 4K HDMI display. The video engine was also blocked in this layout. That second fix has not been tested on a card yet.
+- **Slow starts with `-v`** — A slow boot console no longer holds up the driver: most log lines go to the driver's own log only.
+- **System volume stays sealed** — RDNA4 Install no longer adds the AV1 decoder to the macOS system volume, so `authenticated-root` can stay enabled. Safari decodes H.264, HEVC and 8-bit VP9 on the card without it. If you already use the AV1 decoder, it stays and is updated.
+- **Three displays: right picture on each monitor** — On an RX 9070 / 9070 XT with two DisplayPort monitors and one HDMI monitor, the second and third monitor showed each other's desktop. Fixed. If they are still exchanged, set NVRAM `navi48-m6order=2` and restart.
+- **Three displays: sleep** — The HDMI monitor stayed without a picture after sleep; it now comes back with the other two. After a wake the second and third monitor could also show the same picture, or change between an older and a newer one, often only after logging out. Fixed: the driver now tells macOS that the displays are awake and recognises new display surfaces. Tested on an RX 9070 XT with several sleeps in a row. As before, real sleep needs the tested 4K main monitor; with other main monitors Sleep only turns the displays off.
+- **Shutdown** — The distorted picture at shutdown and restart is gone; the screens turn black instead.
+- **First start after installing or updating** — Parts of the login screen could be pink while shaders were being prepared. They are now left out until they are ready. Not yet confirmed on a fresh installation.
+- **Sound over HDMI (optional, off)** — In the same three-display setup the HDMI monitor can be a macOS sound output. It is not installed by default: see the folder `HDMI Sound (optional)` on the DMG. Tested with one monitor on an RX 9070 XT. On an RX 9060 XT it is experimental and has not been tried. No sound over DisplayPort yet.
+- **Known issues** — This release was not tested on an RX 9060 XT.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.6.txt`, open `RDNA4-macOS-0.10.6.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
 
 ## Requirements
 
