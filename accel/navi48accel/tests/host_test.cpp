@@ -1014,6 +1014,15 @@ static void a13_abi4(const std::string &root) {
     expect_u("A13: a clean list drops nothing", fb4_collect(&s, fake_mode_at, nullptr, &l), 0); expect_u("A13: four rows", l.n, 4); expect_u("A13: asked until the hook says stop (5 calls)", (uint64_t)g4calls, 5);
     expect(l.m[0].id == 1 && l.m[0].flags == (N48_DM4_VALID | N48_DM4_SAFE | N48_DM4_DEFAULT) && l.m[3].id == 4 && l.m[3].flags == N48_DM4_VALID && l.m[3].refresh1616 == (165u << 16), "A13: row 0 is Valid | Safe | Default, the others Valid only");
     { g4[2].flags |= N48_DM4_SAFE | N48_DM4_DEFAULT; fb4_collect(&s, fake_mode_at, nullptr, &l); expect(l.m[2].flags == N48_DM4_VALID, "A13: an extra row can never be Safe or Default (macOS keeps starting in id 1)"); g4[2] = row4(3, 1920, 1080, 144); }
+    {   // 0.0.33: the 10-bit mark of a row survives the copy (with and without HDR10 twins) and is what offers the 30-bit depth; the twins follow their row
+      g4[0].flags |= kDm4Ten; g4[3].flags |= kDm4Ten; g4[0].pixHz = 148500000ull; g4[3].pixHz = 389880000ull; Fb4List t{}; fb4_collect(&s, fake_mode_at, nullptr, &t);
+      N48DispSnap ts = s; ts.edidLen = 128u;
+      expect(t.n == 4 && t.m[0].flags == (N48_DM4_VALID | N48_DM4_SAFE | N48_DM4_DEFAULT | kDm4Ten) && fb4_aux30(ts, &t.m[0]) && fb4_aux30(ts, &t.m[3]), "0.0.33: rows the kext marks as 10-bit offer the 30-bit depth");
+      expect(!fb4_aux30(ts, &t.m[1]) && !fb4_aux30(ts, &t.m[2]), "0.0.33: rows without the mark do not");
+      g4n = 6; g4[4] = g4[3]; g4[4].id |= N48_DM4_HDR_ID; g4[4].flags = N48_DM4_VALID | N48_DM4_HDR; g4[5] = g4[2]; g4[5].id |= N48_DM4_HDR_ID; g4[5].flags = N48_DM4_VALID | N48_DM4_HDR;
+      fb4_collect(&s, fake_mode_at, nullptr, &t);
+      expect(t.n == 6 && fb4_aux30(ts, &t.m[3]) && fb4_aux30(ts, &t.m[4]) && !fb4_aux30(ts, &t.m[5]), "0.0.33: an HDR10 twin offers the depths of its SDR row");
+      g4n = 4; g4[0] = row4(1, 1920, 1080, 60); g4[3] = row4(4, 1920, 1080, 165); }
     { Fb4List e{}; expect_u("A13: no hook = the snapshot's mode alone", fb4_collect(&s, nullptr, nullptr, &e), 0xFFFFFFFFu); expect(e.n == 1 && e.m[0].id == 1 && e.m[0].w == 1920 && e.m[0].pitchBytes == 7680, "A13: the single-mode list"); }
     { g4[0] = row4(1, 1920, 1080, 75); Fb4List e{}; expect_u("A13: row 0 with another refresh is not the snapshot: nothing of the list is trusted", fb4_collect(&s, fake_mode_at, nullptr, &e), 0xFFFFFFFFu); expect_u("A13: ... one mode", e.n, 1);
       g4[0] = row4(2, 1920, 1080, 60); expect_u("A13: row 0 with another id", fb4_collect(&s, fake_mode_at, nullptr, &e), 0xFFFFFFFFu); g4[0] = row4(1, 1920, 1080, 60); }

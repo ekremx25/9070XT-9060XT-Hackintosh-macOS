@@ -324,13 +324,15 @@ inline bool fb4_row_ok(const N48DispSnap *s, const N48DispMode4 *m) {
     if (m->w > 7680u || m->h > 4320u || m->refresh1616 < (10u << 16) || m->refresh1616 > (500u << 16)) return false;
     return (uint64_t)m->pitchBytes * m->h <= kFb4DrawCap;
 }
+// A row the bring-up kext runs at 10 bits per colour (EDID and link carry it): macOS may also select it as ARGB2101010. fb4_collect keeps the mark (up to aux 0.0.32 it
+// dropped it, so no second display but the 4K DSC rows ever offered the 30-bit desktop: GB-2717FF, 23 Dec 2026).
+constexpr uint32_t kDm4Ten = 0x20u;
 inline bool fb4_aux30(const N48DispSnap &snap, const N48DispMode4 *m) {
         if (!m || (m->flags & N48_DM4_VRR) || snap.edidLen < 128) return false;
         // 4K DSC HDR twins must offer the same depth index as the SDR drawing mode.
         const bool hdr = (m->flags & N48_DM4_HDR) != 0;
         if (hdr != ((m->id & N48_DM4_HDR_ID) != 0)) return false;
-        if (hdr && (m->flags & 0x20u)) return false;
-        if (m->flags & 0x20u) return m->pixHz && m->pixHz<=576000000ull;
+        if (m->flags & kDm4Ten) return m->pixHz && m->pixHz<=576000000ull;
         const unsigned bits=(snap.edid[20]>>4)&7;
         if (snap.edid[19]<4 || !(snap.edid[20]&128) || bits<3 || bits>6) return false;
         const uint32_t hz = (m->refresh1616+32768u)>>16;
@@ -355,19 +357,25 @@ inline uint32_t fb4_collect(const N48DispSnap *s, fb4_mode_at_fn at, void *nub, 
     N48DispMode4 r; uint32_t dropped = 0u;
     for (unsigned i = 0; i < sizeof(r); i++) ((uint8_t *)&r)[i] = 0;
     if (at(nub, 0u, &r) != 0 || !n48disp_mode4_is_live(s, &r)) return 0xFFFFFFFFu;
-    l->m[0].htotal = r.htotal; l->m[0].vtotal = r.vtotal;                       // row 0 stays Valid | Safe | Default whatever the hook says
+    l->m[0].htotal = r.htotal; l->m[0].vtotal = r.vtotal; l->m[0].flags |= r.flags & kDm4Ten;      // row 0 stays Valid | Safe | Default whatever the hook says
     for (uint32_t ord = 1u; ord < N48_DISP_MODES4_MAX && l->n < N48_DISP_MODES4_MAX; ord++) {
         for (unsigned i = 0; i < sizeof(r); i++) ((uint8_t *)&r)[i] = 0;
         if (at(nub, ord, &r) != 0) break;
         bool dup = false;
         for (uint32_t k = 0; k < l->n; k++) if (l->m[k].id == r.id) dup = true;
         if (dup || !fb4_row_ok(s, &r)) { dropped++; continue; }      // Also a drawing size larger than the plane
-        r.flags &= (N48_DM4_VALID | N48_DM4_VRR | N48_DM4_HDR | 0x00ff0000u);          // never Safe, never Default: macOS keeps starting in id 1 (0.0.24: the Variable / HDR10 marks stay, see below)
+        r.flags &= (N48_DM4_VALID | N48_DM4_VRR | N48_DM4_HDR | kDm4Ten | 0x00ff0000u);          // never Safe, never Default: macOS keeps starting in id 1 (0.0.24: the Variable / HDR10 marks stay, see below)
         l->m[l->n++] = r;
     }
     // The marks are used only when the bring-up kext lists HDR10 twins (it does so only for an aux that asked, N48_DTR_AUX_HDR). A list without one is
     // answered exactly as aux 0.0.23 did: every extra row a plain row (Valid alone).
-    if (!fb4_has_hdr(l)) for (uint32_t i = 1u; i < l->n && i < N48_DISP_MODES4_MAX; i++) l->m[i].flags &= N48_DM4_VALID;
+    if (!fb4_has_hdr(l)) for (uint32_t i = 1u; i < l->n && i < N48_DISP_MODES4_MAX; i++) l->m[i].flags &= (N48_DM4_VALID | kDm4Ten);
+    // An HDR10 twin offers the depths of its SDR row: turning HDR on or off never changes the list of depths.
+    for (uint32_t i = 1u; i < l->n && i < N48_DISP_MODES4_MAX; i++) {
+        if (!(l->m[i].flags & N48_DM4_HDR)) continue;
+        l->m[i].flags &= ~kDm4Ten;
+        for (uint32_t k = 0u; k < l->n; k++) if (!(l->m[k].flags & N48_DM4_HDR) && l->m[k].id == (l->m[i].id & ~N48_DM4_HDR_ID)) l->m[i].flags |= l->m[k].flags & kDm4Ten;
+    }
     return dropped;
 }
 // Does this row need the framebuffer's own aperture (its buffer is larger than the snapshot's)?
