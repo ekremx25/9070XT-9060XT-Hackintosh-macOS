@@ -98,6 +98,7 @@ n48dplt::Live dplt_live(dcn41_dp_profile60 *profile) {
 }
 
 static void*gDp160ForwardOwner;
+static void dpFreezeBlack(uint64_t mc,uint64_t bytes);   // navi48_dp_want_runtime.inc
 struct DpLinkTest {
  uint32_t targetHz=120; // only the separate private160 coordinator selects160
  // roadmap-4k160 827 (D1b-2): set only by the 160 owner's round re-arm (Dp160Trial::rearm_round_state). A round takes the scan
@@ -474,7 +475,8 @@ struct DpLinkTest {
     (unsigned)copied,copyReport.status,copyReport.attempted,copyReport.completed,copyReport.fence,
     (unsigned long long)copyReport.bytes,(unsigned long long)copyReport.sourceMc,(unsigned long long)copyReport.destMc,
     (unsigned long long)(now_us()-t0),(unsigned long long)copyReport.nonce);
-   if(!copied)return refuse("sdma-copy",copyReport.status);}
+   if(!copied)return refuse("sdma-copy",copyReport.status);
+   dpFreezeBlack(privateFrame.range.mc,privateFrame.imageBytes);}
   {const IOReturn rc=dpprod::n1c_dp_snapshot_seal(producerRef,producerToken,privateFrame,copyReport);
    if(rc!=kIOReturnSuccess)return refuse("seal",(uint32_t)rc);}
   mc=privateFrame.range.mc;bytes=privateFrame.range.bytes;

@@ -228,7 +228,7 @@ int n48s_sdr10_277(void) {
 static _Atomic int n48s_q277_fail;
 static _Atomic uint64_t n48s_q277_retry;
 static _Atomic int n48s_q277_last = -1;
-// 1: the kernel lets a 10-bit frame go to the DP plane now; 0: copy ARGB8888 (it said so); -1: no answer (an older kernel, not acquired).
+// 1: the kernel lets a 10-bit frame go to the DP plane now; 0: copy ARGB8888 (it said so, or the plane is not acquired); -1: no answer (an older kernel).
 // No lock held (one call to the kernel).
 int n48s_k10ok_277(void) {
     if (!N48X.call) return -1;
@@ -236,6 +236,10 @@ int n48s_k10ok_277(void) {
     if (atomic_load(&n48s_q277_fail) >= 8 && now < atomic_load(&n48s_q277_retry)) return -1;   // 8 refusals in a row: ask again only every 10 s
     const uint64_t in[3] = { 0, 0, 0x200 }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
     const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
+    // Metal 304: "not ready" is an answer. The first frames of a login are copied before the kernel has acquired the plane, which is the firmware's ARGB8888 then and
+    // stays so until the boot's rate round is over. With HDR on, such a frame went raw as ARGB2101010 (Metal 229's rule), and after 8 of them nobody asked again for 10 s:
+    // the login screen showed wrong colours (RX 9070 XT, 23 Dec 2026). A copied slot carries its own format, so ARGB8888 is right whenever the plane is not ours yet.
+    if (rc == -ENODEV) { static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 4) N48LOG("Metal 304: the plane is not acquired yet: this frame is copied as ARGB8888"); return 0; }
     if (rc || no != 3) {
         const int k = atomic_fetch_add(&n48s_q277_fail, 1) + 1;
         if (k >= 8) atomic_store(&n48s_q277_retry, now + 10000000000ull);

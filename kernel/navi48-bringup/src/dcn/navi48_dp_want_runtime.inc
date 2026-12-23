@@ -48,7 +48,7 @@ constexpr uint64_t kBootHdrBackNs=300000000ull;
 static bool dpLoginFast(){
  static uint32_t cached=0;   // 0 unread, 1 on, 2 off
  if(!cached){uint32_t v=1;cached=(PE_parse_boot_argn("navi48-loginfast",&v,sizeof(v))&&v==0u)?2u:1u;
-  N48LOG("boot rates: login timing %s (boot-arg navi48-loginfast%s)",cached==1u?"fast (0.1.141: 2 looks, HDR back 300 ms after live)":"0.1.140 (4 looks, 5 s HDR hold)",cached==1u?" absent":"=0");}
+  N48LOG("boot rates: login timing %s (boot-arg navi48-loginfast%s)",cached==1u?"fast (2 looks, HDR back as soon as the rate is live)":"0.1.140 (4 looks, 5 s HDR hold)",cached==1u?" absent":"=0");}
  return cached==1u;
 }
 constexpr uint32_t kBootMaxTicks=360u;     // 3 minutes of looks, then this boot stays as it is
@@ -101,7 +101,7 @@ static void dpBootRun(uint32_t wantedMilliHz,uint32_t targetHz=160u){
  dpBootNote(live?3u:4u,text);
  if(live&&dpLoginFast()){   // The link is stable now; the 5 s suspension hold only guarded a tool right after an operation
   const uint64_t back=::now_ns()+kBootHdrBackNs;
-  if(__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE)>back)__atomic_store_n(&gHdrHoldUntil,back,__ATOMIC_RELEASE);
+  if(__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE)>back-kBootHdrBackNs)__atomic_store_n(&gHdrHoldUntil,back-kBootHdrBackNs,__ATOMIC_RELEASE);   // 0.1.190: the main packet in this same tick (HDR frames are on the screen again)
   if(dp2EngineTarget()&&__atomic_load_n(&gVrrP[1].holdUntilNs,__ATOMIC_SEQ_CST)>back)__atomic_store_n(&gVrrP[1].holdUntilNs,back,__ATOMIC_SEQ_CST);}   // the round moved the second display's link
  if(dp2EngineTarget())dp2HdrKick();   // d29: HDR frames of the login screen: black until the packet is on, and that soon
 }
@@ -218,6 +218,18 @@ static const char*dp4kLinkName(n48dp4k::LinkState st,uint32_t hz,char*buf,size_t
   default:return "not actionable";}
 }
 // HDR stage 2: RDNA4FB's answer (Navi48DpHdr.h) and the per-tick decision (navi48_dp_hdr.inc does the registers).
+static bool dpHdrQuery(n48dphdr::State*out);
+// The frame a rate round shows until the new rate is live and measured (about 2 s). The round scans ARGB8888 without the HDR packet: an HDR frame, or a 10-bit one
+// that no 8-bit frame replaced, has wrong colours there (the login screen with HDR on). Black instead, as on the second display (sxEngineFreeze).
+static void dpFreezeBlack(uint64_t mc,uint64_t bytes){
+ n48dphdr::State h{};
+ const bool hdr=dpHdrQuery(&h)&&h.wanted==1u,ten=__atomic_load_n(&gScanFmtLast,__ATOMIC_ACQUIRE)==10u;
+ if(!hdr&&!ten)return;
+ const uint64_t base=gDcn.dev->vramMcBase,t0=::now_ns();
+ const bool in=mc>=base&&mc-base<=gDcn.dev->bar0Size&&bytes<=gDcn.dev->bar0Size-(mc-base);
+ if(in){amdgpu::bar0_memset_vram(*gDcn.dev,mc-base,0xFF000000u,bytes);amdgpu::amdgpu_hdp_flush(*gDcn.dev);}
+ N48LOG("DP capture: %s: %s (%llu us)",hdr?"an HDR frame, the packet is off during the round":"a 10-bit frame, the round scans 8-bit",in?"black instead":"NOT black (outside the CPU window)",(unsigned long long)((::now_ns()-t0)/1000ull));
+}
 static bool dpHdrQuery(n48dphdr::State*out){
  if(!out||!gDcn.owner)return false;auto*pci=gDcn.owner->getProvider();if(!pci)return false;
  auto*it=pci->getChildIterator(gIOServicePlane);if(!it)return false;
