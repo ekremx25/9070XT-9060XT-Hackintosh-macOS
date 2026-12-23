@@ -79,6 +79,7 @@
 #include "n48_tonereuse.h"   // Metal 303
 #include "n48_shadow305.h"   // Metal 305
 #include "n48_shadow306.h"   // Metal 306
+#include "n48_lazy307.h"     // Metal 307
 #include "n48_impcache.h"  // P4 import cache + classify cache decisions; build 16: F2 default-on, F1 fallback decision, failure-injection hook (host test: test-impcache.c)
 #include "n48_ledger.h"    // build 16 (P5): live-import ledger (Step 0) + the F3 use-count policy (host test: test-ledger.c)
 #include "n48_ioalias.h"   // build 16 (P1): per-command-buffer aliasing of IOSurface wrappers (host test: test-ioalias.c)

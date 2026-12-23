@@ -10,7 +10,7 @@
 #define N48FS306_BURST     48u                    // surfaces
 #define N48FS306_PER_S     12u
 #define N48FS306_BURST_B   (1024ull << 20)        // bytes
-#define N48FS306_PER_S_B   (256ull << 20)
+#define N48FS306_PER_S_B   (512ull << 20)         // a page that redraws hands over about five 81 MiB half-float surfaces a second
 typedef struct { uint64_t lastNs, bytes; uint64_t milli; int init; } n48fs306;   // milli = thousandths of a surface, so a short interval is not lost
 static inline int n48fs306_take(n48fs306 *b, uint64_t size, uint64_t now) {
     if (!b->init) { b->init = 1; b->lastNs = now; b->bytes = N48FS306_BURST_B; b->milli = N48FS306_BURST * 1000ull; }

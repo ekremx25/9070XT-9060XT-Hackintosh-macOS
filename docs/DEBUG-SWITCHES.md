@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-207 names.
+208 names.
 
 | Name | Read by |
 |---|---|
@@ -36,6 +36,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-imp-oneclass` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-impcache` | **metal/navi48metal**: `metal/navi48metal/n48_impcache.h` |
 | `/private/tmp/n48m-lateschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-lazy307` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-metal3` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/n48_m3.h`, `metal/navi48metal/n48_m3apps.h` (+1) |
 | `/private/tmp/n48m-metal4` | **metal/navi48metal**: `metal/navi48metal/Navi48Metal4.m`, `metal/navi48metal/n48_m4.h`, `metal/navi48metal/n48_m4default.h` (+1) |
 | `/private/tmp/n48m-metal4-family` | **metal/navi48metal**: `metal/navi48metal/n48_m4default.h` |

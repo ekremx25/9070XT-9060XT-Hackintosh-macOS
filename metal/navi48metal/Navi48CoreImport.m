@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 #include "n48_shadowtoken.h"
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -344,19 +345,53 @@ int n48d272_on(void) {
     return atomic_load(&val);
 }
 // Metal 302 (n48_hdr302.h). Off: /private/tmp/n48m-nohdr302 (looked at once a second; surfaces made before keep their shadow).
-int n48s_hdr302(IOSurfaceRef s) {
+static void n48s_surface_name(IOSurfaceRef s, char *name, size_t n) {
+    name[0] = 0;
+    CFTypeRef v = IOSurfaceCopyValue(s, CFSTR("IOSurfaceName"));
+    if (v && CFGetTypeID(v) == CFStringGetTypeID() && !CFStringGetCString((CFStringRef)v, name, (CFIndex)n, kCFStringEncodingUTF8)) name[0] = 0;
+    if (v) CFRelease(v);
+}
+// Metal 307 (n48_lazy307.h): the tester's names, from the root-made file /private/tmp/n48m-lazy307 (read once a second; surfaces already shadowed keep their rule until
+// their next texture). No file = nothing listed.
+static int n48lz307_listed(const char *name) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static n48lz307_list l; static uint64_t next;
+    const uint64_t now = n48_now();
+    pthread_mutex_lock(&mu);
+    if (now >= next) {
+        next = now + 1000000000ull;
+        char b[600]; ssize_t n = 0; const int fd = n48_switch_open_root("/private/tmp/n48m-lazy307");
+        if (fd >= 0) { n = read(fd, b, sizeof b); close(fd); }
+        n48lz307_list k; n48lz307_parse(&k, b, n > 0 ? (size_t)n : 0u);
+        if (memcmp(&k, &l, sizeof k)) { l = k; N48LOG("Metal 307: %d surface name(s) in /private/tmp/n48m-lazy307: their copies to system memory may wait", l.n); }
+    }
+    const int r = n48lz307_has(&l, name);
+    pthread_mutex_unlock(&mu);
+    return r;
+}
+static struct { pthread_mutex_t mu; n48lz307_ent t[N48LZ307_N]; } N48WB307 = { .mu = PTHREAD_MUTEX_INITIALIZER };
+void n48lz307_wrote(n48sh_e *e, uint64_t bytes) {   // WindowServer copies rows of a shadow back to the pages (log only)
+    if (!N48SH.ws) return;
+    char name[N48LZ307_LEN]; n48s_surface_name(e->owner, name, sizeof name);
+    pthread_mutex_lock(&N48WB307.mu); n48lz307_note(N48WB307.t, name, e->w, e->h, bytes); pthread_mutex_unlock(&N48WB307.mu);
+}
+static void n48lz307_report(void) {   // every 10 s: the four largest sums
+    n48lz307_ent top[4]; int n = 0;
+    pthread_mutex_lock(&N48WB307.mu);
+    for (int b; n < 4 && (b = n48lz307_top(N48WB307.t)) >= 0; n++) { top[n] = N48WB307.t[b]; N48WB307.t[b].n = 0; }
+    memset(N48WB307.t, 0, sizeof N48WB307.t);
+    pthread_mutex_unlock(&N48WB307.mu);
+    for (int i = 0; i < n; i++) if (top[i].bytes >= (64ull << 20))
+        N48LOG("Metal 307 (10 s): \"%s\" %ux%u copied back to system memory x%u, %llu MiB", top[i].name, top[i].w, top[i].h, top[i].n, (unsigned long long)(top[i].bytes >> 20));
+}
+int n48s_hdr302(IOSurfaceRef s, unsigned bpp) {
     if (!n48_is_ws() || !n48d272_on()) return 0;
     static _Atomic uint64_t next; static _Atomic int val = 1;
     const uint64_t now = n48_now(), nx = atomic_load(&next);
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nohdr302", F_OK) != 0);
-    if (!atomic_load(&val)) return 0;
-    char name[64]; name[0] = 0;
-    CFTypeRef v = IOSurfaceCopyValue(s, CFSTR("IOSurfaceName"));
-    if (v && CFGetTypeID(v) == CFStringGetTypeID() && !CFStringGetCString((CFStringRef)v, name, sizeof name, kCFStringEncodingUTF8)) name[0] = 0;
-    if (v) CFRelease(v);
-    const int kind = n48hdr302_kind(name, 8u);
+    char name[N48LZ307_LEN]; n48s_surface_name(s, name, sizeof name);
+    const int kind = atomic_load(&val) ? n48hdr302_kind(name, bpp) : 0;
     if (kind) { static _Atomic uint64_t n; const uint64_t k = atomic_fetch_add(&n, 1) + 1; if (k <= 8 || k % 5000 == 0) N48LOG("Metal 302: HDR surface %u \"%s\" %zux%zu is kept in VRAM (#%llu) (/private/tmp/n48m-nohdr302 turns it off)", (unsigned)IOSurfaceGetID(s), name, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), (unsigned long long)k); }
-    return kind;
+    return kind ? kind : n48lz307_listed(name) ? N48HDR302_LISTED : 0;
 }
 n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize, int disp) {
     n48sh_latch();
@@ -454,7 +489,7 @@ void n48sh_ref(n48sh_e *e) { pthread_mutex_lock(&N48SH.mu); e->refs++; pthread_m
 void n48sh_tick(unsigned tick) {
     n48r303_tick();
     if (!N48SH.latched) return;
-    if (N48SH.ws) n48so305_report();
+    if (N48SH.ws) { n48so305_report(); n48lz307_report(); }
     n48sh_drain(0);
     if (atomic_load(&n48d272_made) && tick % 6 == 5) N48LOG("T1 Metal 272 display surfaces in VRAM: %llu shadow(s) made, write-backs to the pages %llu done / %llu skipped (switch %s)", (unsigned long long)atomic_load(&n48d272_made), (unsigned long long)atomic_load(&n48d272_wbDone), (unsigned long long)atomic_load(&n48d272_wbSkips), n48d272_on() ? "ON" : "OFF");
     const uint64_t c = atomic_load(&N48SH.created), a = atomic_load(&N48SH.attached), u = atomic_load(&N48SH.uploads), k = atomic_load(&N48SH.skips), wb = atomic_load(&N48SH.writebacks), b = atomic_load(&N48SH.bumps);

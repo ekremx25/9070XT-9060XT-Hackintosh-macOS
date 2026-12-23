@@ -394,6 +394,7 @@ void n48sh_writeback_rows(VkCommandBuffer cmd, N48Texture *t, int32_t y0, int32_
     if (off + n > e->alloc) n = off < e->alloc ? e->alloc - off : 0;
     if (!n) return;
     const VkBufferCopy bc = { .srcOffset = off, .dstOffset = off, .size = n };
+    if (!e->disp) n48lz307_wrote(e, n);
     n48_full_barrier(cmd);
     vkCmdCopyBuffer(cmd, e->buf, [t n48IOSBuffer], 1, &bc);
     VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT };

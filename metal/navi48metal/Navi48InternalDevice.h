@@ -316,7 +316,8 @@ N48_SHARED void n48so305_pages(IOSurfaceRef s, uint8_t why);   // Metal 305: cou
 #define N48D272_MIN_BYTES (4ull << 20)
 #define N48D272_WB_NS 500000000ull
 #include "n48_hdr302.h"
-N48_SHARED int n48s_hdr302(IOSurfaceRef s);   // Metal 302: 2 / 3 = an HDR working surface of WindowServer (n48sh_get's disp), 0 = not one
+N48_SHARED void n48lz307_wrote(n48sh_e *e, uint64_t bytes);   // Metal 307: counts WindowServer's copies back to system memory, by surface name
+N48_SHARED int n48s_hdr302(IOSurfaceRef s, unsigned bpp);   // Metal 302: 2 / 3 = an HDR working surface of WindowServer (n48sh_get's disp), 0 = not one
 // ---- defined in Navi48CoreImport.m
 N48_SHARED extern _Atomic uint64_t n48d272_wbSkips, n48d272_wbDone, n48d272_made;
 N48_SHARED int n48d272_on(void);

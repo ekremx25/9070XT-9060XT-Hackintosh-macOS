@@ -7,7 +7,7 @@
 #pragma once
 #include <string.h>
 #include <stdint.h>
-enum { N48HDR302_NO = 0, N48HDR302_VIDEO = 2, N48HDR302_ASSEMBLY = 3 };      // = n48sh_e.disp (1 = a display surface)
+enum { N48HDR302_NO = 0, N48HDR302_VIDEO = 2, N48HDR302_ASSEMBLY = 3, N48HDR302_LISTED = 4 };      // = n48sh_e.disp (1 = a display surface)
 static inline int n48hdr302_kind(const char *name, unsigned bytesPerPixel) {
     if (!name || bytesPerPixel != 8u) return N48HDR302_NO;
     return !strcmp(name, "CoreDisplay Assembly") ? N48HDR302_ASSEMBLY : !strcmp(name, "CA Forward DM") ? N48HDR302_VIDEO : N48HDR302_NO;

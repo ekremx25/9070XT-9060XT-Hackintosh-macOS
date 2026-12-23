@@ -518,7 +518,7 @@ N48_DNR(N48Texture)
             if (_shWhy == 7 && (uint64_t)ialloc >= N48D272_MIN_BYTES && _fmt->bpp == 4 && poff == 0 && pc <= 1 && _w == sw && _h == sh && shFits && n48d272_on() &&
                 n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { _shWhy = 0; disp272 = 1; }
             else if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { if (n48d272_on()) disp272 = 1; else _shWhy = 2; }
-            if (!_shWhy && !disp272 && _fmt->bpp == 8) disp272 = n48s_hdr302(s);   // Metal 302: the HDR working surfaces of WindowServer
+            if (!_shWhy && !disp272) disp272 = n48s_hdr302(s, (unsigned)_fmt->bpp);   // Metal 302: the HDR working surfaces of WindowServer
             if (!_shWhy) {
                 n48sh_e *se = n48sh_get(s, (uint32_t)sw, (uint32_t)sh, (uint32_t)bpr, spf, (uint64_t)ialloc, mr.memoryTypeBits, mr.size, disp272);
                 if (se) {
