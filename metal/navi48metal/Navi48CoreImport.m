@@ -151,6 +151,21 @@ static int n48sh_firsttouch_on(void) {   // 1 = kill file /private/tmp/n48m-sh-f
     if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-sh-firsttouch", F_OK) == 0);
     return atomic_load(&val);
 }
+// Metal 306 (n48_shadow306.h): every process, its own budget. Off: /private/tmp/n48m-noshadow306 (looked at once a second; a sandboxed process may not see it).
+static _Atomic uint64_t n48fs306_given, n48fs306_kept;
+static BOOL n48fs306_first(uint64_t alloc) {
+    static _Atomic uint64_t next; static _Atomic int val = -1;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static n48fs306 b;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noshadow306", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v) N48LOG("Metal 306: a new big surface lives in VRAM from its first use (up to %u at once, then %u a second): %s", N48FS306_BURST, N48FS306_PER_S, v ? "ON (/private/tmp/n48m-noshadow306 turns it off)" : "OFF (/private/tmp/n48m-noshadow306)");
+    }
+    if (atomic_load(&val) == 0) return NO;
+    pthread_mutex_lock(&mu); const int ok = n48fs306_take(&b, alloc, now); pthread_mutex_unlock(&mu);
+    atomic_fetch_add(ok ? &n48fs306_given : &n48fs306_kept, 1);
+    return ok ? YES : NO;
+}
 static BOOL n48_imp_unproven(uint32_t sid, uint64_t alloc) {
     if (!N48IC.on) return NO;
     pthread_mutex_lock(&N48IC.mu); const int u = n48ic_id_unproven(&N48IC.c, sid, alloc); pthread_mutex_unlock(&N48IC.mu);
@@ -365,7 +380,7 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     // already published a shadow token on it (or N48SH.test / n48m-sh-firsttouch is active). Stops Chromium's 71 fps transient
     // 20 MiB per-frame IOSurfaces from churning 1.4+ GiB/s of hi-VRAM shadows and filling gShadows[256].
     uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
-    if (!disp && !N48SH.test && !tok && !n48sh_firsttouch_on() && n48_imp_unproven(sid, alloc)) {
+    if (!disp && !N48SH.test && !tok && !n48sh_firsttouch_on() && n48_imp_unproven(sid, alloc) && !n48fs306_first(alloc)) {   // Metal 306: within the budget at once
         atomic_fetch_add(&N48SH.early, 1);
         static _Atomic int ul; if (atomic_fetch_add(&ul, 1) < 12) N48LOG("Metal 294 shadows: IOSurface %u %ux%u (%llu KiB): deferred until proven reuse (unproven import, no token yet)", sid, w, h, (unsigned long long)(alloc >> 10));
         return NULL;
@@ -446,10 +461,10 @@ void n48sh_tick(unsigned tick) {
     static uint64_t lastSig; const uint64_t sig = c * 7 + a * 13 + u * 17 + k * 19 + wb * 23 + b * 29;
     if (sig != lastSig || (tick % 6 == 5 && atomic_load(&N48SH.live))) {
         lastSig = sig;
-        N48LOG("T1 shadows %s: early-no=%llu live=%llu created=%llu attached=%llu none=%llu refused=%llu failed=%llu | uploads=%llu (re=%llu) skipped(seed equal)=%llu write-backs=%llu (row bands %llu; whole: draws %llu clear %llu untracked %llu no-entry %llu) seed-bumps=%llu invalidated=%llu opt-outs=%llu [%s pid %d, cumulative]",
+        N48LOG("T1 shadows %s: early-no=%llu live=%llu created=%llu attached=%llu none=%llu refused=%llu failed=%llu | uploads=%llu (re=%llu) skipped(seed equal)=%llu write-backs=%llu (row bands %llu; whole: draws %llu clear %llu untracked %llu no-entry %llu) seed-bumps=%llu invalidated=%llu opt-outs=%llu first-use=%llu (over budget %llu) [%s pid %d, cumulative]",
                N48SH.on ? "ON" : "OFF", (unsigned long long)atomic_load(&N48SH.early), (unsigned long long)atomic_load(&N48SH.live), (unsigned long long)c, (unsigned long long)a, (unsigned long long)atomic_load(&N48SH.none),
                (unsigned long long)atomic_load(&N48SH.refused), (unsigned long long)atomic_load(&N48SH.failed), (unsigned long long)u, (unsigned long long)atomic_load(&N48SH.reuploads),
-               (unsigned long long)k, (unsigned long long)wb, (unsigned long long)atomic_load(&N48SH.partwb), (unsigned long long)atomic_load(&N48SH.wbDrawFull), (unsigned long long)atomic_load(&N48SH.wbClear), (unsigned long long)atomic_load(&N48SH.wbUntracked), (unsigned long long)atomic_load(&N48SH.wbNoEntry), (unsigned long long)b, (unsigned long long)atomic_load(&N48SH.invalid), (unsigned long long)atomic_load(&n48sh_optouts), getprogname(), (int)getpid());
+               (unsigned long long)k, (unsigned long long)wb, (unsigned long long)atomic_load(&N48SH.partwb), (unsigned long long)atomic_load(&N48SH.wbDrawFull), (unsigned long long)atomic_load(&N48SH.wbClear), (unsigned long long)atomic_load(&N48SH.wbUntracked), (unsigned long long)atomic_load(&N48SH.wbNoEntry), (unsigned long long)b, (unsigned long long)atomic_load(&N48SH.invalid), (unsigned long long)atomic_load(&n48sh_optouts), (unsigned long long)atomic_load(&n48fs306_given), (unsigned long long)atomic_load(&n48fs306_kept), getprogname(), (int)getpid());
     }
 }
 // An eligible surface size (single plane, 4 bytes per pixel, >= 16 MiB): GPU writes to it that bypass a shadow bump its seed after completion.

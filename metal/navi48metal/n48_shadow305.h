@@ -4,6 +4,8 @@
 // animated window was opted out within ~20 ms, and the textures made meanwhile stayed on the pages for as long as they lived. A full-size window (5120x2718, 53 MiB)
 // is then read over PCIe by every pass of every composite: 2.05 ms instead of 0.22 ms for the same pass (RX 9070 XT, 4K HiDPI at 160 Hz, 23 Dec 2026), 2.9 ms of the
 // 6.25 ms a frame has. With HDR on (and an HDR video) the frames no longer fitted.
+// The measurement with the rule on and off (same day) showed few opt-outs and no difference to see: what kept the big surfaces on the pages was the deferral of Metal 294
+// (n48_shadow306.h). The rule stays because an animated window still has no reason to leave VRAM.
 // One copy costs about as much as ONE such pass, so the shadow only loses for a window that keeps changing on most touches for seconds.
 #pragma once
 #include <stdint.h>
