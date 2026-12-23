@@ -51,10 +51,11 @@ older workaround.
   (112.5 MiB on a 4K HiDPI desktop) and tone-maps HDR video into another; both stayed in system memory, so every frame crossed PCIe and WindowServer alone took
   88 - 98 % of the GPU. They are now kept in VRAM. Off: `/private/tmp/n48m-nohdr302`. Small texture uploads of WindowServer are no longer waited for (Metal 301);
   off: `/private/tmp/n48m-wssyncup301`.
-- Hardware video with ONE DisplayPort monitor that is not the reference 4K one (0.10.8, kernel 0.1.191; 60 Hz confirmed by a tester, 2560x1440 on an RX 9070 XT): the clock floor for the monitor's own refresh
-  rates kept the clock owner for the whole boot, so the video engine was refused at every rate (`owner-unavailable`, reported with 2560x1440 at 60 Hz). It now borrows
-  that owner, as beside a second 4K display. RX 9070 family only. Above 533 MHz pixel clock (2560x1440 at 144 Hz: 604 MHz) it is still refused (`main-not-60Hz`) unless
-  a tester allows it: boot-arg `navi48-vcnpix=610`. Without 0.1.191: `sudo nvram navi48-foreign-clk=0`, restart, at most 120 Hz.
+- Hardware video with ONE DisplayPort monitor that is not the reference 4K one (0.10.8, kernel 0.1.191 and 0.1.192; 60 Hz confirmed by a tester, 2560x1440 on an RX 9070 XT):
+  the clock floor for the monitor's own refresh rates kept the clock owner for the whole boot, so the video engine was refused at every rate (`owner-unavailable`, reported
+  with 2560x1440 at 60 Hz). It now borrows that owner, as beside a second 4K display. RX 9070 family only. The limit for such a monitor is a pixel clock of 610 MHz (2560x1440
+  at 144 Hz: 604 MHz); above it video is refused (`main-not-60Hz`). 144 Hz with the video engine on has not been seen in a report yet: if the picture is disturbed while a
+  video plays, boot-arg `navi48-vcnpix=533` brings the old limit back (120 Hz). Before 0.10.8: `sudo nvram navi48-foreign-clk=0`, restart, at most 120 Hz.
 - Window resizing and desktop switching (0.10.0 to 0.10.7; fixed in 0.10.8, Metal 306 and 308): a window's big surface got its place in VRAM only at its second import, and
   "flattened-surface", CoreAnimation's picture of a whole desktop, was copied back to system memory about 55 times a second (5.8 GB/s at 5120x2718 half-float). Off:
   `/private/tmp/n48m-noshadow306`, `/private/tmp/n48m-noflat308`. More pictures stay in VRAM now, 3.4 GB at the peak of a long switching test; all of them together are capped at 4 GB.

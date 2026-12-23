@@ -13,10 +13,13 @@ inline bool eligible(bool mode2,bool foreign,bool active,bool changing,bool hdmi
 inline bool eligibleAlone(bool mode2,bool foreign,bool navi48,bool second,bool changing,bool hdmi,uint32_t lit,uint32_t token){
  return mode2&&foreign&&navi48&&!second&&!changing&&!hdmi&&lit==1u&&token;
 }
-// The highest pixel clock of a foreign main display with the video engine, in Hz: the proven one (533.25 MHz), or up to 620 MHz when a tester asks for it (boot-arg
-// navi48-vcnpix=<MHz>). Only for a display alone on its verified 750 MHz floors: 2560x1440 at 144 Hz is 604.25 MHz.
+// The highest pixel clock of a foreign main display with the video engine, in Hz: 533.25 MHz (4K at 60 Hz, run on several monitors), and 610 MHz for a display that is
+// ALONE (0.1.192; 2560x1440 at 144 Hz is 604.25 MHz). Alone, the display's floors are the same at 60 and at 144 Hz - DISPCLK and DPPCLK 720 MHz or more, DCFCLK 750, the
+// memory clock held at its maximum, so no p-state change waits for the short vertical blank - and floors() reads them before every power-up; one pipe takes one pixel
+// per clock, which leaves 16 % at 604 MHz. Boot-arg navi48-vcnpix=<MHz>: 1..533 = the old limit, 534..620 = that limit.
+constexpr uint64_t kProvenPixHz=533250000ull,kAlonePixHz=610000000ull;
 constexpr uint64_t maxPixHz(bool alone,uint32_t askedMhz){
- return alone&&askedMhz>533u&&askedMhz<=620u?uint64_t(askedMhz)*1000000ull:533250000ull;
+ return !alone?kProvenPixHz:askedMhz==0u||askedMhz>620u?kAlonePixHz:askedMhz>533u?uint64_t(askedMhz)*1000000ull:kProvenPixHz;
 }
 inline bool floors(uint32_t disp,uint32_t dpp,uint32_t dcf,uint32_t mask,uint32_t pipes=3u){
  return disp>=720000&&dpp>=720000&&dcf>=750000&&(pipes==3u||pipes==1u)&&mask==pipes;

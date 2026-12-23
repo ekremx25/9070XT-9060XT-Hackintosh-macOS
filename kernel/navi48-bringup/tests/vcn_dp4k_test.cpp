@@ -52,7 +52,10 @@ int main(){
  for(unsigned lit=0;lit<16;lit++)assert(eligibleAlone(1,1,1,0,0,0,lit,1)==(lit==1));
  assert(!eligibleAlone(1,1,1,0,0,0,1,0));
  assert(floors(750000,750000,750000,1,1)&&!floors(750000,750000,750000,3,1)&&!floors(750000,750000,750000,1)&&!floors(562500,750000,750000,1,1)&&!floors(750000,750000,750000,7,7));
- assert(maxPixHz(true,0)==533250000&&maxPixHz(false,610)==533250000&&maxPixHz(true,610)==610000000&&maxPixHz(true,621)==533250000&&maxPixHz(true,500)==533250000);
+ // 0.1.192: 2560x1440 at 144 Hz (604.25 MHz) without a boot-arg, for a display alone; not above the 720 MHz clock floor's margin, and the old limit on request
+ assert(maxPixHz(true,0)==610000000&&maxPixHz(true,0)>=604250000&&maxPixHz(true,0)*10u<=720000000ull*9u);
+ assert(maxPixHz(false,0)==533250000&&maxPixHz(false,610)==533250000&&maxPixHz(false,620)==533250000);
+ assert(maxPixHz(true,1)==533250000&&maxPixHz(true,533)==533250000&&maxPixHz(true,534)==534000000&&maxPixHz(true,620)==620000000&&maxPixHz(true,621)==610000000);
  x={};x.dfsD=24;x.dfsF=25;x.pll=45;x.lit=1;x.activity=4;x.staticDpLease=x.leaseAlone=true;assert(idleDivider(x));x.lit=3;assert(!idleDivider(x));
  for(bool alone:{false,true})for(bool bad:{false,true}){
   State s{};s.enabled=true;Mock m;m.bad=bad;m.alone=alone;Report r{};

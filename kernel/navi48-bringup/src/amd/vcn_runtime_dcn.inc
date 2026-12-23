@@ -15,7 +15,7 @@ bool vcnMainAlone(){
 static uint64_t vcnForeignMaxPixHz(){
  static uint32_t m=0xffffffffu;uint32_t v=__atomic_load_n(&m,__ATOMIC_ACQUIRE);
  if(v==0xffffffffu){uint32_t x=0;if(!PE_parse_boot_argn("navi48-vcnpix",&x,sizeof(x)))x=0;v=x>10000u?0u:x;__atomic_store_n(&m,v,__ATOMIC_RELEASE);}
- return n48dpvideo::maxPixHz(v&&vcnMainAlone(),v);
+ return n48dpvideo::maxPixHz(vcnMainAlone(),v);
 }
 uint32_t vcnStaticDpToken(){
  if(!vcnrtDisplayHeld()||!gDcn.dev||!gDcn.armed||!n48vcn50::mode2()||!dpMainForeign())return 0;
@@ -122,7 +122,7 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
  if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt){
   s.mainMilliHz=uint32_t(hz*1000ull/(uint64_t(ht)*vt));
   // A foreign main display within the proven pixel clock: displayReason() admits its own steady rate (vcn_runtime_pure.h)
-  if(dpMainForeign()&&hz&&hz<=vcnForeignMaxPixHz())s.activity|=4u;
+  if(dpMainForeign()&&hz&&(hz<=n48vcnrt::kForeignMaxPixHz||hz<=vcnForeignMaxPixHz()))s.activity|=4u;
  }
  for(unsigned i=0;i<4;++i){
   const uint32_t ctl=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_OTG_OTG_CONTROL(i));
