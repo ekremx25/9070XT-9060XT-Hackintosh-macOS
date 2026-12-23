@@ -99,7 +99,9 @@ Chrome and in Safari. The exact target numbers come from the first measurement b
 
 ## The desktop in HDR mode is heavy (owner, 25 Nov 2026: "HDR'de iken masaüstü çok ağır")
 
-**Today.** With HDR switched on (kernel 0.1.2, RDNA4FB 0.0.31, Navi48Metal 227, NVRAM `rdna4-hdr=255`) the ordinary desktop, with no
+**Measured and fixed on 23 Dec 2026 (Metal 302):** the HDR composite surface was in system memory (see `KNOWN_ISSUES.md`, "HDR stutter"). The notes below are from before.
+
+**Then.** With HDR switched on (kernel 0.1.2, RDNA4FB 0.0.31, Navi48Metal 227, NVRAM `rdna4-hdr=255`) the ordinary desktop, with no
 HDR content on screen, feels heavy to the owner. Not measured yet.
 
 **Done means.** Moving windows, scrolling and Mission Control feel the same with HDR on as with HDR off, at 3840x2160 160 Hz.

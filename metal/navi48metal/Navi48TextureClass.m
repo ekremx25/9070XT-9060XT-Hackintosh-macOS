@@ -518,6 +518,7 @@ N48_DNR(N48Texture)
             if (_shWhy == 7 && (uint64_t)ialloc >= N48D272_MIN_BYTES && _fmt->bpp == 4 && poff == 0 && pc <= 1 && _w == sw && _h == sh && shFits && n48d272_on() &&
                 n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { _shWhy = 0; disp272 = 1; }
             else if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { if (n48d272_on()) disp272 = 1; else _shWhy = 2; }
+            if (!_shWhy && !disp272 && _fmt->bpp == 8) disp272 = n48s_hdr302(s);   // Metal 302: the HDR working surfaces of WindowServer
             if (!_shWhy) {
                 n48sh_e *se = n48sh_get(s, (uint32_t)sw, (uint32_t)sh, (uint32_t)bpr, spf, (uint64_t)ialloc, mr.memoryTypeBits, mr.size, disp272);
                 if (se) {
@@ -784,7 +785,7 @@ N48_DNR(N48Texture)
     for (NSUInteger z = 0; z < nz; z++) for (NSUInteger y = 0; y < r.size.height; y++)
         memcpy((uint8_t *)[stg contents] + (z * r.size.height + y) * rowBytes, (const uint8_t *)bytes + z * bpi + y * bpr, rowBytes);
     VkBuffer sb = [stg vkBuffer];
-    BOOL ok = n48_oneshot_x(&err, @[ stg, self ], n48os_async(), ^(VkCommandBuffer cmd) {   // Not waited for (applications)
+    BOOL ok = n48_oneshot_x(&err, @[ stg, self ], n48os_async_tex(rowBytes * r.size.height * nz), ^(VkCommandBuffer cmd) {   // Not waited for (WindowServer: small ones)
         n48_tex_to(cmd, self, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy bic = { .bufferOffset = 0, .bufferRowLength = 0, .bufferImageHeight = 0,
             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + self->_vlevel, n48td_base_layer(self->_is3D, slice) + self->_vslice, 1 }, .imageOffset = { (int32_t)r.origin.x, (int32_t)r.origin.y, (int32_t)r.origin.z },

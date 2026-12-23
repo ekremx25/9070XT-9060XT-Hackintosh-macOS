@@ -314,6 +314,8 @@ N48_SHARED void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial
 // ---------------------------------------------------------------------------------------------------------------
 #define N48D272_MIN_BYTES (4ull << 20)
 #define N48D272_WB_NS 500000000ull
+#include "n48_hdr302.h"
+N48_SHARED int n48s_hdr302(IOSurfaceRef s);   // Metal 302: 2 / 3 = an HDR working surface of WindowServer (n48sh_get's disp), 0 = not one
 // ---- defined in Navi48CoreImport.m
 N48_SHARED extern _Atomic uint64_t n48d272_wbSkips, n48d272_wbDone, n48d272_made;
 N48_SHARED int n48d272_on(void);
@@ -396,6 +398,7 @@ N48_SHARED extern struct N48WW_s N48WW;
 N48_SHARED void n48ww_wait(IOSurfaceRef s);
 N48_SHARED BOOL n48_ioalias_acts(void);
 N48_SHARED BOOL n48os_async(void);
+N48_SHARED BOOL n48os_async_tex(NSUInteger bytes);   // Metal 301: WindowServer's small texture uploads too
 N48_SHARED BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuffer cmd));
 N48_SHARED BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd));
 // ---- defined in Navi48Core.m

@@ -672,7 +672,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
                 int32_t y0_ = 0, y1_ = 0;
                 if (e->disp) {   // The pages of a display surface are brought up to date at most once every N48D272_WB_NS (whole surface: skipped frames' rows are not tracked)
                     const uint64_t now_ = n48_now();
-                    if (now_ - e->wbNs < N48D272_WB_NS) { e->dirty = 1; atomic_fetch_add(&n48d272_wbSkips, 1); continue; }
+                    if (now_ - e->wbNs < n48hdr302_wb_ns(e->disp, N48D272_WB_NS)) { e->dirty = 1; atomic_fetch_add(&n48d272_wbSkips, 1); continue; }
                     e->wbNs = now_; e->dirty = 0; atomic_fetch_add(&n48d272_wbDone, 1);
                     n48sh_writeback_rows(_vk, t, 0, (int32_t)e->h); [self n48SHSeed:e seed:IOSurfaceGetSeed(e->owner)];
                     continue;
@@ -1135,7 +1135,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
             w[i].pImageInfo = &ii[nii];
             for (uint32_t k = 0; k < p->count; k++) {
                 uint32_t ix = p->binding - 32 + k; N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
-                if (!t) { N48LOG("WARN %s texture(%u) is used by the shader but was never bound: 1x1 dummy", nm, ix); t = n48_dummy_texture(dev); }
+                if (!t) { N48LOGR("WARN %s texture(%u) is used by the shader but was never bound: 1x1 dummy", nm, ix); t = n48_dummy_texture(dev); }
                 if (!t) { [self n48Fail:@"no dummy texture"]; return NO; }
                 // roadmap-4k160 Metal 38: a multisample texture is allowed exactly where the shader declares texture2d_ms (SPIR-V
                 // OpTypeImage MS=1, read with OpImageFetch Sample); Skia Graphite (Chromium) reads its MSAA targets this way. Every

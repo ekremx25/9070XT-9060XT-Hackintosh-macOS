@@ -299,6 +299,21 @@ int n48d272_on(void) {
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nodisp272", F_OK) != 0);
     return atomic_load(&val);
 }
+// Metal 302 (n48_hdr302.h). Off: /private/tmp/n48m-nohdr302 (looked at once a second; surfaces made before keep their shadow).
+int n48s_hdr302(IOSurfaceRef s) {
+    if (!n48_is_ws() || !n48d272_on()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nohdr302", F_OK) != 0);
+    if (!atomic_load(&val)) return 0;
+    char name[64]; name[0] = 0;
+    CFTypeRef v = IOSurfaceCopyValue(s, CFSTR("IOSurfaceName"));
+    if (v && CFGetTypeID(v) == CFStringGetTypeID() && !CFStringGetCString((CFStringRef)v, name, sizeof name, kCFStringEncodingUTF8)) name[0] = 0;
+    if (v) CFRelease(v);
+    const int kind = n48hdr302_kind(name, 8u);
+    if (kind) { static _Atomic uint64_t n; const uint64_t k = atomic_fetch_add(&n, 1) + 1; if (k <= 8 || k % 5000 == 0) N48LOG("Metal 302: HDR surface %u \"%s\" %zux%zu is kept in VRAM (#%llu) (/private/tmp/n48m-nohdr302 turns it off)", (unsigned)IOSurfaceGetID(s), name, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), (unsigned long long)k); }
+    return kind;
+}
 n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize, int disp) {
     n48sh_latch();
     const uint32_t sid = IOSurfaceGetID(s);
@@ -310,7 +325,7 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     }
     pthread_mutex_lock(&N48SH.mu);
     for (n48sh_e *e = N48SH.list; e; e = e->next)
-        if (!e->split && e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
+        if (!e->split && e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = disp; pthread_mutex_unlock(&N48SH.mu); return e; }
     pthread_mutex_unlock(&N48SH.mu);
     if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // A display surface is never opted out
         atomic_fetch_add(&N48SH.early, 1);
@@ -709,6 +724,18 @@ BOOL n48os_async(void) {
     int v = atomic_load(&st);
     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-syncupload", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 151: texture uploads are not waited for (asynchronous one-shot; /private/tmp/n48m-syncupload turns it off)"); }
     return v == 1;
+}
+// Metal 301: a small texture upload (up to 1 MiB) is not waited for in WindowServer either. With HDR on, macOS tone-maps an HDR video layer once per frame and
+// writes a table into a texture for it (HDRProcessing, setupInputBuffersWithMetadata: -> -replaceRegion:): WindowServer's main thread stood in this wait for half of
+// the time (YouTube HDR in Edge, sample of 23 Dec 2026), so frames came late. The order is the same as for applications: one VkQueue, the upload is on it before
+// every command buffer submitted afterwards. Off: /private/tmp/n48m-wssyncup301 (read once per process), and n48m-syncupload as before.
+BOOL n48os_async_tex(NSUInteger bytes) {
+    static _Atomic int st;   // 0 unknown, 1 on, 2 off
+    if (!n48_is_ws()) return n48os_async();
+    int v = atomic_load(&st);
+    if (!v) { v = (access("/private/tmp/n48m-wssyncup301", F_OK) == 0 || access("/private/tmp/n48m-syncupload", F_OK) == 0) ? 2 : 1; atomic_store(&st, v);
+        N48LOG("Metal 301: small texture uploads of WindowServer are %s", v == 1 ? "not waited for (/private/tmp/n48m-wssyncup301 turns it off)" : "waited for (switch file)"); }
+    return v == 1 && bytes <= (1u << 20);
 }
 BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuffer cmd)) {
     if (!n48_radv_open(err)) return NO;

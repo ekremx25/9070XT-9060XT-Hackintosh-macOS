@@ -425,7 +425,7 @@ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, 
     int changed = 0;
     if (d.upload) {
         BOOL copy = YES; uint32_t seed = 0;
-        if (!d.reupload && n48sh_current(e, &seed)) { copy = NO; atomic_fetch_add(&N48SH.skips, 1); }
+        if (!d.reupload && (n48hdr302_vram_newer(e->disp, e->dirty) || n48sh_current(e, &seed))) { copy = NO; atomic_fetch_add(&N48SH.skips, 1); }
         else if (!d.reupload && (atomic_load_explicit(&e->knownValid, memory_order_acquire) || e->ups > 0)) { changed = 1; if (e->disp) { static _Atomic uint64_t pc272; const uint64_t k = atomic_fetch_add(&pc272, 1) + 1; if (k <= 8 || k % 1000 == 0) N48LOG("Metal 272: the pages of display surface %u changed under its VRAM shadow (#%llu%s): refreshed from the pages", e->sid, (unsigned long long)k, e->dirty ? ", the shadow had frames not yet written back" : ""); } }   // the pages changed under the shadow (CPU); Metal 136: also any refresh after this process's first one
         if (copy && !d.reupload) e->ups++;
         if (copy) {

@@ -353,7 +353,7 @@ static void n48_census_log(void) {
 
 // ---- 10a: buffers ----
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
-    N48LOG("newBufferWithLength:%lu options:0x%lx", (unsigned long)length, (unsigned long)options);
+    N48LOGR("newBufferWithLength:%lu options:0x%lx", (unsigned long)length, (unsigned long)options);
     if (length == 0 || length > N48_MAX_BUFFER_LENGTH) { N48LOG("newBuffer: refused length"); return nil; }
     if (((options >> 4) & 0xF) > 2) {   // 11e: Shared, Managed, Private
         N48LOG("newBuffer: storage mode %lu not supported (Memoryless)", (unsigned long)((options >> 4) & 0xF));

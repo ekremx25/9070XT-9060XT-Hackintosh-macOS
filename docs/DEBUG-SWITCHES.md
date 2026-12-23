@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-202 names.
+204 names.
 
 | Name | Read by |
 |---|---|
@@ -77,6 +77,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nofreshmsaa` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m`, `metal/navi48metal/n48_fresh.h` |
 | `/private/tmp/n48m-noglmanaged223` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m`, `metal/navi48metal/Navi48Device.m` |
 | `/private/tmp/n48m-nogpuwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-nohdr302` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nohdrvivid278` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-nohead239` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m`, `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
 | `/private/tmp/n48m-nohold238` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
@@ -180,6 +181,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-twinall` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
 | `/private/tmp/n48m-usecount` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_ledger.h` |
 | `/private/tmp/n48m-wrap220` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
+| `/private/tmp/n48m-wssyncup301` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-xdump` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m`, `metal/navi48metal/test-rootflag.c` |
 | `/private/tmp/n48rf-does-not-exist` | **metal/navi48metal**: `metal/navi48metal/test-rootflag.c` |
 | `/private/tmp/n48va-blob.log` | **video/va-bridge**: `video/va-bridge/src/n48avd.c` |
