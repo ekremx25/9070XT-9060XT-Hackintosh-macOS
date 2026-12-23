@@ -94,6 +94,13 @@ DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/
                  '/Volumes/*',
                  # apps8: App Store applications installed on another disk live in its Applications folder
                  '/Volumes/*/Applications', '/Volumes/*/Applications/*')
+# apps11 (23 Dec 2026): Minecraft runs in a Java that its launcher downloads into the home folder, a bare program in no application: it was
+# never found, the kernel refused it, and the game was drawn by macOS's software OpenGL (26.4.1 froze on an RX 9070 XT; fluid once its Java
+# was on the list). Only the launchers' own Java folders are looked at, and each Java found is pinned by its exact place, never by its
+# signature's team or by the name alone: another Java on the Mac stays refused.
+GAME_JAVA = tuple('/Users/*/' + p + '/jre.bundle/Contents/Home/bin/java' for p in (
+    'Library/Application Support/minecraft/runtime/*/*/*',               # Mojang's launcher: <runtime>/<platform>/<runtime>
+    'Library/Application Support/tlauncher/mojang_jre/*/*/*'))
 HELPER_DIRS = ('Contents/Frameworks', 'Contents/Helpers', 'Contents/Library/LoginItems', 'Contents/XPCServices')
 # Which nested helper bundles get an entry: only the ones that do GPU work. Chromium / Electron name that process
 # "<App> Helper (GPU)" (or "... GPU)"), and some builds use the plain "<App> Helper". Updaters, installers, renderers, alert
@@ -1278,8 +1285,26 @@ class Host:
                 catalog.append(cache[app][3])
             return cache[app][1], cache[app][2]
         found = discover(self.roots(), glob.glob, read_info, list_dir, lambda app: entry(app)[0], lambda app: entry(app)[1])
+        for path in self.game_java(is_file):                   # apps11
+            catalog.append((path, ['java'], None, []))
+            if 'java' not in found:
+                found.append('java')
         self._catalog, self._catalog_at = catalog, time.time()
         return found
+
+    def game_java(self, is_file):
+        """apps11: the Java programs of the Minecraft launchers, as the kernel reports their places. A link is not followed to a program of
+        another name or outside the pattern's own runtime folder."""
+        import glob
+        out = []
+        for pattern in GAME_JAVA:
+            for path in sorted(glob.glob(pattern)):
+                if is_file(path) != 'file':
+                    continue
+                real = self.canon(path)
+                if pin_path(real) == path and real not in out:
+                    out.append(real)
+        return out
 
     # --- apps10: the identity pins (kernel 0.1.165)
     def canon(self, path):
@@ -1402,6 +1427,8 @@ class Host:
             if pattern.endswith('/*'):
                 out.update(glob.glob(pattern[:-2]))
         out.add('/Volumes')
+        for pattern in GAME_JAVA:                              # apps11: a launcher that downloads another Java
+            out.update(glob.glob(pattern.split('/*/*/*/jre.bundle')[0]))
         # apps9: at most WATCH_MAX folders, the shallow ones (the roots themselves) first. Every watched folder holds one descriptor; a Mac
         # with hundreds of folders in Downloads or in a Steam library used up launchd's 256 and every scan then failed ("scan_failed ...
         # OSError(24, 'Too many open files')", a 0.1.3 report of 8 Dec 2026). What is not watched is still found by the periodic scan.

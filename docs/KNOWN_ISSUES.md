@@ -268,6 +268,8 @@ older workaround.
   installed application, or run from an installed application's folder. A program that lives somewhere the service does not
   scan needs its place as well: `... apps2.py --allow "/path/to/Folder or App.app"` (and `--allow "Name"` for its name).
   An application that is moved or renamed while it runs is refused until it is started again.
+  Minecraft: the Java of Mojang's launcher (and of Legacy Launcher) is found by itself since the release after 0.10.7; before, the
+  game was drawn in software and froze unless `java` was added by hand.
 - Card memory an application is told (from 0.1.7): the card's memory less the part kept for WindowServer. On a 16 GB card an
   application's GPU list shows about 13.2 GB (seen in DaVinci Resolve; 15.9 GB before). It is the amount the application can
   really take without stopping the desktop. The boot-arg `navi48-wsreserve=<MiB>` sets the part kept (1024 gives an application

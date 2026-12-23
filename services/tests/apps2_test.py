@@ -684,6 +684,43 @@ class Identity(unittest.TestCase):
             with self.assertRaises(Exception):
                 apps2.edit(h, {}, os.path.join(d, 'not-there'), True)                                # nothing is there: not pinned
 
+    def test_game_java(self):
+        # apps11: a Minecraft launcher's Java is found, pinned by its exact place, and nothing else named java is
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            tail = 'jre.bundle/Contents/Home/bin'
+            pattern = d + '/Users/*/Library/Application Support/minecraft/runtime/*/*/*/' + tail + '/java'
+            base = d + '/Users/x/Library/Application Support/minecraft/runtime/'
+            def put(folder, name='java', mode=0o755, size=8192):
+                os.makedirs(folder, exist_ok=True)
+                with open(folder + '/' + name, 'wb') as f: f.write(b'\0' * size)
+                os.chmod(folder + '/' + name, mode)
+                return folder + '/' + name
+            good = put(base + 'java-runtime-delta/mac-os/java-runtime-delta/' + tail)
+            good2 = put(base + 'java-runtime-epsilon/mac-os/java-runtime-epsilon/' + tail)
+            put(base + 'plain/mac-os/plain/' + tail, mode=0o644)                                     # not a program
+            other = put(d + '/elsewhere/' + tail)
+            os.makedirs(base + 'link/mac-os/link/' + tail); os.symlink(other, base + 'link/mac-os/link/' + tail + '/java')   # a link to a Java elsewhere
+            os.makedirs(base + 'dirlink/mac-os'); os.symlink(d + '/elsewhere', base + 'dirlink/mac-os/dirlink')              # its folder is a link
+            class H(apps2.Host):
+                def roots(self): return []
+                def canon(self, p): return os.path.realpath(p)
+            old = apps2.GAME_JAVA; apps2.GAME_JAVA = (pattern,)
+            try:
+                h = H()
+                self.assertEqual(h.discover(), ['java'])
+                self.assertEqual([e[0] for e in h._catalog], [good, good2])
+                pins, rep = apps2.pins_for(h._catalog, [], [], lambda n: False)
+                self.assertEqual(pins, [('P', good), ('P', good2)])                                  # the exact files: no team, no name
+                self.assertEqual(apps2.pins_for(h._catalog, [], [], lambda n: False, 'strict')[0], [])
+                self.assertIn(base.rstrip('/'), h.watch_folders())
+                apps2.GAME_JAVA = (d + '/none/*/*/*/' + tail + '/java',)
+                self.assertEqual(H().discover(), [])
+            finally:
+                apps2.GAME_JAVA = old
+        for p in apps2.GAME_JAVA:
+            self.assertTrue(p.startswith('/Users/*/Library/Application Support/') and p.endswith('/java') and '/*/*/*/jre.bundle' in p)
+
     def test_kernel_model_matches_the_words(self):
         # the argument words ident_push sends are the kernel's (native_appident_pure.h: operation in bits 60..63, control = sub | value << 8)
         self.assertEqual((apps2.IDENT_OP_LO, apps2.IDENT_OP_ADD, apps2.IDENT_OP_CTL), (5, 6, 7))
