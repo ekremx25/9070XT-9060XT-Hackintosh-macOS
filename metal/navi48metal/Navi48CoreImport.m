@@ -385,12 +385,16 @@ static void n48lz307_report(void) {   // every 10 s: the four largest sums
 }
 int n48s_hdr302(IOSurfaceRef s, unsigned bpp) {
     if (!n48_is_ws() || !n48d272_on()) return 0;
-    static _Atomic uint64_t next; static _Atomic int val = 1;
+    static _Atomic uint64_t next; static _Atomic int val = 1, flat = 1;
     const uint64_t now = n48_now(), nx = atomic_load(&next);
-    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nohdr302", F_OK) != 0);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) { atomic_store(&val, access("/private/tmp/n48m-nohdr302", F_OK) != 0); atomic_store(&flat, access("/private/tmp/n48m-noflat308", F_OK) != 0); }
     char name[N48LZ307_LEN]; n48s_surface_name(s, name, sizeof name);
     const int kind = atomic_load(&val) ? n48hdr302_kind(name, bpp) : 0;
     if (kind) { static _Atomic uint64_t n; const uint64_t k = atomic_fetch_add(&n, 1) + 1; if (k <= 8 || k % 5000 == 0) N48LOG("Metal 302: HDR surface %u \"%s\" %zux%zu is kept in VRAM (#%llu) (/private/tmp/n48m-nohdr302 turns it off)", (unsigned)IOSurfaceGetID(s), name, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), (unsigned long long)k); }
+    if (!kind && atomic_load(&flat) && n48flat308_kind(name, bpp)) {
+        static _Atomic uint64_t n; const uint64_t k = atomic_fetch_add(&n, 1) + 1; if (k <= 8 || k % 5000 == 0) N48LOG("Metal 308: surface %u \"%s\" %zux%zu (desktops being switched) is kept in VRAM (#%llu) (/private/tmp/n48m-noflat308 turns it off)", (unsigned)IOSurfaceGetID(s), name, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), (unsigned long long)k);
+        return N48HDR302_FLAT;
+    }
     return kind ? kind : n48lz307_listed(name) ? N48HDR302_LISTED : 0;
 }
 n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize, int disp) {

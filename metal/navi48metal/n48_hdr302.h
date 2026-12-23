@@ -7,10 +7,16 @@
 #pragma once
 #include <string.h>
 #include <stdint.h>
-enum { N48HDR302_NO = 0, N48HDR302_VIDEO = 2, N48HDR302_ASSEMBLY = 3, N48HDR302_LISTED = 4 };      // = n48sh_e.disp (1 = a display surface)
+enum { N48HDR302_NO = 0, N48HDR302_VIDEO = 2, N48HDR302_ASSEMBLY = 3, N48HDR302_LISTED = 4, N48HDR302_FLAT = 5 };      // = n48sh_e.disp (1 = a display surface)
 static inline int n48hdr302_kind(const char *name, unsigned bytesPerPixel) {
     if (!name || bytesPerPixel != 8u) return N48HDR302_NO;
     return !strcmp(name, "CoreDisplay Assembly") ? N48HDR302_ASSEMBLY : !strcmp(name, "CA Forward DM") ? N48HDR302_VIDEO : N48HDR302_NO;
+}
+// Metal 308: "flattened-surface", the picture CoreAnimation makes of a whole desktop or window group while desktops are switched. WindowServer makes it, draws it whole
+// in every frame and reads it on the GPU, with HDR on or off. Copying it to its pages each time was 5.8 GB/s (5120x2718 half-float, 55 a second) and frames waited up to
+// 153 ms; with the copies held back: 23 ms, none above 25 ms over a whole pass of switching (RX 9070 XT, 23 Dec 2026).
+static inline int n48flat308_kind(const char *name, unsigned bytesPerPixel) {
+    return name && (bytesPerPixel == 4u || bytesPerPixel == 8u) && !strcmp(name, "flattened-surface") ? N48HDR302_FLAT : N48HDR302_NO;
 }
 // Only WindowServer's GPU work writes these surfaces: while the VRAM copy has frames that are not in the pages yet, the pages are never the newer side, whatever the
 // surface's seed says (a display surface keeps its rule: its pages can be written by others).
