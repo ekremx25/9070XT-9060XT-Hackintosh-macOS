@@ -31,3 +31,4 @@ strip -S build/src/amd/vulkan/libvulkan_radeon.dylib
 Test window, immediate mode, fps RADV / MoltenVK: 4K light 622 / 555, 4K 400 draws 344 / 52, 1440p 400 draws 407 / 111,
 1440p light 575 / 698 (below the 16 MiB shadow size). Euro Truck Simulator 2 (2632x1485, same copy, Metal HUD): RADV 75-102,
 MoltenVK 54-69.
+Patch 0010, 23 Dec 2026, the same game at 2560x1440, fps read off the HUD by the user: 80-85 before, 110-120 after; 17,933 frames zero-copy, 0 through the CPU path.
