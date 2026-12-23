@@ -1,0 +1,275 @@
+Zero-copy present with the shadow token: kernel 0.1.164 (11 Dec 2026) gives a shared VRAM shadow only to a caller that
+presents the surface's token, and this driver did not, so every drawable of 16 MiB and more fell back to the CPU path.
+The token is read from the surface and, for a new shadow, stored on it. The size limit follows the kernel's (4 MiB), and
+a surface without a shadow is written through its pages instead of the CPU path. The outcome is in the system log.
+
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -365,7 +365,12 @@
+ extern int radv_darwin_n48n_bo_handle(VkDevice dev, VkDeviceMemory mem, uint32_t *handle) __attribute__((weak));
+ 
+ #define WSI_METAL_ZC_MAX 8
+-#define WSI_METAL_ZC_MIN_BYTES (16ull << 20)
++/* The kernel's own limit since 0.1.131, and WindowServer keeps surfaces of this
++ * size in VRAM (Metal 273). It was 16 MiB: a 2560x1440 game (14 MiB) went
++ * through system memory. */
++#define WSI_METAL_ZC_MIN_BYTES (4ull << 20)
++#define WSI_METAL_ZC_FLAG_CREATE 1ull
++#define WSI_METAL_ZC_FLAG_TOKEN 4ull   /* the upper halves of words 3 and 4 carry the token */
+ 
+ struct wsi_metal_zc_shadow {
+    int state;              /* 0 empty, 1 ready, -1 refused (do not retry) */
+@@ -377,6 +382,7 @@
+    VkDeviceMemory mem;
+    VkBuffer buf;
+    uint32_t bo;
++   uint64_t token;         /* the token of the shadow this entry is bound to */
+    uint64_t used;
+ };
+ 
+@@ -409,6 +415,7 @@
+ 
+    /* zero-copy present */
+    bool zc;
++   bool zc_tok;            /* the kernel wants a token for every bind (0.1.164) */
+    int zc_memtype;
+    uint32_t zc_cmd_count;
+    uint64_t zc_frame;
+@@ -431,8 +438,9 @@
+    return radv_darwin_n48n_call(chain->base.device, sel, in, nin, NULL, 0, out, &nout, NULL, NULL);
+ }
+ 
+-#define ZC_LOG(chain, ...) do { if ((chain)->zc_logs < 24) { (chain)->zc_logs++; \
+-   fprintf(stderr, "wsi-metal zero-copy: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
++#define ZC_LOG(chain, ...) do { if ((chain)->zc_logs < 24) { char t_[256]; (chain)->zc_logs++; \
++   snprintf(t_, sizeof(t_), "wsi-metal zero-copy: " __VA_ARGS__); fprintf(stderr, "%s\n", t_); \
++   wsi_metal_log(t_); } } while (0)
+ 
+ static void
+ wsi_metal_zc_free(struct wsi_metal_swapchain *chain, struct wsi_metal_zc_shadow *sh)
+@@ -447,9 +455,9 @@
+    memset(sh, 0, sizeof(*sh));
+ }
+ 
+-/* A surface below the kernel's shadow size (16 MiB): nobody keeps it in VRAM,
+- * readers use its pages. Copy straight into them (one trip over PCIe, as a
+- * Metal app's write-back), then bump the seed. */
++/* A surface below the kernel's shadow size, or one that got no shadow (the
++ * kernel's cap): copy straight into its pages (one trip over PCIe, as a Metal
++ * app's write-back), then bump the seed, so that every reader takes them. */
+ static bool
+ wsi_metal_zc_pages(struct wsi_metal_swapchain *chain, struct wsi_metal_zc_shadow *sh)
+ {
+@@ -513,6 +521,75 @@
+    return true;
+ }
+ 
++/* A VRAM buffer of this device bound to the surface's shared shadow (selector
++ * 48): attached to the one its other holders use, or a new one. out: the
++ * kernel's answer. False: no shadow, nothing is left allocated. */
++static bool
++wsi_metal_zc_bind(struct wsi_metal_swapchain *chain, struct wsi_metal_zc_shadow *sh, uint64_t out[4])
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   uint64_t token = chain->zc_tok ? wsi_metal_iosurface_token(sh->ios) : 0;
++
++   for (int tries = 0; tries < 2; tries++) {
++      const VkMemoryAllocateInfo ma = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++         .allocationSize = sh->alloc,
++         .memoryTypeIndex = (uint32_t)chain->zc_memtype,
++      };
++      if (wsi->AllocateMemory(chain->base.device, &ma, &chain->base.alloc, &sh->mem) != VK_SUCCESS) {
++         sh->mem = VK_NULL_HANDLE;
++         ZC_LOG(chain, "IOSurface %u: VRAM allocation of %llu bytes failed", sh->sid, (unsigned long long)sh->alloc);
++         return false;
++      }
++      if (radv_darwin_n48n_bo_handle(chain->base.device, sh->mem, &sh->bo) != 0 || !sh->bo) {
++         ZC_LOG(chain, "IOSurface %u: no kernel BO handle", sh->sid);
++         break;
++      }
++      uint64_t in[7] = { sh->bo, sh->sid, (uint64_t)sh->w | ((uint64_t)sh->h << 32), sh->bpr, sh->pf, sh->alloc,
++                         WSI_METAL_ZC_FLAG_CREATE };
++      if (chain->zc_tok) {
++         in[3] |= (token & 0xffffffffull) << 32;
++         in[4] |= (token >> 32) << 32;
++         in[6] |= WSI_METAL_ZC_FLAG_TOKEN;
++      }
++      const int r = wsi_metal_zc_kcall(chain, 48u, in, 7, out);
++      if (r != 0 || out[0] > 1) {
++         ZC_LOG(chain, "IOSurface %u %ux%u: shadow %s (call %d, status %llu)", sh->sid, sh->w, sh->h,
++                r ? "call failed" : out[0] == 2 ? "not allowed to be created yet" : "refused",
++                r, (unsigned long long)out[0]);
++         break;
++      }
++      sh->token = token;
++      if (out[0] == 0 || !chain->zc_tok)
++         return true;
++
++      /* Created: put its token on the surface, so that the next holder
++       * (WindowServer) attaches to this one. */
++      const uint64_t tin[3] = { 4, sh->bo, 0 };
++      uint64_t tout[4];
++      if (wsi_metal_zc_kcall(chain, 49u, tin, 3, tout) != 0 || !tout[0]) {
++         ZC_LOG(chain, "IOSurface %u: the new shadow has no token", sh->sid);
++         break;
++      }
++      const uint64_t now = wsi_metal_iosurface_token(sh->ios);
++      if (now == token || tries == 1) {
++         sh->token = tout[0];
++         wsi_metal_iosurface_set_token(sh->ios, sh->token);
++         return true;
++      }
++      /* Somebody else stored one in the meantime: use theirs. */
++      token = now;
++      wsi->FreeMemory(chain->base.device, sh->mem, &chain->base.alloc);
++      sh->mem = VK_NULL_HANDLE;
++   }
++   if (sh->mem)
++      wsi->FreeMemory(chain->base.device, sh->mem, &chain->base.alloc);
++   sh->mem = VK_NULL_HANDLE;
++   sh->bo = 0;
++   sh->token = 0;
++   return false;
++}
++
+ static struct wsi_metal_zc_shadow *
+ wsi_metal_zc_get(struct wsi_metal_swapchain *chain, void *ios, uint32_t sid,
+                  uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc)
+@@ -523,6 +600,18 @@
+       struct wsi_metal_zc_shadow *sh = &chain->zc_sh[i];
+       if (sh->state != 0 && sh->sid == sid && sh->w == w && sh->h == h &&
+           sh->bpr == bpr && sh->pf == pf && sh->alloc == alloc) {
++         if (sh->state == 1 && !sh->pages && chain->zc_tok) {
++            /* Another process made a second shadow of this surface at the same
++             * moment and its token won: readers use that one, so move there. */
++            const uint64_t t = wsi_metal_iosurface_token(sh->ios);
++            if (t && t != sh->token) {
++               ZC_LOG(chain, "IOSurface %u carries another shadow's token: binding again", sid);
++               wsi_metal_layer_blit_drain(chain->blit_context);
++               wsi_metal_zc_free(chain, sh);
++               free_ = sh;
++               break;
++            }
++         }
+          sh->used = chain->zc_frame;
+          return sh->state == 1 ? sh : NULL;
+       }
+@@ -547,31 +636,10 @@
+    if (alloc < WSI_METAL_ZC_MIN_BYTES)
+       return wsi_metal_zc_pages(chain, sh) ? sh : NULL;
+ 
+-   const VkMemoryAllocateInfo ma = {
+-      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+-      .allocationSize = alloc,
+-      .memoryTypeIndex = (uint32_t)chain->zc_memtype,
+-   };
+-   if (wsi->AllocateMemory(chain->base.device, &ma, &chain->base.alloc, &sh->mem) != VK_SUCCESS) {
+-      sh->mem = VK_NULL_HANDLE;
+-      ZC_LOG(chain, "IOSurface %u: VRAM allocation of %llu bytes failed", sid, (unsigned long long)alloc);
+-      return NULL;
+-   }
+-   if (radv_darwin_n48n_bo_handle(chain->base.device, sh->mem, &sh->bo) != 0 || !sh->bo) {
+-      ZC_LOG(chain, "IOSurface %u: no kernel BO handle", sid);
+-      return NULL;
+-   }
+-   const uint64_t in[7] = { sh->bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1 };
+    uint64_t out[4];
+-   int r = wsi_metal_zc_kcall(chain, 48u, in, 7, out);
+-   if (r != 0 || out[0] > 1) {
+-      ZC_LOG(chain, "IOSurface %u %ux%u: shadow %s (call %d, status %llu)", sid, w, h,
+-             r ? "call failed" : out[0] == 2 ? "not allowed to be created yet" : "refused",
+-             r, (unsigned long long)out[0]);
+-      /* the BO was not changed: free it, keep the refused entry */
+-      wsi->FreeMemory(chain->base.device, sh->mem, &chain->base.alloc);
+-      sh->mem = VK_NULL_HANDLE;
+-      return NULL;
++   if (!wsi_metal_zc_bind(chain, sh, out)) {
++      /* No shadow: its pages are still one copy less than the CPU path. */
++      return wsi_metal_zc_pages(chain, sh) ? sh : NULL;
+    }
+    const VkBufferCreateInfo bi = {
+       .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+@@ -727,6 +795,11 @@
+    }
+    if (chain->zc_memtype < 0)
+       return;
++   /* Kernel 0.1.164 and later answer op 2 with 1 in word 2: a bind without the
++    * token gets no shadow there, and an older kernel refuses the token's flag. */
++   const uint64_t ask[3] = { 2, 0, 0 };
++   uint64_t proto[4];
++   chain->zc_tok = wsi_metal_zc_kcall(chain, 49u, ask, 3, proto) == 0 && proto[2] == 1;
+    chain->zc_cmd_count = chain->base.blit.queue != NULL ? 1 : wsi->queue_family_count;
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+       struct wsi_metal_image *image = &chain->images[i];
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -94,6 +94,10 @@
+ /* A read-write lock/unlock: bumps the seed, so readers that cache the
+  * surface's pages know they changed (the bundle's n48sh_bump). */
+ void wsi_metal_iosurface_bump(void *ios);
++/* The shadow token kept on the surface (Navi48 kernel 0.1.164), 0 = none. */
++uint64_t wsi_metal_iosurface_token(void *ios);
++void wsi_metal_iosurface_set_token(void *ios, uint64_t token);
++void wsi_metal_log(const char *text);
+ void wsi_metal_iosurface_retain(void *ios);
+ void wsi_metal_iosurface_release(void *ios);
+ 
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -11,6 +11,7 @@
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
+ #import <IOSurface/IOSurface.h>
++#include <os/log.h>
+ 
+ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+@@ -546,6 +547,47 @@
+       IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL);
+ }
+ 
++/* The kernel attaches a process to a shared VRAM shadow only with the shadow's
++ * token, which its creator stores on the surface: only a process that holds the
++ * surface can read it (the same key as in the Metal driver's n48_shadowtoken.h). */
++#define WSI_METAL_SHADOW_TOKEN_KEY CFSTR("N48ShadowToken")
++
++uint64_t
++wsi_metal_iosurface_token(void *ios)
++{
++   uint64_t token = 0;
++   CFTypeRef v = IOSurfaceCopyValue((IOSurfaceRef)ios, WSI_METAL_SHADOW_TOKEN_KEY);
++   if (!v)
++      return 0;
++   if (CFGetTypeID(v) == CFNumberGetTypeID() && !CFNumberIsFloatType((CFNumberRef)v)) {
++      int64_t x = 0;
++      if (CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &x))
++         token = (uint64_t)x;
++   }
++   CFRelease(v);
++   return token;
++}
++
++void
++wsi_metal_iosurface_set_token(void *ios, uint64_t token)
++{
++   int64_t x = (int64_t)token;
++   if (!x)
++      return;
++   CFNumberRef v = CFNumberCreate(NULL, kCFNumberSInt64Type, &x);
++   if (!v)
++      return;
++   IOSurfaceSetValue((IOSurfaceRef)ios, WSI_METAL_SHADOW_TOKEN_KEY, v);
++   CFRelease(v);
++}
++
++/* A game started from Steam has no stderr anybody sees. */
++void
++wsi_metal_log(const char *text)
++{
++   os_log(OS_LOG_DEFAULT, "RDNA4 Vulkan: %{public}s", text);
++}
++
+ void
+ wsi_metal_iosurface_retain(void *ios)
+ {
