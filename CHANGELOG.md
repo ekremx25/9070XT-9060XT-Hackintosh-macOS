@@ -18,7 +18,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 - **Shutdown** — The distorted picture at shutdown and restart is gone; the screens turn black instead.
 - **First start after installing or updating** — Parts of the login screen could be pink while shaders were being prepared. They are now left out until they are ready. Not yet confirmed on a fresh installation.
 - **Sound over HDMI (optional, off)** — In the same three-display setup the HDMI monitor can be a macOS sound output. It is not installed by default: see the folder `HDMI Sound (optional)` on the DMG. Tested with one monitor on an RX 9070 XT. On an RX 9060 XT it is experimental and has not been tried. No sound over DisplayPort yet.
-- **Known issues** — With three displays, turn the HDMI monitor on before you start the Mac: one that is switched on or plugged in later stays black until the next restart. Slight flicker was seen on one RX 9070 XT while the HDMI monitor was on as the third display; the cause is not known yet. This release was not tested on an RX 9060 XT.
+- **Known issues** — HDR with 10-bit colour: on one RX 9070 XT the screen went black when HDR was turned on, and it flickers slightly while HDR is on. The cause is being looked for. Until it is fixed, leave HDR off if you see this. This release was not tested on an RX 9060 XT.
 - **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.6.txt`, open `RDNA4-macOS-0.10.6.dmg`, run RDNA4 Install and restart.
 
 ### Türkçe
@@ -34,7 +34,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 - **Kapanış** — Kapanırken ve yeniden başlatırken çıkan bozuk görüntü artık yok; ekranlar siyah oluyor.
 - **Kurulum veya güncellemeden sonraki ilk açılış** — Gölgelendiriciler hazırlanırken giriş ekranının bazı bölümleri pembe olabiliyordu. Artık hazır olana kadar çizilmiyorlar. Yeni bir kurulumda henüz doğrulanmadı.
 - **HDMI üzerinden ses (isteğe bağlı, kapalı)** — Aynı üç ekranlı düzende HDMI monitör macOS'ta ses çıkışı olabilir. Kendiliğinden kurulmaz: DMG'deki `HDMI Sound (optional)` klasörüne bakın. RX 9070 XT üzerinde tek bir monitörle denendi. RX 9060 XT'de deneyseldir, henüz denenmedi. DisplayPort üzerinden ses henüz yok.
-- **Bilinen sorunlar** — Üç ekranda HDMI monitörü Mac'i açmadan önce açın: sonradan açılan ya da takılan monitör yeniden başlatana kadar siyah kalır. Bir RX 9070 XT'de, HDMI monitör üçüncü ekran olarak açıkken hafif titreme görüldü; nedeni henüz bilinmiyor. Bu sürüm RX 9060 XT üzerinde denenmedi.
+- **Bilinen sorunlar** — 10 bit renkle HDR: bir RX 9070 XT'de HDR açılınca ekran karardı, HDR açıkken de hafif titreme var. Nedeni araştırılıyor. Düzelene kadar, sizde de oluyorsa HDR'ı kapalı tutun. Bu sürüm RX 9060 XT üzerinde denenmedi.
 - **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.6.txt` ile doğrulayın, `RDNA4-macOS-0.10.6.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın.
 
 ### 简体中文
@@ -50,7 +50,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 - **关机** — 关机和重启时的花屏已消失，屏幕会直接变黑。
 - **安装或更新后的首次启动** — 着色器准备期间，登录界面的部分区域可能显示为粉色。现在这些部分在准备好之前不会绘制。尚未在全新安装上确认。
 - **HDMI 声音（可选，默认关闭）** — 在同样的三屏布局下，HDMI 显示器可以作为 macOS 的声音输出。默认不安装：请查看 DMG 中的 `HDMI Sound (optional)` 文件夹。仅在 RX 9070 XT 上用一台显示器测试过。在 RX 9060 XT 上为实验性功能，尚未测试。暂不支持 DisplayPort 声音。
-- **已知问题** — 使用三台显示器时，请在启动 Mac 之前打开 HDMI 显示器：之后才打开或接入的显示器会保持黑屏，直到下次重启。在一台 RX 9070 XT 上，HDMI 显示器作为第三台显示器开启时出现过轻微闪烁，原因尚不清楚。本版本未在 RX 9060 XT 上测试。
+- **已知问题** — 10 位颜色下的 HDR：在一台 RX 9070 XT 上，开启 HDR 时出现黑屏，HDR 开启期间画面有轻微闪烁。原因正在调查。修复之前，如果遇到此问题，请关闭 HDR。本版本未在 RX 9060 XT 上测试。
 - **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.6.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.6.dmg`，运行 RDNA4 Install 后重启。
 
 ## 0.10.5

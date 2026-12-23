@@ -45,7 +45,7 @@ Sürüm sayfasından **RDNA4-macOS-0.10.6.dmg** ve **SHA256SUMS-0.10.6.txt** dos
 - **Kapanış** — Kapanırken ve yeniden başlatırken çıkan bozuk görüntü artık yok; ekranlar siyah oluyor.
 - **Kurulum veya güncellemeden sonraki ilk açılış** — Gölgelendiriciler hazırlanırken giriş ekranının bazı bölümleri pembe olabiliyordu. Artık hazır olana kadar çizilmiyorlar. Yeni bir kurulumda henüz doğrulanmadı.
 - **HDMI üzerinden ses (isteğe bağlı, kapalı)** — Aynı üç ekranlı düzende HDMI monitör macOS'ta ses çıkışı olabilir. Kendiliğinden kurulmaz: DMG'deki `HDMI Sound (optional)` klasörüne bakın. RX 9070 XT üzerinde tek bir monitörle denendi. RX 9060 XT'de deneyseldir, henüz denenmedi. DisplayPort üzerinden ses henüz yok.
-- **Bilinen sorunlar** — Üç ekranda HDMI monitörü Mac'i açmadan önce açın: sonradan açılan ya da takılan monitör yeniden başlatana kadar siyah kalır. Bir RX 9070 XT'de, HDMI monitör üçüncü ekran olarak açıkken hafif titreme görüldü; nedeni henüz bilinmiyor. Bu sürüm RX 9060 XT üzerinde denenmedi.
+- **Bilinen sorunlar** — 10 bit renkle HDR: bir RX 9070 XT'de HDR açılınca ekran karardı, HDR açıkken de hafif titreme var. Nedeni araştırılıyor. Düzelene kadar, sizde de oluyorsa HDR'ı kapalı tutun. Bu sürüm RX 9060 XT üzerinde denenmedi.
 - **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.6.txt` ile doğrulayın, `RDNA4-macOS-0.10.6.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
 
 ## Gereksinimler
