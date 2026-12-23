@@ -254,19 +254,48 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
     if (!make) return NULL;
     n48shs_t *x = free_ ? free_ : old; memset(x, 0, sizeof *x); x->sid = sid; x->alloc = alloc; x->winNs = n48_now(); return x;
 }
+// Metal 305 (n48_shadow305.h): WindowServer only. Off: /private/tmp/n48m-noshadow305 (looked at once a second).
+static int n48so305_on(void) {
+    if (!n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = -1;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noshadow305", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v) N48LOG("Metal 305: a window stays in VRAM while it is animated: %s", v ? "ON (/private/tmp/n48m-noshadow305 turns it off)" : "OFF (/private/tmp/n48m-noshadow305)");
+    }
+    return atomic_load(&val) != 0;
+}
+static struct { pthread_mutex_t mu; n48so305_ent t[N48SO305_N]; uint64_t reads; } N48PR305 = { .mu = PTHREAD_MUTEX_INITIALIZER };
+void n48so305_pages(IOSurfaceRef s, uint8_t why) {   // WindowServer reads a big surface from its system-memory pages (once per command buffer and texture)
+    if (!s || IOSurfaceGetAllocSize(s) < N48W273_MIN_BYTES) return;
+    const uint32_t sid = IOSurfaceGetID(s), w = (uint32_t)IOSurfaceGetWidth(s), h = (uint32_t)IOSurfaceGetHeight(s); const uint64_t now = n48_now();
+    pthread_mutex_lock(&N48PR305.mu); (void)n48so305_note(N48PR305.t, sid, w, h, why, now); N48PR305.reads++; pthread_mutex_unlock(&N48PR305.mu);
+}
+static void n48so305_report(void) {   // every 10 s, only when there was something
+    n48so305_ent top[3]; int n = 0; uint64_t all; const uint64_t now = n48_now();
+    pthread_mutex_lock(&N48PR305.mu);
+    all = N48PR305.reads; N48PR305.reads = 0;
+    for (int b; n < 3 && (b = n48so305_top(N48PR305.t)) >= 0; n++) { top[n] = N48PR305.t[b]; N48PR305.t[b].reads = 0; }
+    memset(N48PR305.t, 0, sizeof N48PR305.t);
+    pthread_mutex_unlock(&N48PR305.mu);
+    if (!all) return;
+    char line[400]; int o = 0; line[0] = 0;
+    for (int i = 0; i < n && o < (int)sizeof line - 1; i++) o += snprintf(line + o, sizeof line - (size_t)o, " [surface %u %ux%u x%u, reason %u, %.1f s]", top[i].sid, top[i].w, top[i].h, top[i].reads, top[i].why, (double)(now - top[i].firstNs) / 1e9);
+    N48LOG("Metal 305 (10 s): big surfaces read from system memory %llu times (reason 3 = no shadow given):%s", (unsigned long long)all, line);
+}
 void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
-    const int ws273 = n48w273_on() || n48a273_on();
+    const int ws273 = n48w273_on() || n48a273_on(), so305 = ws273 && n48so305_on();
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
     x->touches++; x->uploads += upload ? 1 : 0; x->partials += partial ? 1 : 0;
-    if (x->outUntil < now && (ws273 ? (x->uploads >= 3 && x->uploads * 2 > x->touches) : (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches)))) {   // 3 refreshes from changed pages in 10 s = CPU-written: the
+    if (x->outUntil < now && (so305 ? n48so305_out(x->touches, x->uploads) : ws273 ? (x->uploads >= 3 && x->uploads * 2 > x->touches) : (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches)))) {   // 3 refreshes from changed pages in 10 s = CPU-written: the
         // whole-surface upload costs more than the old path's damaged-region reads (a ratio let windows touched at 160 Hz keep 10 - 20 uploads a second)
-        x->outs++; x->outUntil = now + (ws273 ? 30000000000ull : x->outs > 1 ? 600000000000ull : 120000000000ull); out = 1; t = x->touches; u = x->uploads; pa = x->partials; outs = x->outs; x->touches = x->uploads = x->partials = 0; x->winNs = now;   // Metal 134/137: 120 s, a second time 10 min (Metal 137: this statement had ended up inside the comment since 134)
+        x->outs++; x->outUntil = now + (so305 ? N48SO305_OUT_NS : ws273 ? 30000000000ull : x->outs > 1 ? 600000000000ull : 120000000000ull); out = 1; t = x->touches; u = x->uploads; pa = x->partials; outs = x->outs; x->touches = x->uploads = x->partials = 0; x->winNs = now;   // Metal 134/137: 120 s, a second time 10 min (Metal 137: this statement had ended up inside the comment since 134)
     }
     pthread_mutex_unlock(&N48SH.mu);
-    if (out) { const uint64_t n = atomic_fetch_add(&n48sh_optouts, 1); if (n < 16 || (n & 255) == 0) N48LOG("Metal 132 shadows: IOSurface %u OPTED OUT for %s in this process (%u touches: %u found the pages changed, %u loaded + wrote): the pages as before for new textures (opt-out %llu)", sid, ws273 ? "30 s (Metal 273)" : outs > 1 ? "10 min" : "120 s", t, u, pa, (unsigned long long)n + 1); }
+    if (out) { const uint64_t n = atomic_fetch_add(&n48sh_optouts, 1); if (n < 16 || (n & 255) == 0) N48LOG("Metal 132 shadows: IOSurface %u OPTED OUT for %s in this process (%u touches: %u found the pages changed, %u loaded + wrote): the pages as before for new textures (opt-out %llu)", sid, so305 ? "3 s (Metal 305)" : ws273 ? "30 s (Metal 273)" : outs > 1 ? "10 min" : "120 s", t, u, pa, (unsigned long long)n + 1); }
 }
 static BOOL n48sh_opted_out(uint32_t sid, uint64_t alloc) {
     pthread_mutex_lock(&N48SH.mu); n48shs_t *x = n48shs_find(sid, alloc, 0); const BOOL o = x && x->outUntil > n48_now(); pthread_mutex_unlock(&N48SH.mu);
@@ -410,6 +439,7 @@ void n48sh_ref(n48sh_e *e) { pthread_mutex_lock(&N48SH.mu); e->refs++; pthread_m
 void n48sh_tick(unsigned tick) {
     n48r303_tick();
     if (!N48SH.latched) return;
+    if (N48SH.ws) n48so305_report();
     n48sh_drain(0);
     if (atomic_load(&n48d272_made) && tick % 6 == 5) N48LOG("T1 Metal 272 display surfaces in VRAM: %llu shadow(s) made, write-backs to the pages %llu done / %llu skipped (switch %s)", (unsigned long long)atomic_load(&n48d272_made), (unsigned long long)atomic_load(&n48d272_wbDone), (unsigned long long)atomic_load(&n48d272_wbSkips), n48d272_on() ? "ON" : "OFF");
     const uint64_t c = atomic_load(&N48SH.created), a = atomic_load(&N48SH.attached), u = atomic_load(&N48SH.uploads), k = atomic_load(&N48SH.skips), wb = atomic_load(&N48SH.writebacks), b = atomic_load(&N48SH.bumps);

@@ -302,6 +302,7 @@ N48_SHARED void n48sh_latch(void);
 typedef struct { uint32_t sid, touches, uploads, partials, outs; uint64_t alloc, winNs, outUntil; } n48shs_t;
 // ---- defined in Navi48CoreImport.m
 N48_SHARED void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial);
+N48_SHARED void n48so305_pages(IOSurfaceRef s, uint8_t why);   // Metal 305: counts the big surfaces WindowServer reads from system memory (log only)
 // The entry for this surface (refs + 1), or NULL = use the surface's pages as before. `imgBits` = the linear image's memoryTypeBits, `imgSize` its size.
 // ---------------------------------------------------------------------------------------------------------------
 // DISPLAY SURFACES IN VRAM (WindowServer). Measured with Photoshop on the 4K main display (HiDPI, 6016x3384 = 81 MB display
