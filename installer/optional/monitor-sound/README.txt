@@ -4,7 +4,7 @@ What it does
   A monitor becomes a sound output in macOS (48 kHz, stereo): its speakers, or headphones plugged into it.
 
 What it needs
-  - RX 9070 or RX 9070 XT with RDNA4 0.10.7 installed
+  - RX 9070 or RX 9070 XT with RDNA4 0.10.7 or later installed
   - one of these:
       the SECOND monitor on DisplayPort, if it reports that it takes sound
       the HDMI monitor of a three-display setup (two on DisplayPort, one on HDMI, all plugged in at start)
