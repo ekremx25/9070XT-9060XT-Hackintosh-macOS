@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-231 names: 20 settings, 24 named in the notes, 187 for development.
+232 names: 20 settings, 25 named in the notes, 187 for development.
 
 ## Settings (20): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -40,7 +40,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` | tools/depth10 |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Named in the notes (24): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
+## Named in the notes (25): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -62,6 +62,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-s3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer |
 | `navi48-s3foreign` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` |  |
 | `navi48-s3one` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` | installer |
+| `navi48-vcnpix` | boot-arg |  | `kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc` |  |
 | `navi48-vrr` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp`, `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
 | `navi48-vrrhdr` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
 | `navi48-wsprio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |

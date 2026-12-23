@@ -79,12 +79,13 @@ struct Snapshot {
  uint32_t dfsF,dfsD,pll,power,status,vcpu,mainMilliHz,activity,lit;
  uint32_t frames[4],position[4],delta[4],elapsedUs;
  bool staticDpLease;
+ bool leaseAlone;   // 0.1.191: the lease of a foreign main display that is alone (one lit pipe instead of two)
 };
 // At the fixed 750 MHz floor, the observed DCF divider is 0x18 instead of
 // 0x19. Require the same idle state on entry and after the power-down.
 inline bool idleDivider(const Snapshot&s){
  if(!s.staticDpLease)return s.dfsD==25u;
- return s.dfsD==24u&&s.dfsF==25u&&s.pll==0x2du&&s.lit==3u&&s.activity==4u;
+ return s.dfsD==24u&&s.dfsF==25u&&s.pll==0x2du&&s.lit==(s.leaseAlone?1u:3u)&&s.activity==4u;
 }
 struct Report {
  Code code; Op op; uint32_t flags, discovery, firmware, response, sent;

@@ -6,8 +6,20 @@ inline bool eligible(bool mode2,bool foreign,bool active,bool changing,bool hdmi
                      uint32_t w,uint32_t h,uint32_t pixel,uint32_t token){
  return mode2&&foreign&&active&&!changing&&!hdmi&&w==3840&&h==2160&&pixel==533250&&token;
 }
-inline bool floors(uint32_t disp,uint32_t dpp,uint32_t dcf,uint32_t mask){
- return disp>=720000&&dpp>=720000&&dcf>=750000&&mask==3;
+// 0.1.191: a foreign DisplayPort main display that is ALONE. Its clock floor (navi48-foreign-clk, for its own refresh rates) keeps the DP memory policy for the
+// whole boot, so without the lease every power-up of the video engine was refused (owner-unavailable): no hardware video on such a machine at any rate. The same
+// lease, receipts and checks as beside a second 4K display, with one lit pipe. RX 9070 family only: on the RX 9060 XT a short vertical blank needs the p-state
+// step (vcnrtPstateBegin), which the lease does not take.
+inline bool eligibleAlone(bool mode2,bool foreign,bool navi48,bool second,bool changing,bool hdmi,uint32_t lit,uint32_t token){
+ return mode2&&foreign&&navi48&&!second&&!changing&&!hdmi&&lit==1u&&token;
+}
+// The highest pixel clock of a foreign main display with the video engine, in Hz: the proven one (533.25 MHz), or up to 620 MHz when a tester asks for it (boot-arg
+// navi48-vcnpix=<MHz>). Only for a display alone on its verified 750 MHz floors: 2560x1440 at 144 Hz is 604.25 MHz.
+constexpr uint64_t maxPixHz(bool alone,uint32_t askedMhz){
+ return alone&&askedMhz>533u&&askedMhz<=620u?uint64_t(askedMhz)*1000000ull:533250000ull;
+}
+inline bool floors(uint32_t disp,uint32_t dpp,uint32_t dcf,uint32_t mask,uint32_t pipes=3u){
+ return disp>=720000&&dpp>=720000&&dcf>=750000&&(pipes==3u||pipes==1u)&&mask==pipes;
 }
 inline bool advance(uint64_t old,uint64_t now,uint32_t sent,uint32_t reply){
  return old!=UINT64_MAX&&now==old+1&&sent==1&&reply==1;

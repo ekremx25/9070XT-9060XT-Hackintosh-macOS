@@ -7,14 +7,14 @@ using namespace n48dpvideo;
 using namespace n48vcnrt;
 struct Mock {
  int sends=0,locks=0;
- bool bad=false;
+ bool bad=false,alone=false;
  Code acquire(){++locks;return Code::Ok;}
  Code displayAcquire(){return Code::Ok;}
  void displayRelease(){}
  void release(){--locks;}
  uint64_t now(){return 100;}
  Code snapshot(Snapshot&s,bool){
-  s.activity=4;s.mainMilliHz=165002;s.lit=bad&&sends?1:3;s.staticDpLease=true;s.dfsF=25;s.pll=45;s.dfsD=sends==1?10:24;return Code::Ok;
+  s.activity=4;s.mainMilliHz=165002;s.lit=alone?(bad&&sends?0u:1u):bad&&sends?1:3;s.staticDpLease=true;s.leaseAlone=alone;s.dfsF=25;s.pll=45;s.dfsD=sends==1?10:24;return Code::Ok;
  }
  Code send(bool,uint32_t &reply,uint32_t &sent){++sends;reply=sent=1;return Code::Ok;}
 };
@@ -47,8 +47,15 @@ int main(){
  assert(!floors(750000,750000,749999,3));
  assert(!floors(750000,750000,750000,7));
  assert(advance(82,83,1,1)&&!advance(82,84,1,1)&&!advance(82,83,0,1)&&!advance(82,83,1,0)&&!advance(UINT64_MAX,0,1,1));
- for(bool bad:{false,true}){
-  State s{};s.enabled=true;Mock m;m.bad=bad;Report r{};
+ // 0.1.191: a foreign main display alone
+ for(unsigned b=0;b<64;b++)assert(eligibleAlone(b&1,b&2,b&4,b&8,b&16,b&32,1,1)==(b==7));
+ for(unsigned lit=0;lit<16;lit++)assert(eligibleAlone(1,1,1,0,0,0,lit,1)==(lit==1));
+ assert(!eligibleAlone(1,1,1,0,0,0,1,0));
+ assert(floors(750000,750000,750000,1,1)&&!floors(750000,750000,750000,3,1)&&!floors(750000,750000,750000,1)&&!floors(562500,750000,750000,1,1)&&!floors(750000,750000,750000,7,7));
+ assert(maxPixHz(true,0)==533250000&&maxPixHz(false,610)==533250000&&maxPixHz(true,610)==610000000&&maxPixHz(true,621)==533250000&&maxPixHz(true,500)==533250000);
+ x={};x.dfsD=24;x.dfsF=25;x.pll=45;x.lit=1;x.activity=4;x.staticDpLease=x.leaseAlone=true;assert(idleDivider(x));x.lit=3;assert(!idleDivider(x));
+ for(bool alone:{false,true})for(bool bad:{false,true}){
+  State s{};s.enabled=true;Mock m;m.bad=bad;m.alone=alone;Report r{};
   auto c=executePower48(s,Op::Up,m,r);
   if(bad){assert(c==Code::Frames&&s.quarantined);continue;}
   assert(c==Code::Ok&&s.powered&&m.locks==1);

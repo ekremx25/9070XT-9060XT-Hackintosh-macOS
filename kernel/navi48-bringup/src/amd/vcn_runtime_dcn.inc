@@ -1,10 +1,27 @@
 // Included at the end of navi48dcn. All hardware accesses here are READS.
 static uint32_t gVcnrtDisplayHeld;
 // Called under the display transaction. DP memory ownership stays with the display.
+static uint32_t vcnLitMask(){
+ uint32_t m=0;
+ for(unsigned i=0;i<4;++i){const uint32_t c=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_OTG_OTG_CONTROL(i));if(c==UINT32_MAX)return 0u;if(c&(N48D2_OTG_MASTER_EN_MASK|N48D2_OTG_CUR_MASTER_EN_MASK))m|=1u<<i;}
+ return m;
+}
+bool vcnMainAlone(){
+ if(!gDcn.dev||!gDcn.armed)return false;
+ uint32_t t=0;
+ return dpForeignHold(&t,nullptr,nullptr)&&n48dpvideo::eligibleAlone(n48vcn50::mode2(),dpMainForeign(),amdgpu::card().kind==amdgpu::CardKind::Navi48,
+   dp2e::slot_up()||dp2e::gLinkLive,dp4kActive()||dp4kPromoted()||modeTrialBusy()||gDp160ForwardOwner||gTrialGate.phase()==1u,dp2e::gHdmiLive,vcnLitMask(),t);
+}
+static uint64_t vcnForeignMaxPixHz(){
+ static uint32_t m=0xffffffffu;uint32_t v=__atomic_load_n(&m,__ATOMIC_ACQUIRE);
+ if(v==0xffffffffu){uint32_t x=0;if(!PE_parse_boot_argn("navi48-vcnpix",&x,sizeof(x)))x=0;v=x>10000u?0u:x;__atomic_store_n(&m,v,__ATOMIC_RELEASE);}
+ return n48dpvideo::maxPixHz(v&&vcnMainAlone(),v);
+}
 uint32_t vcnStaticDpToken(){
  if(!vcnrtDisplayHeld()||!gDcn.dev||!gDcn.armed||!n48vcn50::mode2()||!dpMainForeign())return 0;
  uint32_t t=0,b[6]={};
  if(!dpForeignHold(&t,nullptr,nullptr)||!t||!amdgpu::dal_hdmi_owned(t))return 0;
+ if(vcnMainAlone())return t;
  dp2BaseInfo(b);
  return n48dpvideo::eligible(true,true,dp2e::gUp&&dp2e::gLinkLive,
    dp4kActive()||dp4kPromoted()||modeTrialBusy()||gDp160ForwardOwner||gTrialGate.phase()==1u,
@@ -14,7 +31,7 @@ bool vcnStaticDpClocks(bool capture){
  static n48fclk::Clocks baseline;
  n48fclk::Clocks c{};
  if(!vcnStaticDpToken()||!gFclkIO.readClocks(c)||
-    !n48dpvideo::floors(c.dispKhz,c.dppKhz,c.dcfKhz,c.enabledMask))return false;
+    !n48dpvideo::floors(c.dispKhz,c.dppKhz,c.dcfKhz,c.enabledMask,vcnMainAlone()?1u:3u))return false;
  if(capture){baseline=c;return true;}
  // DCF may rise autonomously on PowerUpVcn. Never accept a lower floor.
  // Power-down may return from a transient boost to the verified 750 MHz floor.
@@ -105,7 +122,7 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
  if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt){
   s.mainMilliHz=uint32_t(hz*1000ull/(uint64_t(ht)*vt));
   // A foreign main display within the proven pixel clock: displayReason() admits its own steady rate (vcn_runtime_pure.h)
-  if(dpMainForeign()&&hz&&hz<=n48vcnrt::kForeignMaxPixHz)s.activity|=4u;
+  if(dpMainForeign()&&hz&&hz<=vcnForeignMaxPixHz())s.activity|=4u;
  }
  for(unsigned i=0;i<4;++i){
   const uint32_t ctl=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_OTG_OTG_CONTROL(i));

@@ -133,7 +133,7 @@ struct Env {
   const auto reason=displayReason(before);
   if(reason!=Code::Ok)return reason;
   if(!timerReady())return Code::Timer;
-  if(n48vcn50::mode2()&&(before.activity&4u)&&before.lit==3u&&ctx.dev&&amdgpu::smu_dp_policy_owned()){
+  if(n48vcn50::mode2()&&(before.activity&4u)&&(before.lit==3u||n48dcn::vcnMainAlone())&&ctx.dev&&amdgpu::smu_dp_policy_owned()){
    const auto c=n48dcn::vcnrtDisplayAcquire();if(c!=Code::Ok)return c;
    if(!amdgpu::vcnDpBorrow(*ctx.dev)){n48dcn::vcnrtDisplayRelease();return Code::Owner;}
    __atomic_store_n(&blocked,2u,__ATOMIC_RELEASE);return Code::Ok;
@@ -174,7 +174,7 @@ struct Env {
      !n48vcn::registerAddress(v->ip.bases[1],regUVD_VCPU_CNTL,d->rmmioSize,vcpu)||
      !n48vcn::registerAddress(v->ip.bases[regUVD_IPX_DLDO_STATUS_BASE_IDX],regUVD_IPX_DLDO_STATUS,d->rmmioSize,ipx)||
      uint64_t(0x16e72u)*4+4>d->rmmioSize)return Code::Device;
-  s.staticDpLease=amdgpu::vcnDpBorrowed()!=0;
+  s.staticDpLease=amdgpu::vcnDpBorrowed()!=0;s.leaseAlone=s.staticDpLease&&n48dcn::vcnMainAlone();
   s.dfsF=amdgpu::RREG32(*d,0x16e6fu);s.dfsD=amdgpu::RREG32(*d,0x16e72u);s.pll=amdgpu::RREG32(*d,0x16e37u);
   s.power=amdgpu::RREG32(*d,power);s.status=amdgpu::RREG32(*d,statusReg);s.vcpu=amdgpu::RREG32(*d,vcpu);
   AMDGPU_LOG("vcnrt","VCNRT snapshot discovery=%x fw=%x inst=0 bases=%x/%x power=%x status=%x vcpu=%x ipx=%x DFS=%x/%x PLL=%x",

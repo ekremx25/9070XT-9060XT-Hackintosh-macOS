@@ -51,6 +51,10 @@ older workaround.
   (112.5 MiB on a 4K HiDPI desktop) and tone-maps HDR video into another; both stayed in system memory, so every frame crossed PCIe and WindowServer alone took
   88 - 98 % of the GPU. They are now kept in VRAM. Off: `/private/tmp/n48m-nohdr302`. Small texture uploads of WindowServer are no longer waited for (Metal 301);
   off: `/private/tmp/n48m-wssyncup301`.
+- Hardware video with ONE DisplayPort monitor that is not the reference 4K one (kernel 0.1.191, not yet tried on a card): the clock floor for the monitor's own refresh
+  rates kept the clock owner for the whole boot, so the video engine was refused at every rate (`owner-unavailable`, reported with 2560x1440 at 60 Hz). It now borrows
+  that owner, as beside a second 4K display. RX 9070 family only. Above 533 MHz pixel clock (2560x1440 at 144 Hz: 604 MHz) it is still refused (`main-not-60Hz`) unless
+  a tester allows it: boot-arg `navi48-vcnpix=610`. Without 0.1.191: `sudo nvram navi48-foreign-clk=0`, restart, at most 120 Hz.
 - HDR video load (0.10.7, Metal 303): macOS tone-maps an HDR video layer at every composite, 160 times a second for a 60 fps video on a 160 Hz monitor. When the same
   picture is asked for again, its last result is copied in VRAM (0.24 instead of 1.34 ms at 4K). WindowServer still composites the whole desktop at the display's rate
   while an HDR video plays (SDR: at the video's rate), which is where its processor time goes; a lower refresh rate lowers both. Off: `/private/tmp/n48m-noreuse303`.
