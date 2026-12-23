@@ -29,24 +29,24 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.7
+## Current release — 0.10.8
 
-Download **RDNA4-macOS-0.10.7.dmg** and **SHA256SUMS-0.10.7.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.7)
+Download **RDNA4-macOS-0.10.8.dmg** and **SHA256SUMS-0.10.8.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
 
 > **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-- **Smooth HDR** — With HDR on, the desktop and videos stuttered, and the graphics card was almost fully busy. macOS draws an HDR desktop into very large pictures, and the driver kept them in system memory instead of on the card. They now stay on the card. Tested on an RX 9070 XT with a 4K 160 Hz monitor, YouTube HDR in Edge.
-- **HDR video uses less of the graphics card** — macOS prepares an HDR video picture again at every screen refresh, even when the picture has not changed: about 160 times a second for a 60 fps video on a 160 Hz monitor. Repeats are now copied on the card instead. With a 4K HDR video on an RX 9070 XT, WindowServer's share of the card went from 35 % to 24 %. The processor load stays about the same.
-- **Login screen with HDR on** — The login screen showed wrong colours until the monitor had changed to its high refresh rate. Fixed. While the rate changes, the screen is black for about two seconds.
-- **HDR with "Variable" refresh rate** — Both together made the screen flicker slightly. While HDR is on, a display set to "Variable" now runs at its highest fixed rate, also when HDR is switched on while a video plays. The variable range comes back when HDR is off and no video plays. To have both anyway: boot-arg `navi48-vrrhdr=1`.
-- **Sound over DisplayPort (optional, off)** — The second DisplayPort monitor can now be a macOS sound output, for example for headphones plugged into the monitor. The monitor must report that it takes sound. One monitor at a time; with three displays a lit HDMI monitor comes first. The sound pauses for a few seconds when that monitor changes its refresh rate. It is not installed by default: see the folder `Monitor Sound (optional)` on the DMG (called `HDMI Sound (optional)` in 0.10.6). If you turned HDMI sound on with 0.10.6, run its script once more to get this version. Tested on an RX 9070 XT with one monitor.
-- **Known issues** — The screen can go black for a moment when HDR is turned on. With one monitor, or on the main monitor, there is no sound output yet. This release was not tested on an RX 9060 XT.
-- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.7.txt`, open `RDNA4-macOS-0.10.7.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+- **Smooth windows and desktop switching** — Resizing windows and switching between desktops stuttered, most of all with HDR on. The driver kept new window pictures in system memory and copied the picture macOS makes of a whole desktop there about 55 times a second. Both now stay on the card. Tested on an RX 9070 XT with a 4K 160 Hz monitor: a frame of a desktop switch now waits at most 32 ms for the card; before, up to 176 ms.
+- **Hardware video with one DisplayPort monitor (RX 9070 / 9070 XT)** — With a single monitor that is not the tested 4K model, the card's video engine was refused at every refresh rate and videos were decoded by the processor. It now starts up to a pixel clock of 533 MHz, for example 2560x1440 at 60 or 120 Hz. Confirmed by a tester with 4K VP9 in Chrome at 60 Hz. 2560x1440 at 144 Hz is above that limit; to try it, add the boot-arg `navi48-vcnpix=610`, and remove it if the picture is disturbed.
+- **Minecraft gets the graphics card by itself** — Minecraft runs in a Java that its launcher downloads. The driver did not know that program, so macOS drew the game with the processor and it froze. The Java of Mojang's launcher and of Legacy Launcher is now recognised. Minecraft 26.4.1 (Vulkan) ran at about 107 fps at 5120x2880 on an RX 9070 XT.
+- **Vulkan games** — RDNA4's own Vulkan driver now contains two fixes by moka12579: Euro Truck Simulator 2 no longer asks for memory in a loop because of its large reflection picture, and an RX 9060 XT is identified correctly. Only games switched in RDNA4 Vulkan Games use this driver.
+- **RX 9060 XT** — The desktop now goes first when a game keeps the card busy, as on the RX 9070 family. Not measured on that card yet.
+- **Known issues** — This release was not tested on an RX 9060 XT. Older Minecraft versions (1.21 and earlier) draw with OpenGL and need much more processor time than 26.2 and later with Vulkan. The screen can go black for a moment when HDR is turned on.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.8.txt`, open `RDNA4-macOS-0.10.8.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
 
-What came with 0.10.6 (10-bit colour, three displays through sleep, clean shutdown) is in the [changelog](CHANGELOG.md).
+What came with 0.10.7 (smooth HDR, sound over DisplayPort) and 0.10.6 (10-bit colour, three displays through sleep, clean shutdown) is in the [changelog](CHANGELOG.md).
 
 ## Requirements
 

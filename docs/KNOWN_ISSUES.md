@@ -11,8 +11,8 @@ The release notes describe the validation scope and the packaged component versi
   Sapphire PULSE cards do not establish the behavior of every board and display layout. In [issue #15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15),
   a Sapphire Nitro+ user reported HDMI dark while DisplayPort was on and a 240 Hz ceiling on a 310 Hz monitor. The separate
   HDMI-B trial is outside 0.10.0; its result has not been confirmed on that user's hardware.
-- **The new Navi44 RADV identification patch is in source.** The DMG retains the tested RADV binaries; the #16 Mesa
-  identification change has not been compiled into those binaries.
+- **The Navi44 RADV identification patch (#16).** Since 0.10.8 it is compiled into the Vulkan driver of RDNA4 Vulkan Games, together with the
+  Euro Truck Simulator 2 fix (#14). The RADV inside the Metal driver is still the older, tested binary without it.
 - **GPU-written indirect dispatch arguments have a ThreadsDynamic limitation.** This case reproduced with Metal 295 and
   297. The 85/85 Metal GPU suite passed, including CPU-filled indirect arguments; the GPU-filled case has its own limit.
 - **Video and sleep/wake validation is incomplete for this release.** A standalone H.264 test decoded 60 frames without
@@ -51,10 +51,13 @@ older workaround.
   (112.5 MiB on a 4K HiDPI desktop) and tone-maps HDR video into another; both stayed in system memory, so every frame crossed PCIe and WindowServer alone took
   88 - 98 % of the GPU. They are now kept in VRAM. Off: `/private/tmp/n48m-nohdr302`. Small texture uploads of WindowServer are no longer waited for (Metal 301);
   off: `/private/tmp/n48m-wssyncup301`.
-- Hardware video with ONE DisplayPort monitor that is not the reference 4K one (kernel 0.1.191, not yet tried on a card): the clock floor for the monitor's own refresh
+- Hardware video with ONE DisplayPort monitor that is not the reference 4K one (0.10.8, kernel 0.1.191; 60 Hz confirmed by a tester, 2560x1440 on an RX 9070 XT): the clock floor for the monitor's own refresh
   rates kept the clock owner for the whole boot, so the video engine was refused at every rate (`owner-unavailable`, reported with 2560x1440 at 60 Hz). It now borrows
   that owner, as beside a second 4K display. RX 9070 family only. Above 533 MHz pixel clock (2560x1440 at 144 Hz: 604 MHz) it is still refused (`main-not-60Hz`) unless
   a tester allows it: boot-arg `navi48-vcnpix=610`. Without 0.1.191: `sudo nvram navi48-foreign-clk=0`, restart, at most 120 Hz.
+- Window resizing and desktop switching (0.10.0 to 0.10.7; fixed in 0.10.8, Metal 306 and 308): a window's big surface got its place in VRAM only at its second import, and
+  "flattened-surface", CoreAnimation's picture of a whole desktop, was copied back to system memory about 55 times a second (5.8 GB/s at 5120x2718 half-float). Off:
+  `/private/tmp/n48m-noshadow306`, `/private/tmp/n48m-noflat308`. More pictures stay in VRAM now, 3.4 GB at the peak of a long switching test; all of them together are capped at 4 GB.
 - HDR video load (0.10.7, Metal 303): macOS tone-maps an HDR video layer at every composite, 160 times a second for a 60 fps video on a 160 Hz monitor. When the same
   picture is asked for again, its last result is copied in VRAM (0.24 instead of 1.34 ms at 4K). WindowServer still composites the whole desktop at the display's rate
   while an HDR video plays (SDR: at the video's rate), which is where its processor time goes; a lower refresh rate lowers both. Off: `/private/tmp/n48m-noreuse303`.
@@ -209,7 +212,7 @@ older workaround.
   login. Off: boot-args `navi48-vrr=0 rdna4-vrr=0`; helper off: `/private/tmp/n48-novrrrestore`.
 - WindowServer queue priority (rc7n; kernel 0.1.151): NVRAM `navi48-wsprio` bit 0 = the kernel ring WindowServer uses gets
   `CP_GFX_HQD_QUEUE_PRIORITY` 15; bit 1 = application IBs marked preemptible (tested: no gain, off by default); 16 = keep every
-  boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT; from the next release also on
+  boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT; from 0.10.8 also on
   RX 9060 XT, where its effect has not been measured yet. Off: `sudo nvram navi48-wsprio=0` and restart.
 - AV1 intra block copy (0.1.0; plug-in 0.2.2): `allow_intrabc` frames were refused ("AV1 frame refused (4: intrabc)" in the
   `com.navi48.va` log), browsers then reopened the decoder and lowered the quality. The parser now passes them on (the wire flag
@@ -268,7 +271,7 @@ older workaround.
   installed application, or run from an installed application's folder. A program that lives somewhere the service does not
   scan needs its place as well: `... apps2.py --allow "/path/to/Folder or App.app"` (and `--allow "Name"` for its name).
   An application that is moved or renamed while it runs is refused until it is started again.
-  Minecraft: the Java of Mojang's launcher (and of Legacy Launcher) is found by itself since the release after 0.10.7; before, the
+  Minecraft: the Java of Mojang's launcher (and of Legacy Launcher) is found by itself since 0.10.8; before, the
   game was drawn in software and froze unless `java` was added by hand.
 - Card memory an application is told (from 0.1.7): the card's memory less the part kept for WindowServer. On a 16 GB card an
   application's GPU list shows about 13.2 GB (seen in DaVinci Resolve; 15.9 GB before). It is the amount the application can
