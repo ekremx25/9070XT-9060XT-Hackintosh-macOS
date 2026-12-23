@@ -43,8 +43,9 @@ older workaround.
   a single monitor and an RX 9060 XT were not tried with it.
 - A part of a newly opened app can be missing for a moment: a shader is translated the first time it is needed and what it draws is
   left out until then (up to 0.10.5 it was drawn pink); the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
-- HDR with 10-bit colour (0.10.6, one RX 9070 XT, 23 Dec 2026): the screen went black when HDR was turned on, and it flickers slightly while HDR is
-  on. Being looked for; until then leave HDR off if it happens.
+- HDR together with a variable refresh rate (0.10.6, RX 9070 XT, ASUS XG27UCS, 23 Dec 2026): slight flicker while macOS runs the monitor between 48 and
+  160 Hz. With a fixed 160 Hz it is gone: System Settings > Displays > Refresh Rate, not "Variable". When HDR is turned on the screen can go black for
+  a moment: the log shows the monitor dropping its hot-plug line and the driver training the link again (160 -> 60 -> 160 Hz). Being looked at.
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
 - Three displays are supported (0.1.2, RX 9070 / 9070 XT with the reference 4K monitor as the main display). The HDMI monitor is
   driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
