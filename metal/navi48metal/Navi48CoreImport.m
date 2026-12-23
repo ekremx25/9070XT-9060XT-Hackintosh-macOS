@@ -406,7 +406,9 @@ void n48sh_invalidate(n48sh_e *e) {
     if (n48sh_kcall(49u, in, 3, o) == 0) e->knownValid = 0;
     atomic_fetch_add(&N48SH.invalid, 1);
 }
+void n48sh_ref(n48sh_e *e) { pthread_mutex_lock(&N48SH.mu); e->refs++; pthread_mutex_unlock(&N48SH.mu); }
 void n48sh_tick(unsigned tick) {
+    n48r303_tick();
     if (!N48SH.latched) return;
     n48sh_drain(0);
     if (atomic_load(&n48d272_made) && tick % 6 == 5) N48LOG("T1 Metal 272 display surfaces in VRAM: %llu shadow(s) made, write-backs to the pages %llu done / %llu skipped (switch %s)", (unsigned long long)atomic_load(&n48d272_made), (unsigned long long)atomic_load(&n48d272_wbDone), (unsigned long long)atomic_load(&n48d272_wbSkips), n48d272_on() ? "ON" : "OFF");

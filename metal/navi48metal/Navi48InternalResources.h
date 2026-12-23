@@ -163,6 +163,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
     N48Mem _pm; BOOL _pooled;   // P1: _mem's role is played by _pm (slab range / recycled / own allocation through n48_mem_alloc); _mem is then NULL
     BOOL _impShared, _iosNoBase;   // P4: _imem is a shared import-cache entry (give it back with n48_imp_put, never vkFreeMemory); _iosNoBase = a protected IOSurface with no CPU mapping: a GPU-only texture (no _imem/_ibuf/_ibase, n48IsIOS is NO)
     BOOL _disp; VkBuffer _dbuf;   // S5.2a: CoreDisplay display surface (D-copy source); _dbuf = a VkBuffer over _imem when path (a) has no _ibuf
+    uint64_t _chash;   // Metal 303: hash of the whole contents as the CPU last uploaded them (small sampled-only textures of WindowServer), 0 = not known
     BOOL _led;   // build 16 (P5 Step 0): entered in the live-import ledger (removed in -dealloc)
 }
 - (void)n48MarkBusy230:(uint64_t)s;
@@ -219,6 +220,8 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (uint32_t)bytesPerPixel;
 - (VkImageLayout)layout;
 - (void)setLayout:(VkImageLayout)l;
+- (uint64_t)n48CHash;
+- (NSUInteger)iosurfacePlane;
 - (NSUInteger)width;
 - (NSUInteger)height;
 - (NSUInteger)depth;

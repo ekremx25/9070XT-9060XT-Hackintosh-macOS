@@ -778,6 +778,16 @@ N48_DNR(N48Texture)
     if (_is1D && bpr < rowBytes) bpr = rowBytes;   // Metal ignores bytesPerRow for 1D textures (the test passes 0)
     if (bpr < rowBytes) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rowBytes); return; }
     if (nz > 1 && bpi < bpr * r.size.height) { N48LOG("replaceRegion: bytesPerImage %lu < bytesPerRow*height %lu; refused", (unsigned long)bpi, (unsigned long)(bpr * r.size.height)); return; }
+    // Metal 303: the same bytes again (the tone curve of an HDR video, written before every composite) need no upload: each one was a GPU submission of its own.
+    uint64_t ch303 = 0;
+    if (!_root && rowBytes * r.size.height <= N48TR_MAX_BYTES && n48r303_on() && !_hpHeap && !_is3D && _levels <= 1 && _layers <= 1 && _samples <= 1 && !_aspects && lvl == 0 && slice == 0 && !_vlevel && !_vslice && nz == 1 &&
+        !(_usage & (MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite)) && !r.origin.x && !r.origin.y && !r.origin.z && r.size.width == _w && r.size.height == _h) {
+        ch303 = 0x5EA5u;
+        for (NSUInteger y = 0; y < r.size.height; y++) ch303 = n48tr_mix(ch303, n48tr_hash((const uint8_t *)bytes + y * bpr, rowBytes));
+        if (!ch303) ch303 = 1;
+        if (ch303 == _chash) { atomic_fetch_add(&n48r303_upSkipped, 1); return; }
+    }
+    _chash = 0;
     NSError *err = nil;
     NSUInteger opts = MTLResourceStorageModeShared;
     N48Buffer *stg = [[N48Buffer alloc] initWithDevice:_dev length:rowBytes * r.size.height * nz options:opts error:&err];
@@ -793,6 +803,7 @@ N48_DNR(N48Texture)
         vkCmdCopyBufferToImage(cmd, sb, [self vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
         n48_tex_to(cmd, self, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     });
+    if (ok) _chash = ch303;
     N48LOGR("replaceRegion: %lux%lux%lu at %lu,%lu,%lu level %lu (%s, storageMode %lu): %s", (unsigned long)r.size.width, (unsigned long)r.size.height, (unsigned long)nz, (unsigned long)r.origin.x,
            (unsigned long)r.origin.y, (unsigned long)r.origin.z, (unsigned long)lvl, ok ? "uploaded" : "FAILED", (unsigned long)[self storageMode], ok ? "ok" : err.localizedDescription.UTF8String);
 }
@@ -873,7 +884,9 @@ N48_DNR(N48Texture)
 - (BOOL)n48IsBC { return (_fmt->flags & N48F_BC) != 0; }
 - (uint32_t)bytesPerPixel { return _fmt->bpp; }
 - (VkImageLayout)layout { if (_hpHeap && n48_heap_touch(_hpHeap, _hpId)) _layout = VK_IMAGE_LAYOUT_UNDEFINED; return _root ? [_root layout] : _layout; }
-- (void)setLayout:(VkImageLayout)l { if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); if (_root) [_root setLayout:l]; else _layout = l; }
+- (uint64_t)n48CHash { return _root ? 0 : _chash; }
+- (void)setLayout:(VkImageLayout)l { if (l != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && l != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) { if (_root) _root->_chash = 0; else _chash = 0; }   // Metal 303: something may write it
+    if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); if (_root) [_root setLayout:l]; else _layout = l; }
 - (id)device { return _dev; }
 - (NSString *)label { return _lbl; }
 - (void)setLabel:(NSString *)l { _lbl = [l copy]; }

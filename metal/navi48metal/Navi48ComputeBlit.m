@@ -356,6 +356,137 @@ N48_ENCODER_NOOPS
     _sinActive = NO; _sinGpu = NO;
     memcpy(_st.buf, saved, sizeof saved);
 }
+// ---------------------------------------------------------------------------------------------------------------
+// Metal 303 (n48_tonereuse.h): an HDR video picture is tone-mapped once, not once per composite. Only WindowServer, only macOS's own tone-mapping kernels ("Mac_..."),
+// only when they write exactly one texture, a "CA Forward DM" surface that lives in VRAM (Metal 302), read one decoded (planar) surface, and everything else they read
+// is known by its contents. The copy is recorded in the place of the dispatch, so its order with the work around it does not change. Off: /private/tmp/n48m-noreuse303.
+// ---------------------------------------------------------------------------------------------------------------
+_Atomic uint64_t n48r303_upSkipped;
+static pthread_mutex_t n48r303_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { n48tr_key key; n48sh_e *e; uint32_t wgen; int run; uint64_t usedNs; } n48r303_last;
+static id n48r303_cb;      // the command buffer that made the last picture
+static struct { uint64_t calls, copies, newPicture, forced, why[8], part[N48TR_PARTS + 1], keyNs, logNs; } n48r303_st;
+enum { N48R3_OUT = 0, N48R3_SRC, N48R3_TEX, N48R3_BUF, N48R3_BUFW, N48R3_KIND, N48R3_GONE, N48R3_FULL };
+BOOL n48r303_on(void) {
+    if (!n48_is_ws()) return NO;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noreuse303", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 303: an HDR video picture is tone-mapped once, repeats are copied in VRAM: %s", v ? "ON" : "OFF (/private/tmp/n48m-noreuse303)");
+    }
+    return atomic_load(&val) ? YES : NO;
+}
+static void n48r303_drop_locked(n48sh_e **put, id *cb) { *put = n48r303_last.e; *cb = n48r303_cb; memset(&n48r303_last, 0, sizeof n48r303_last); n48r303_cb = nil; }
+void n48r303_tick(void) {
+    n48sh_e *put = NULL; id cb = nil;
+    pthread_mutex_lock(&n48r303_mu);
+    if (n48r303_last.e && n48_now() - n48r303_last.usedNs > 5000000000ull) n48r303_drop_locked(&put, &cb);
+    pthread_mutex_unlock(&n48r303_mu);
+    cb = nil; if (put) n48sh_put(put);
+}
+static void n48r303_log_locked(uint64_t now) {
+    if (now - n48r303_st.logNs < 10000000000ull) return;
+    if (n48r303_st.logNs) {
+        char parts[256]; int n = 0; parts[0] = 0;
+        for (int i = 0; i <= N48TR_PARTS && n < (int)sizeof parts - 24; i++) if (n48r303_st.part[i]) n += snprintf(parts + n, sizeof parts - (size_t)n, " %d:%llu", i, (unsigned long long)n48r303_st.part[i]);
+        N48LOG("Metal 303 (10 s): tone mapping asked for %llu times: %llu copied, %llu new pictures, %llu computed again after %d copies; same picture with another parameter [part:times]%s; not eligible: output %llu source %llu texture %llu buffer %llu written-buffer %llu binding %llu source-gone %llu full %llu; comparing took %.1f us each; table uploads skipped so far %llu",
+            (unsigned long long)n48r303_st.calls, (unsigned long long)n48r303_st.copies, (unsigned long long)n48r303_st.newPicture, (unsigned long long)n48r303_st.forced, N48TR_MAX_RUN, n ? parts : " none",
+            (unsigned long long)n48r303_st.why[0], (unsigned long long)n48r303_st.why[1], (unsigned long long)n48r303_st.why[2], (unsigned long long)n48r303_st.why[3], (unsigned long long)n48r303_st.why[4], (unsigned long long)n48r303_st.why[5],
+            (unsigned long long)n48r303_st.why[6], (unsigned long long)n48r303_st.why[7], n48r303_st.calls ? (double)n48r303_st.keyNs / 1000.0 / (double)n48r303_st.calls : 0.0, (unsigned long long)atomic_load(&n48r303_upSkipped));
+    }
+    memset(&n48r303_st, 0, sizeof n48r303_st); n48r303_st.logNs = now;
+}
+// Fills the key of this dispatch. Returns the output texture, or nil (with the reason) when the dispatch is not one of those above.
+- (N48Texture *)n48Key303:(n48tr_key *)k groups:(const uint32_t *)g local:(const uint32_t *)loc exact:(BOOL)exact why:(int *)why {
+    memset(k, 0, sizeof *k);
+    N48Texture *out = nil; const N48PB *pb = [_pso pb]; const uint32_t npb = [_pso npb];
+    const uint64_t head[8] = { (uint64_t)(uintptr_t)(__bridge void *)_pso, g[0], g[1], g[2], loc[0], loc[1], loc[2], exact ? 1u : 0u };
+    *why = N48R3_FULL; if (!n48tr_add(k, n48tr_hash(head, sizeof head))) return nil;      // part 0
+    uint64_t smp = 1; for (int i = 0; i < 16; i++) smp = n48tr_mix(smp, (uint64_t)(uintptr_t)(__bridge void *)_st.smp[i]);
+    if (!n48tr_add(k, smp)) return nil;                                                   // part 1
+    if ([_pso n48Heap] || _m3Uses.count) { *why = N48R3_KIND; return nil; }
+    for (uint32_t i = 0; i < npb; i++) {
+        if (pb[i].embedded.kind) { *why = N48R3_KIND; return nil; }
+        for (uint32_t j = 0; j < pb[i].count; j++) {
+            uint64_t h = 0;
+            if (pb[i].type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+                const uint32_t ix = pb[i].binding - 480u + j; N48Texture *t = pb[i].binding >= 480u && ix < 128u ? _st.tex[ix] : nil;
+                if (!t || out || [t n48Base] != t) { *why = N48R3_OUT; return nil; }
+                n48sh_e *e = [t n48Shadow]; if (!e || e->disp != N48HDR302_VIDEO) { *why = N48R3_OUT; return nil; }
+                out = t; const uint64_t v[4] = { e->w, e->h, e->bpr, e->pf }; h = n48tr_hash(v, sizeof v);
+            } else if (pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) {
+                const uint32_t ix = pb[i].binding - 32u + j; N48Texture *t = pb[i].binding >= 32u && ix < 128u ? _st.tex[ix] : nil;
+                if (!t) h = 2;      // never bound: the black dummy
+                else if ([t n48IsIOS]) {
+                    IOSurfaceRef s = [t n48IOSRef]; if (!s || IOSurfaceGetPlaneCount(s) < 2) { *why = N48R3_SRC; return nil; }
+                    const uint64_t v[2] = { IOSurfaceGetID(s), IOSurfaceGetSeed(s) }; const uint64_t sh = n48tr_hash(v, sizeof v);
+                    if (k->source && k->source != sh) { *why = N48R3_SRC; return nil; }
+                    k->source = sh; const uint64_t p[2] = { [t iosurfacePlane], (uint64_t)t.pixelFormat }; h = n48tr_hash(p, sizeof p);
+                } else { h = [t n48CHash]; if (!h) { *why = N48R3_TEX; return nil; } }
+            } else if ((pb[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb[i].binding + j < 31u) {
+                const uint32_t b = pb[i].binding + j; N48Buffer *bf = _st.buf[b].b; const NSUInteger off = _st.buf[b].off;
+                if ([_pso n48BufWritable:b]) { *why = N48R3_BUFW; return nil; }
+                if (!bf) h = 3;
+                else {
+                    const uint8_t *c = (const uint8_t *)[bf contents]; const NSUInteger len = [bf length];
+                    if (!c || off > len || len - off > N48TR_MAX_BUF) { *why = N48R3_BUF; return nil; }
+                    h = n48tr_hash_vram(c + off, len - off);
+                }
+            } else if (pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLER) continue;      // part 1
+            else { *why = N48R3_KIND; return nil; }
+            if (!n48tr_add(k, n48tr_mix(h, pb[i].binding + j))) { *why = N48R3_FULL; return nil; }
+        }
+    }
+    if (!out) { *why = N48R3_OUT; return nil; }
+    if (!k->source) { *why = N48R3_SRC; return nil; }
+    return out;
+}
+// 0 = nothing to do with it, 1 = compute it and call n48Store303, 2 = done (the last picture was copied).
+- (int)n48Reuse303:(n48tr_key *)k out:(N48Texture *__strong *)outp groups:(const uint32_t *)g local:(const uint32_t *)loc exact:(BOOL)exact {
+    const char *kn = [_pso n48fdKernel];
+    if (!kn || strncmp(kn, "Mac_", 4) != 0 || !n48r303_on()) return 0;
+    const uint64_t t0 = n48_now(); int why = 0; N48Texture *out = [self n48Key303:k groups:g local:loc exact:exact why:&why];
+    const uint64_t now = n48_now(); int res = 1; n48sh_e *put = NULL; id oldcb = nil;
+    pthread_mutex_lock(&n48r303_mu);
+    n48r303_log_locked(now); n48r303_st.calls++; n48r303_st.keyNs += now - t0;
+    if (!out) { n48r303_st.why[why & 7]++; res = 0; }
+    else {
+        n48sh_e *src = n48r303_last.e, *dst = [out n48Shadow];
+        const int d = src ? n48tr_diff(&n48r303_last.key, k) : -2;
+        if (d == -2) n48r303_st.newPicture++;
+        else if (d >= 0) n48r303_st.part[d]++;
+        else {
+            const NSUInteger st = [(id<MTLCommandBuffer>)n48r303_cb status];
+            if (atomic_load(&src->wgen) != n48r303_last.wgen || (n48r303_cb != (id)_cb && (st < MTLCommandBufferStatusCommitted || st == MTLCommandBufferStatusError || [(N48CommandBuffer *)n48r303_cb n48Error]))) n48r303_st.why[N48R3_GONE]++;
+            else if (n48r303_last.run >= N48TR_MAX_RUN) n48r303_st.forced++;
+            else {
+                n48_ios_usek(_cb, out, NO, YES, N48DF_W_COMPUTE); n48_tex_to([_cb vk], out, VK_IMAGE_LAYOUT_GENERAL);
+                [self n48CHFlush]; n48_full_barrier([_cb vk]);
+                VkDeviceSize n = (VkDeviceSize)dst->bpr * dst->h; if (n > dst->alloc) n = dst->alloc; if (n > src->alloc) n = src->alloc;
+                const VkBufferCopy bc = { .srcOffset = 0, .dstOffset = 0, .size = n };
+                if (src != dst) vkCmdCopyBuffer([_cb vk], src->buf, dst->buf, 1, &bc);
+                [self n48CHPost:NO cmd:[_cb vk]];
+                // the newest copy is the one macOS recycles last: it becomes the source of the next one
+                if (src != dst) { n48sh_ref(dst); put = src; n48r303_last.e = dst; }
+                n48r303_last.wgen = atomic_load(&dst->wgen); n48r303_last.run++; n48r303_last.usedNs = now; oldcb = n48r303_cb; n48r303_cb = _cb;
+                n48r303_st.copies++; res = 2;
+            }
+        }
+    }
+    pthread_mutex_unlock(&n48r303_mu);
+    (void)oldcb; oldcb = nil; if (put) n48sh_put(put);
+    *outp = out; return res;
+}
+- (void)n48Store303:(const n48tr_key *)k out:(N48Texture *)out {
+    n48sh_e *e = [out n48Shadow], *put = NULL; id oldcb = nil; if (!e) return;
+    n48sh_ref(e);
+    pthread_mutex_lock(&n48r303_mu);
+    n48r303_drop_locked(&put, &oldcb);
+    n48r303_last.key = *k; n48r303_last.e = e; n48r303_last.wgen = atomic_load(&e->wgen); n48r303_last.usedNs = n48_now(); n48r303_cb = _cb;
+    pthread_mutex_unlock(&n48r303_mu);
+    oldcb = nil; if (put) n48sh_put(put);
+}
 - (void)n48DispatchInner:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
     if (_ended) { [_cb n48Fail:@"dispatch after endEncoding"]; return; }
     if ([_cb n48Error]) return;
@@ -384,6 +515,9 @@ N48_ENCODER_NOOPS
     if (!g[0] || !g[1] || !g[2]) return;
     if (!n48_rt_check(_pso,&_st,2,_cb)) return; // M72
     if (![_cb n48ResolveEmbedded:[_pso pb] count:[_pso npb] state:&_st]) return;
+    n48tr_key k303; N48Texture *out303 = nil;
+    const int r303 = n48_is_ws() ? [self n48Reuse303:&k303 out:&out303 groups:g local:nom exact:exact] : 0;   // Metal 303
+    if (r303 == 2) return;
     id dev = [_cb device];
     n48ch_scan sc_; n48ch_scan_dispatch(_pso, &_st, nil, &sc_); sc_.fallback |= [self n48CHFallback];
     const BOOL tracked = sc_.fallback == 0;
@@ -430,6 +564,7 @@ N48_ENCODER_NOOPS
         N48LOGR("compute dispatch: threads %u,%u,%u local %u,%u,%u -> %d region(s)", threads[0], threads[1], threads[2], nom[0], nom[1], nom[2], nr);
     }
     [self n48CHPost:tracked cmd:cmd];   // was: n48_full_barrier(cmd); [_cb n48WB210Flush];
+    if (r303 == 1) [self n48Store303:&k303 out:out303];
 }
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset threadsPerThreadgroup:(MTLSize)tpt {
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }

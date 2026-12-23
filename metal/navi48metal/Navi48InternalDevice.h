@@ -286,7 +286,7 @@ N48_SHARED uint64_t n48sh_minb(void);
 #define N48SH_IDLE_NS   2000000000ull
 typedef int (*n48sh_call_t)(VkDevice, uint32_t, const uint64_t *, uint32_t, const void *, size_t, uint64_t *, uint32_t *, void *, size_t *);
 typedef int (*n48sh_boh_t)(VkDevice, VkDeviceMemory, uint32_t *);
-typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, ups; _Atomic uint32_t knownSeed, holders; _Atomic int knownValid; _Atomic uint64_t checkNs; int refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; uint64_t token; int split; } n48sh_e;   // Disp / dirty / wbNs
+typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, ups; _Atomic uint32_t knownSeed, holders, wgen; _Atomic int knownValid; _Atomic uint64_t checkNs; int refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; uint64_t token; int split; } n48sh_e;   // Disp / dirty / wbNs
 // ---- defined in Navi48CoreImport.m
 // Metal 289: tok = the kernel wants a token for every bind (kernel 0.1.164, n48_shadowtoken.h); 0 = an older kernel, the 7-word call as before.
 // n48sh_e.token = the token of the record the entry is bound to; split = the surface now carries ANOTHER token (two processes created a record at
@@ -410,5 +410,10 @@ N48_SHARED kern_return_t n48_nub_entry(io_registry_entry_t port, io_registry_ent
 N48_SHARED void n48_imp_latch(void);
 N48_SHARED void n48_imp_tick(void);
 N48_SHARED void n48sh_tick(unsigned tick);
+N48_SHARED void n48sh_ref(n48sh_e *e);      // one more user of the entry (given back with n48sh_put)
+// ---- defined in Navi48ComputeBlit.m
+N48_SHARED BOOL n48r303_on(void);           // Metal 303 (n48_tonereuse.h): WindowServer only
+N48_SHARED void n48r303_tick(void);         // lets the last tone-mapped picture go when no HDR video plays
+N48_SHARED extern _Atomic uint64_t n48r303_upSkipped;
 N48_SHARED void n48_imp_report(unsigned tick);
 N48_SHARED void n48_led_report(unsigned tick);
