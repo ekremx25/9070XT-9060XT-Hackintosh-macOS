@@ -29,10 +29,10 @@
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.8
+## 当前版本 — 0.10.7
 
-从版本页面下载 **RDNA4-macOS-0.10.8.dmg** 和 **SHA256SUMS-0.10.8.txt**。
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
+从版本页面下载 **RDNA4-macOS-0.10.7.dmg** 和 **SHA256SUMS-0.10.7.txt**。
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.7)
 
 - **流畅的 HDR** — 开启 HDR 后，桌面和视频会卡顿，显卡几乎满载。macOS 会把 HDR 桌面绘制到非常大的图像中，而驱动此前把这些图像放在系统内存里，而不是显卡上。现在它们保留在显卡上。已在 RX 9070 XT 和 4K 160 Hz 显示器上用 Edge 播放 YouTube HDR 视频测试。
 - **HDR 视频占用的显卡资源更少** — 即使画面没有变化，macOS 也会在每次屏幕刷新时重新处理 HDR 视频画面：在 160 Hz 显示器上播放 60 fps 视频时，每秒约 160 次。现在重复的画面直接在显卡内复制。在 RX 9070 XT 上播放 4K HDR 视频时，WindowServer 的显卡占用从 35 % 降到 24 %。处理器占用基本不变。
@@ -40,7 +40,7 @@
 - **HDR 与“可变”刷新率** — 两者同时使用时画面会轻微闪烁。现在开启 HDR 时，设为“可变”的显示器会以其最高固定刷新率运行，在播放视频时开启 HDR 也是如此。关闭 HDR 且没有播放视频时恢复可变刷新率。如仍想同时使用：boot-arg `navi48-vrrhdr=1`。
 - **DisplayPort 声音（可选，默认关闭）** — 第二台 DisplayPort 显示器现在可以作为 macOS 的声音输出，例如用于插在显示器上的耳机。显示器必须报告支持音频。同一时间只能使用一台显示器；三屏布局下优先使用已点亮的 HDMI 显示器。该显示器更改刷新率时，声音会中断几秒。默认不安装：请查看 DMG 中的 `Monitor Sound (optional)` 文件夹（0.10.6 中名为 `HDMI Sound (optional)`）。如果您在 0.10.6 中启用了 HDMI 声音，请再运行一次脚本以更新到此版本。已在 RX 9070 XT 上用一台显示器测试。
 - **已知问题** — 开启 HDR 时屏幕可能短暂变黑。仅连接一台显示器时，以及在主显示器上，暂无声音输出。本版本未在 RX 9060 XT 上测试。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.8.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.8.dmg`，运行 RDNA4 Install 后重启。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.7.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.7.dmg`，运行 RDNA4 Install 后重启。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
 
 0.10.6 带来的改进（10 位颜色、三屏睡眠、正常关机）见[更新日志](CHANGELOG.md)。
 

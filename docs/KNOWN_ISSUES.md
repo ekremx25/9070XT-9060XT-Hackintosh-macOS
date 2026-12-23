@@ -51,10 +51,10 @@ older workaround.
   (112.5 MiB on a 4K HiDPI desktop) and tone-maps HDR video into another; both stayed in system memory, so every frame crossed PCIe and WindowServer alone took
   88 - 98 % of the GPU. They are now kept in VRAM. Off: `/private/tmp/n48m-nohdr302`. Small texture uploads of WindowServer are no longer waited for (Metal 301);
   off: `/private/tmp/n48m-wssyncup301`.
-- HDR video load (0.10.8, Metal 303): macOS tone-maps an HDR video layer at every composite, 160 times a second for a 60 fps video on a 160 Hz monitor. When the same
+- HDR video load (0.10.7, Metal 303): macOS tone-maps an HDR video layer at every composite, 160 times a second for a 60 fps video on a 160 Hz monitor. When the same
   picture is asked for again, its last result is copied in VRAM (0.24 instead of 1.34 ms at 4K). WindowServer still composites the whole desktop at the display's rate
   while an HDR video plays (SDR: at the video's rate), which is where its processor time goes; a lower refresh rate lowers both. Off: `/private/tmp/n48m-noreuse303`.
-- Login screen with HDR on (up to 0.10.7; fixed in 0.10.8, Metal 304 and kernel 0.1.190): the first frames were sent as ARGB2101010 while the plane still scanned
+- Login screen with HDR on (up to 0.10.6; fixed in 0.10.7, Metal 304 and kernel 0.1.190): the first frames were sent as ARGB2101010 while the plane still scanned
   ARGB8888, and one of them stayed on the screen through the first rate round. A rate round with HDR on now shows black (about 2 s), as the second display does.
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
 - Three displays are supported (0.1.2, RX 9070 / 9070 XT with the reference 4K monitor as the main display). The HDMI monitor is

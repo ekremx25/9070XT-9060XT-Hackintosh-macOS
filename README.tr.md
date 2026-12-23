@@ -29,10 +29,10 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.8
+## Güncel sürüm — 0.10.7
 
-Sürüm sayfasından **RDNA4-macOS-0.10.8.dmg** ve **SHA256SUMS-0.10.8.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
+Sürüm sayfasından **RDNA4-macOS-0.10.7.dmg** ve **SHA256SUMS-0.10.7.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.7)
 
 - **Akıcı HDR** — HDR açıkken masaüstü ve videolar kasıyordu, ekran kartı neredeyse tamamen doluyordu. macOS, HDR masaüstünü çok büyük görüntülere çiziyor; sürücü bunları kart yerine sistem belleğinde tutuyordu. Artık kartta kalıyorlar. RX 9070 XT ve 4K 160 Hz monitörle, Edge'de YouTube HDR ile denendi.
 - **HDR video ekran kartını daha az kullanıyor** — macOS, HDR video görüntüsünü değişmemiş olsa bile her ekran yenilemesinde yeniden hazırlıyor: 160 Hz monitörde 60 fps video için saniyede yaklaşık 160 kez. Tekrarlar artık kartın içinde kopyalanıyor. RX 9070 XT'de 4K HDR video oynarken WindowServer'ın kart kullanımı %35'ten %24'e indi. İşlemci yükü aşağı yukarı aynı kalıyor.
@@ -40,7 +40,7 @@ Sürüm sayfasından **RDNA4-macOS-0.10.8.dmg** ve **SHA256SUMS-0.10.8.txt** dos
 - **HDR ile "Değişken" yenileme hızı** — İkisi birlikteyken ekran hafifçe titriyordu. HDR açıkken "Değişken" seçili ekran artık en yüksek sabit hızında çalışıyor; HDR video oynarken açılsa da böyle. HDR kapalıyken ve video oynamıyorken değişken hız geri gelir. İkisini yine de birlikte kullanmak için: boot-arg `navi48-vrrhdr=1`.
 - **DisplayPort üzerinden ses (isteğe bağlı, kapalı)** — İkinci DisplayPort monitör artık macOS'ta ses çıkışı olabilir; örneğin monitöre takılı kulaklık için. Monitörün ses desteğini bildirmesi gerekir. Aynı anda tek monitör; üç ekranda açık HDMI monitör önceliklidir. O monitörün yenileme hızı değişirken ses birkaç saniye kesilir. Kendiliğinden kurulmaz: DMG'deki `Monitor Sound (optional)` klasörüne bakın (0.10.6'da adı `HDMI Sound (optional)` idi). HDMI sesini 0.10.6 ile açtıysanız bu sürüme geçmek için betiği bir kez daha çalıştırın. RX 9070 XT üzerinde tek bir monitörle denendi.
 - **Bilinen sorunlar** — HDR açılırken ekran kısa süre kararabilir. Tek monitörde ve ana monitörde henüz ses çıkışı yok. Bu sürüm RX 9060 XT üzerinde denenmedi.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.8.txt` ile doğrulayın, `RDNA4-macOS-0.10.8.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.7.txt` ile doğrulayın, `RDNA4-macOS-0.10.7.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
 
 0.10.6 ile gelenler (10 bit renk, üç ekranda uyku, temiz kapanış) [değişiklik günlüğünde](CHANGELOG.md).
 
