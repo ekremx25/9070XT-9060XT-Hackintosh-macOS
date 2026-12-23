@@ -29,24 +29,18 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.6
+## Güncel sürüm — 0.10.7
 
-Sürüm sayfasından **RDNA4-macOS-0.10.6.dmg** ve **SHA256SUMS-0.10.6.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.6)
+Sürüm sayfasından **RDNA4-macOS-0.10.7.dmg** ve **SHA256SUMS-0.10.7.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.7)
 
-- **4K DisplayPort ekranda HDR** — HDR artık 4K ekran ikinci DisplayPort ekranı olduğunda da çalışıyor; renkler giriş ekranından itibaren doğru. RX 9070 XT üzerinde denendi.
-- **Destekleyen her monitörde renk başına 10 bit** — RX 9070 / 9070 XT'de macOS artık kendisi ve bağlantısı 10 bit taşıyan her DisplayPort monitörü girişten hemen sonra kendiliğinden 10 bit kullanıyor. Önceden bir komut gerekiyordu ve yalnızca ana monitörde oluyordu. HDR şart değil. Tek başına veya üçüncü ekran olarak HDMI'daki monitör 8 bit kalır. Geri dönmek için DMG'deki `Tools/depth 24`.
-- **Açılışta 4K ve 1440p ekranlar** — RDNA4 Install, OpenCore `UEFI -> Output -> Resolution` değeri boşsa veya 2560 pikselden darsa onu `Max` yapıyor. 1920x1080 ile açılan 4K ana ekran düzgün çalışmıyordu. Sizin seçtiğiniz daha büyük bir değere dokunulmaz; kaldırınca eski değer geri gelir.
-- **HDMI'da tek ekran** — Sürücü tek HDMI ekranı ikinci ekran sanıyor ve hızlandırma olmadan açılıyordu. Düzeltildi; bir kullanıcı RX 9070 ve 4K HDMI ekranla doğruladı. Bu düzende video çözücü de engelleniyordu. Bu ikinci düzeltme henüz bir kartta denenmedi.
-- **`-v` ile yavaş açılış** — Yavaş açılış konsolu artık sürücüyü bekletmiyor: günlük satırlarının çoğu yalnızca sürücünün kendi günlüğüne yazılıyor.
-- **Sistem bölümü mühürlü kalıyor** — RDNA4 Install artık AV1 çözücüsünü macOS sistem bölümüne eklemiyor, bu yüzden `authenticated-root` açık kalabilir. Safari H.264, HEVC ve 8-bit VP9'u onsuz da kartta çözer. AV1 çözücüsünü zaten kullanıyorsanız kalır ve güncellenir.
-- **Üç ekran: her monitörde doğru görüntü** — RX 9070 / 9070 XT'de iki DisplayPort ve bir HDMI monitör bağlıyken ikinci ve üçüncü monitör birbirinin masaüstünü gösteriyordu. Düzeltildi. Hâlâ yer değiştirmişlerse NVRAM'de `navi48-m6order=2` ayarlayıp yeniden başlatın.
-- **Üç ekran: uyku** — HDMI monitöre uykudan sonra görüntü gelmiyordu; artık diğer ikisiyle birlikte geri geliyor. Uyandıktan sonra, çoğu zaman oturum kapatılınca, ikinci ve üçüncü monitör aynı görüntüyü gösterebiliyor ya da eski ve yeni görüntü arasında gidip gelebiliyordu. Düzeltildi: sürücü artık ekranların uyandığını macOS'a bildiriyor ve yeni ekran yüzeylerini tanıyor. RX 9070 XT üzerinde art arda birkaç uykuyla denendi. Gerçek uyku eskisi gibi denenmiş 4K ana monitörü gerektiriyor; başka ana monitörlerde Uyku yalnızca ekranları kapatır.
-- **Kapanış** — Kapanırken ve yeniden başlatırken çıkan bozuk görüntü artık yok; ekranlar siyah oluyor.
-- **Kurulum veya güncellemeden sonraki ilk açılış** — Gölgelendiriciler hazırlanırken giriş ekranının bazı bölümleri pembe olabiliyordu. Artık hazır olana kadar çizilmiyorlar. Yeni bir kurulumda henüz doğrulanmadı.
-- **HDMI üzerinden ses (isteğe bağlı, kapalı)** — Aynı üç ekranlı düzende HDMI monitör macOS'ta ses çıkışı olabilir. Kendiliğinden kurulmaz: DMG'deki `HDMI Sound (optional)` klasörüne bakın. RX 9070 XT üzerinde tek bir monitörle denendi. RX 9060 XT'de deneyseldir, henüz denenmedi. DisplayPort üzerinden ses henüz yok.
-- **Bilinen sorunlar** — HDR ile değişken yenileme hızı birlikte: ekran hafif titreyebilir (4K 160 Hz monitörlü bir RX 9070 XT'de görüldü). Sistem Ayarları > Ekranlar > Yenileme Hızı'nda "Değişken" yerine sabit bir hız seçin; titreme geçiyor. HDR açılırken ekran kısa süre kararabilir; bu araştırılıyor. Bu sürüm RX 9060 XT üzerinde denenmedi.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.6.txt` ile doğrulayın, `RDNA4-macOS-0.10.6.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+- **Akıcı HDR** — HDR açıkken masaüstü ve videolar kasıyordu, ekran kartı neredeyse tamamen doluyordu. macOS, HDR masaüstünü çok büyük görüntülere çiziyor; sürücü bunları kart yerine sistem belleğinde tutuyordu. Artık kartta kalıyorlar. RX 9070 XT ve 4K 160 Hz monitörle, Edge'de YouTube HDR ile denendi.
+- **HDR ile "Değişken" yenileme hızı** — İkisi birlikteyken ekran hafifçe titriyordu. HDR açıkken "Değişken" seçili ekran artık en yüksek sabit hızında çalışıyor; HDR kapanınca değişken hız geri geliyor. İkisini yine de birlikte kullanmak için: boot-arg `navi48-vrrhdr=1`.
+- **DisplayPort üzerinden ses (isteğe bağlı, kapalı)** — İkinci DisplayPort monitör artık macOS'ta ses çıkışı olabilir; örneğin monitöre takılı kulaklık için. Monitörün ses desteğini bildirmesi gerekir. Aynı anda tek monitör; üç ekranda açık HDMI monitör önceliklidir. O monitörün yenileme hızı değişirken ses birkaç saniye kesilir. Kendiliğinden kurulmaz: DMG'deki `Monitor Sound (optional)` klasörüne bakın (0.10.6'da adı `HDMI Sound (optional)` idi). HDMI sesini 0.10.6 ile açtıysanız bu sürüme geçmek için betiği bir kez daha çalıştırın. RX 9070 XT üzerinde tek bir monitörle denendi.
+- **Bilinen sorunlar** — HDR açılırken ekran kısa süre kararabilir. Tek monitörde ve ana monitörde henüz ses çıkışı yok. Bu sürüm RX 9060 XT üzerinde denenmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.7.txt` ile doğrulayın, `RDNA4-macOS-0.10.7.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+
+0.10.6 ile gelenler (10 bit renk, üç ekranda uyku, temiz kapanış) [değişiklik günlüğünde](CHANGELOG.md).
 
 ## Gereksinimler
 

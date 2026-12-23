@@ -44,10 +44,10 @@ older workaround.
 - A part of a newly opened app can be missing for a moment: a shader is translated the first time it is needed and what it draws is
   left out until then (up to 0.10.5 it was drawn pink); the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
 - HDR together with a variable refresh rate (0.10.6, RX 9070 XT, ASUS XG27UCS, 23 Dec 2026): slight flicker while macOS runs the monitor between 48 and
-  160 Hz. On 0.10.6 choose a fixed rate: System Settings > Displays > Refresh Rate. Kernel 0.1.188 (after 0.10.6) keeps the range off while macOS shows HDR on
+  160 Hz. On 0.10.6 choose a fixed rate: System Settings > Displays > Refresh Rate. Since 0.10.7 (kernel 0.1.188) the driver keeps the range off while macOS shows HDR on
   that display: "Variable" then runs at its fixed top rate, and the range comes back with HDR off. Both together: boot-arg `navi48-vrrhdr=1`. When HDR is turned
   on the screen can go black for a moment: the log shows the monitor dropping its hot-plug line and the driver training the link again (160 -> 60 -> 160 Hz).
-- HDR stutter (up to 0.10.6; fixed in Metal 302): with HDR on, the desktop and videos stuttered. macOS composites an HDR desktop into a half-float surface
+- HDR stutter (up to 0.10.6; fixed in 0.10.7, Metal 302): with HDR on, the desktop and videos stuttered. macOS composites an HDR desktop into a half-float surface
   (112.5 MiB on a 4K HiDPI desktop) and tone-maps HDR video into another; both stayed in system memory, so every frame crossed PCIe and WindowServer alone took
   88 - 98 % of the GPU. They are now kept in VRAM. Off: `/private/tmp/n48m-nohdr302`. Small texture uploads of WindowServer are no longer waited for (Metal 301);
   off: `/private/tmp/n48m-wssyncup301`.

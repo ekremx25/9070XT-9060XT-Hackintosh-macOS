@@ -3,6 +3,32 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.7
+
+### English
+
+- **Smooth HDR** — With HDR on, the desktop and videos stuttered, and the graphics card was almost fully busy. macOS draws an HDR desktop into very large pictures, and the driver kept them in system memory instead of on the card. They now stay on the card. Tested on an RX 9070 XT with a 4K 160 Hz monitor, YouTube HDR in Edge.
+- **HDR with "Variable" refresh rate** — Both together made the screen flicker slightly. While HDR is on, a display set to "Variable" now runs at its highest fixed rate; the variable range comes back when HDR is off. To have both anyway: boot-arg `navi48-vrrhdr=1`.
+- **Sound over DisplayPort (optional, off)** — The second DisplayPort monitor can now be a macOS sound output, for example for headphones plugged into the monitor. The monitor must report that it takes sound. One monitor at a time; with three displays a lit HDMI monitor comes first. The sound pauses for a few seconds when that monitor changes its refresh rate. It is not installed by default: see the folder `Monitor Sound (optional)` on the DMG (called `HDMI Sound (optional)` in 0.10.6). If you turned HDMI sound on with 0.10.6, run its script once more to get this version. Tested on an RX 9070 XT with one monitor.
+- **Known issues** — The screen can go black for a moment when HDR is turned on. With one monitor, or on the main monitor, there is no sound output yet. This release was not tested on an RX 9060 XT.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.7.txt`, open `RDNA4-macOS-0.10.7.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+
+### Türkçe
+
+- **Akıcı HDR** — HDR açıkken masaüstü ve videolar kasıyordu, ekran kartı neredeyse tamamen doluyordu. macOS, HDR masaüstünü çok büyük görüntülere çiziyor; sürücü bunları kart yerine sistem belleğinde tutuyordu. Artık kartta kalıyorlar. RX 9070 XT ve 4K 160 Hz monitörle, Edge'de YouTube HDR ile denendi.
+- **HDR ile "Değişken" yenileme hızı** — İkisi birlikteyken ekran hafifçe titriyordu. HDR açıkken "Değişken" seçili ekran artık en yüksek sabit hızında çalışıyor; HDR kapanınca değişken hız geri geliyor. İkisini yine de birlikte kullanmak için: boot-arg `navi48-vrrhdr=1`.
+- **DisplayPort üzerinden ses (isteğe bağlı, kapalı)** — İkinci DisplayPort monitör artık macOS'ta ses çıkışı olabilir; örneğin monitöre takılı kulaklık için. Monitörün ses desteğini bildirmesi gerekir. Aynı anda tek monitör; üç ekranda açık HDMI monitör önceliklidir. O monitörün yenileme hızı değişirken ses birkaç saniye kesilir. Kendiliğinden kurulmaz: DMG'deki `Monitor Sound (optional)` klasörüne bakın (0.10.6'da adı `HDMI Sound (optional)` idi). HDMI sesini 0.10.6 ile açtıysanız bu sürüme geçmek için betiği bir kez daha çalıştırın. RX 9070 XT üzerinde tek bir monitörle denendi.
+- **Bilinen sorunlar** — HDR açılırken ekran kısa süre kararabilir. Tek monitörde ve ana monitörde henüz ses çıkışı yok. Bu sürüm RX 9060 XT üzerinde denenmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.7.txt` ile doğrulayın, `RDNA4-macOS-0.10.7.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+
+### 简体中文
+
+- **流畅的 HDR** — 开启 HDR 后，桌面和视频会卡顿，显卡几乎满载。macOS 会把 HDR 桌面绘制到非常大的图像中，而驱动此前把这些图像放在系统内存里，而不是显卡上。现在它们保留在显卡上。已在 RX 9070 XT 和 4K 160 Hz 显示器上用 Edge 播放 YouTube HDR 视频测试。
+- **HDR 与“可变”刷新率** — 两者同时使用时画面会轻微闪烁。现在开启 HDR 时，设为“可变”的显示器会以其最高固定刷新率运行；关闭 HDR 后恢复可变刷新率。如仍想同时使用：boot-arg `navi48-vrrhdr=1`。
+- **DisplayPort 声音（可选，默认关闭）** — 第二台 DisplayPort 显示器现在可以作为 macOS 的声音输出，例如用于插在显示器上的耳机。显示器必须报告支持音频。同一时间只能使用一台显示器；三屏布局下优先使用已点亮的 HDMI 显示器。该显示器更改刷新率时，声音会中断几秒。默认不安装：请查看 DMG 中的 `Monitor Sound (optional)` 文件夹（0.10.6 中名为 `HDMI Sound (optional)`）。如果您在 0.10.6 中启用了 HDMI 声音，请再运行一次脚本以更新到此版本。已在 RX 9070 XT 上用一台显示器测试。
+- **已知问题** — 开启 HDR 时屏幕可能短暂变黑。仅连接一台显示器时，以及在主显示器上，暂无声音输出。本版本未在 RX 9060 XT 上测试。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.7.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.7.dmg`，运行 RDNA4 Install 后重启。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+
 ## 0.10.6
 
 ### English

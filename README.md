@@ -29,28 +29,22 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.6
+## Current release — 0.10.7
 
-Download **RDNA4-macOS-0.10.6.dmg** and **SHA256SUMS-0.10.6.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.6)
+Download **RDNA4-macOS-0.10.7.dmg** and **SHA256SUMS-0.10.7.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.7)
 
 > **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-- **HDR on a 4K DisplayPort monitor** — HDR now also works when the 4K monitor is the second DisplayPort display, with correct colours from the login screen on. Tested on an RX 9070 XT.
-- **10 bits per colour on every monitor that has it** — On RX 9070 / 9070 XT, macOS now uses 10-bit colour by itself on each DisplayPort monitor whose own data and connection carry it right after login. Before, a command was needed and only the main monitor could do it. HDR is not required. An HDMI monitor on its own or as the third display stays at 8-bit. To go back: `Tools/depth 24` from the DMG.
-- **4K and 1440p monitors at start** — RDNA4 Install sets OpenCore `UEFI -> Output -> Resolution` to `Max` when it is empty or below 2560 pixels wide. A 4K main monitor started at 1920x1080 did not work properly. A larger value you chose is kept, and Uninstall restores the old one.
-- **One monitor on HDMI** — The driver took a single HDMI monitor for a second display and started without acceleration. Fixed; confirmed by a tester on an RX 9070 with a 4K HDMI display. The video engine was also blocked in this layout. That second fix has not been tested on a card yet.
-- **Slow starts with `-v`** — A slow boot console no longer holds up the driver: most log lines go to the driver's own log only.
-- **System volume stays sealed** — RDNA4 Install no longer adds the AV1 decoder to the macOS system volume, so `authenticated-root` can stay enabled. Safari decodes H.264, HEVC and 8-bit VP9 on the card without it. If you already use the AV1 decoder, it stays and is updated.
-- **Three displays: right picture on each monitor** — On an RX 9070 / 9070 XT with two DisplayPort monitors and one HDMI monitor, the second and third monitor showed each other's desktop. Fixed. If they are still exchanged, set NVRAM `navi48-m6order=2` and restart.
-- **Three displays: sleep** — The HDMI monitor stayed without a picture after sleep; it now comes back with the other two. After a wake the second and third monitor could also show the same picture, or change between an older and a newer one, often only after logging out. Fixed: the driver now tells macOS that the displays are awake and recognises new display surfaces. Tested on an RX 9070 XT with several sleeps in a row. As before, real sleep needs the tested 4K main monitor; with other main monitors Sleep only turns the displays off.
-- **Shutdown** — The distorted picture at shutdown and restart is gone; the screens turn black instead.
-- **First start after installing or updating** — Parts of the login screen could be pink while shaders were being prepared. They are now left out until they are ready. Not yet confirmed on a fresh installation.
-- **Sound over HDMI (optional, off)** — In the same three-display setup the HDMI monitor can be a macOS sound output. It is not installed by default: see the folder `HDMI Sound (optional)` on the DMG. Tested with one monitor on an RX 9070 XT. On an RX 9060 XT it is experimental and has not been tried. No sound over DisplayPort yet.
-- **Known issues** — HDR together with a variable refresh rate: the screen can flicker slightly (seen on an RX 9070 XT with a 4K 160 Hz monitor). Choose a fixed rate instead of "Variable" in System Settings > Displays > Refresh Rate; the flicker is then gone. The screen can also go black for a moment when HDR is turned on; that is being looked at. This release was not tested on an RX 9060 XT.
-- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.6.txt`, open `RDNA4-macOS-0.10.6.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+- **Smooth HDR** — With HDR on, the desktop and videos stuttered, and the graphics card was almost fully busy. macOS draws an HDR desktop into very large pictures, and the driver kept them in system memory instead of on the card. They now stay on the card. Tested on an RX 9070 XT with a 4K 160 Hz monitor, YouTube HDR in Edge.
+- **HDR with "Variable" refresh rate** — Both together made the screen flicker slightly. While HDR is on, a display set to "Variable" now runs at its highest fixed rate; the variable range comes back when HDR is off. To have both anyway: boot-arg `navi48-vrrhdr=1`.
+- **Sound over DisplayPort (optional, off)** — The second DisplayPort monitor can now be a macOS sound output, for example for headphones plugged into the monitor. The monitor must report that it takes sound. One monitor at a time; with three displays a lit HDMI monitor comes first. The sound pauses for a few seconds when that monitor changes its refresh rate. It is not installed by default: see the folder `Monitor Sound (optional)` on the DMG (called `HDMI Sound (optional)` in 0.10.6). If you turned HDMI sound on with 0.10.6, run its script once more to get this version. Tested on an RX 9070 XT with one monitor.
+- **Known issues** — The screen can go black for a moment when HDR is turned on. With one monitor, or on the main monitor, there is no sound output yet. This release was not tested on an RX 9060 XT.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.7.txt`, open `RDNA4-macOS-0.10.7.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+
+What came with 0.10.6 (10-bit colour, three displays through sleep, clean shutdown) is in the [changelog](CHANGELOG.md).
 
 ## Requirements
 

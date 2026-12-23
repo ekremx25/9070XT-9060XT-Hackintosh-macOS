@@ -21,7 +21,7 @@
 #              --applet "RDNA4 Install.app=installer/apps/install.applescript"
 #              (the applets came from the base release too: a change in installer/apps/*.applescript reached nobody without this)
 #   --extra    a folder placed next to the applets on the DMG (never installed by RDNA4 Install), e.g.
-#              --extra "HDMI Sound (optional)=/path/to/folder"
+#              --extra "Monitor Sound (optional)=/path/to/folder"
 #   --readfirst  a new READ FIRST.txt for the DMG (default: keep the base release's)
 #   --out      where the new release folder, the DMG and SHA256SUMS-<version>.txt go (must not exist yet)
 #

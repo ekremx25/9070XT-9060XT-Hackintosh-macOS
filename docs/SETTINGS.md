@@ -75,17 +75,14 @@ spot (`TG0d`) as GPU 1 and the memory (`TG1d`) as GPU 2. Both temperatures come 
 Edge temperature is also available on `TG0P` and `TG0p`. To disable synchronization, set `Enabled` to `false`
 on `SMCNavi48GPU.kext` in OpenCore's `Kernel → Add` and restart. Set it back to `true` to re-enable it.
 
-### Sound over HDMI (optional, 0.10.6)
+### Sound through a monitor (optional, HDMI since 0.10.6, DisplayPort since 0.10.7)
 
-Off by default. With two DisplayPort monitors and one HDMI monitor on an RX 9070 / 9070 XT, the HDMI monitor can be a sound output in
-macOS (48 kHz, stereo). The folder `HDMI Sound (optional)` on the release DMG has the kext, a script and a README. Copy it to the
-Desktop, run `zsh hdmi-sound.sh on` in it, allow the kext in Privacy & Security if macOS asks, and restart. Off: `zsh hdmi-sound.sh off`.
-The script sets NVRAM `navi48-hdmi3audio=1`, which lights that monitor in HDMI mode instead of DVI mode. Tested with one monitor.
-On an RX 9060 XT it is experimental and has not been tried.
-
-DisplayPort (Navi48Audio 0.2.0 with kernel 0.1.188, after 0.10.6): the second DisplayPort monitor becomes the sound output when its EDID says that it takes sound
-(checked with headphones on a 1080p 165 Hz monitor, RX 9070 XT). One monitor at a time; a lit HDMI monitor comes first. The sound pauses for a few seconds when
-that display changes its refresh rate.
+Off by default, RX 9070 / 9070 XT. A monitor becomes a sound output in macOS (48 kHz, stereo): the second DisplayPort monitor when its EDID says that it takes
+sound, or the HDMI monitor of three displays (two on DisplayPort, one on HDMI). One at a time; a lit HDMI monitor comes first. The main monitor, a single
+monitor and HDMI with two displays have no sound yet. The sound pauses for a few seconds when that display changes its refresh rate.
+The folder `Monitor Sound (optional)` on the release DMG has the kext, a script and a README. Copy it to the Desktop, run `zsh monitor-sound.sh on` in it, allow
+the kext in Privacy & Security if macOS asks, and restart. Off: `zsh monitor-sound.sh off`. The script also sets NVRAM `navi48-hdmi3audio=1`, which lights a third
+display on HDMI in HDMI mode instead of DVI mode. Tested with one monitor of each kind. On an RX 9060 XT it is experimental and has not been tried.
 
 ### If something goes wrong: switches back to the older behaviour
 
