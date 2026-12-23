@@ -50,7 +50,7 @@ i=0; while [ -e "$req" ] && [ "$i" -lt 8 ]; do sleep 1; i=$((i + 1)); done
 mkdir -p "$out/driver-log"
 ls -t /Library/Logs/RDNA4/n48-log-*.txt 2>/dev/null | head -4 | while IFS= read -r f; do scrub < "$f" > "$out/driver-log/$(basename "$f")"; done
 [ -n "$(ls "$out/driver-log" 2>/dev/null)" ] || echo "no saved driver log (the com.navi48.bootlog service has not run: restart once after installing)" > "$out/driver-log/none.txt"
-{ for k in navi48-n44 navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gfxmin navi48-fan-zero navi48-boost navi48-gva navi48-vcnrt navi48-vcnhint; do printf "%s=%s\n" "$k" "$(nvram "$k" 2>/dev/null | cut -f2-)"; done
+{ for k in navi48-n44 navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gfxmin navi48-fan-zero navi48-boost navi48-wsprio navi48-gva navi48-vcnrt navi48-vcnhint; do printf "%s=%s\n" "$k" "$(nvram "$k" 2>/dev/null | cut -f2-)"; done
   # rc4p: the boot guard's record and flags (which switches it arms again after a verified boot), and whether AMFI is weakened by a boot-arg
   echo "guard record: $(head -1 /usr/local/navi48/nb/state 2>/dev/null)"
   echo "guard flags: $(ls /usr/local/navi48/nb 2>/dev/null | grep '^always' | tr '\n' ' ')"

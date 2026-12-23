@@ -209,7 +209,8 @@ older workaround.
   login. Off: boot-args `navi48-vrr=0 rdna4-vrr=0`; helper off: `/private/tmp/n48-novrrrestore`.
 - WindowServer queue priority (rc7n; kernel 0.1.151): NVRAM `navi48-wsprio` bit 0 = the kernel ring WindowServer uses gets
   `CP_GFX_HQD_QUEUE_PRIORITY` 15; bit 1 = application IBs marked preemptible (tested: no gain, off by default); 16 = keep every
-  boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT.
+  boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT; from the next release also on
+  RX 9060 XT, where its effect has not been measured yet. Off: `sudo nvram navi48-wsprio=0` and restart.
 - AV1 intra block copy (0.1.0; plug-in 0.2.2): `allow_intrabc` frames were refused ("AV1 frame refused (4: intrabc)" in the
   `com.navi48.va` log), browsers then reopened the decoder and lowered the quality. The parser now passes them on (the wire flag
   and the kernel's intrabc CDFs were already there); `video/va-bridge/tests/av1_media_ibc.sh` makes the test clips.

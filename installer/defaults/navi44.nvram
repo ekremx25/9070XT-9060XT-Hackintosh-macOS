@@ -1,0 +1,6 @@
+# RX 9060 XT (Navi 44): driver switches set by every install and by every update that finds them unset. Only navi48-* keys are accepted.
+# The clock, idle and video switches are NOT here: they belong to the test step chosen in RDNA4 Settings.
+# WindowServer's ring at the top queue priority, as on the RX 9070 / 9070 XT since rc7n (kernel 0.1.151; worst wait of a desktop frame
+# behind a busy app 104 -> 40 ms, measured on an RX 9070 XT). Not measured on an RX 9060 XT yet. 17 = bit 0 + "every boot" (16);
+# off: sudo nvram navi48-wsprio=0 and restart (an update keeps a 0; it sets a deleted key again).
+navi48-wsprio=17

@@ -65,7 +65,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-vcnpix` | boot-arg |  | `kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc` |  |
 | `navi48-vrr` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp`, `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
 | `navi48-vrrhdr` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
-| `navi48-wsprio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
+| `navi48-wsprio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer |
 | `navi48-wsreserve` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
