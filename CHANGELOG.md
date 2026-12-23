@@ -3,7 +3,35 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.8
+
+### English
+
+- **HDR video uses less of the graphics card** — macOS prepares an HDR video picture again at every screen refresh, even when the picture has not changed: about 160 times a second for a 60 fps video on a 160 Hz monitor. Repeats are now copied on the card instead. With a 4K HDR video on an RX 9070 XT, WindowServer's share of the card went from 35 % to 24 %. The processor load stays about the same.
+- **Login screen with HDR on** — The login screen showed wrong colours until the monitor had changed to its high refresh rate. Fixed. While the rate changes, the screen is black for about two seconds.
+- **HDR switched on while a video plays** — A display set to "Variable" now goes to its fixed rate at once, not only after the video. With HDR on, "Variable" always runs at the highest fixed rate; the variable range comes back when HDR is off and no video plays.
+- **Known issues** — The screen can go black for a moment when HDR is turned on. With one monitor, or on the main monitor, there is no sound output yet. This release was not tested on an RX 9060 XT.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.8.txt`, open `RDNA4-macOS-0.10.8.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+
+### Türkçe
+
+- **HDR video ekran kartını daha az kullanıyor** — macOS, HDR video görüntüsünü değişmemiş olsa bile her ekran yenilemesinde yeniden hazırlıyor: 160 Hz monitörde 60 fps video için saniyede yaklaşık 160 kez. Tekrarlar artık kartın içinde kopyalanıyor. RX 9070 XT'de 4K HDR video oynarken WindowServer'ın kart kullanımı %35'ten %24'e indi. İşlemci yükü aşağı yukarı aynı kalıyor.
+- **HDR açıkken giriş ekranı** — Monitör yüksek yenileme hızına geçene kadar giriş ekranının renkleri bozuk görünüyordu. Düzeltildi. Hız değişirken ekran yaklaşık iki saniye siyah kalır.
+- **Video oynarken HDR açmak** — "Değişken" seçili ekran artık videonun bitmesini beklemeden hemen sabit hıza geçiyor. HDR açıkken "Değişken" her zaman en yüksek sabit hızda çalışır; HDR kapalıyken ve video oynamıyorken değişken hız geri gelir.
+- **Bilinen sorunlar** — HDR açılırken ekran kısa süre kararabilir. Tek monitörde ve ana monitörde henüz ses çıkışı yok. Bu sürüm RX 9060 XT üzerinde denenmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.8.txt` ile doğrulayın, `RDNA4-macOS-0.10.8.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+
+### 简体中文
+
+- **HDR 视频占用的显卡资源更少** — 即使画面没有变化，macOS 也会在每次屏幕刷新时重新处理 HDR 视频画面：在 160 Hz 显示器上播放 60 fps 视频时，每秒约 160 次。现在重复的画面直接在显卡内复制。在 RX 9070 XT 上播放 4K HDR 视频时，WindowServer 的显卡占用从 35 % 降到 24 %。处理器占用基本不变。
+- **开启 HDR 时的登录界面** — 在显示器切换到高刷新率之前，登录界面的颜色不正确。现已修复。切换刷新率期间，屏幕会黑屏约两秒。
+- **播放视频时开启 HDR** — 设为“可变”的显示器现在会立即切换到固定刷新率，无需等到视频结束。开启 HDR 时，“可变”始终以最高固定刷新率运行；关闭 HDR 且没有播放视频时恢复可变刷新率。
+- **已知问题** — 开启 HDR 时屏幕可能短暂变黑。仅连接一台显示器时，以及在主显示器上，暂无声音输出。本版本未在 RX 9060 XT 上测试。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.8.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.8.dmg`，运行 RDNA4 Install 后重启。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+
 ## 0.10.7
+
+Withdrawn and replaced by 0.10.8, which contains all of it.
 
 ### English
 
