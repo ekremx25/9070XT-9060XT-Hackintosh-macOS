@@ -299,7 +299,9 @@ class Cached(unittest.TestCase):
                 os.mkdir(os.path.join(root, 'folder %02d' % i))
             h = apps2.Host()
             h.roots = lambda: [root, root + '/*']
-            old = apps2.WATCH_MAX
+            old, java = apps2.WATCH_MAX, apps2.GAME_JAVA
+            apps2.GAME_JAVA = ()                                               # a Minecraft launcher on the Mac that runs this test
+            self.addCleanup(setattr, apps2, 'GAME_JAVA', java)
             try:
                 apps2.WATCH_MAX = 10
                 w = h.watch_folders()
