@@ -46,7 +46,9 @@ older workaround.
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
 - Three displays are supported (0.1.2, RX 9070 / 9070 XT with the reference 4K monitor as the main display). The HDMI monitor is
   driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
-  pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays
+  pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list), and an HDMI monitor that is off or not plugged in
+  at start-up stays black when it is switched on later, until the next restart (the third display is prepared at start-up only; 23 Dec 2026). Slight
+  flicker was seen with the HDMI monitor on (0.10.6, one RX 9070 XT; cause not known yet); sleep with three displays
   works on the reference 4K main monitor since 0.10.6 (several sleeps in a row and log-outs on 22 and 23 Dec 2026). Another monitor plugged into HDMI during the
   sleep is not lit until the next restart. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
 - Which monitor is the main display (RX 9070 / 9070 XT): the card's firmware lights the monitor on the first occupied DisplayPort

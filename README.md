@@ -49,7 +49,7 @@ Download **RDNA4-macOS-0.10.6.dmg** and **SHA256SUMS-0.10.6.txt** from the relea
 - **Shutdown** — The distorted picture at shutdown and restart is gone; the screens turn black instead.
 - **First start after installing or updating** — Parts of the login screen could be pink while shaders were being prepared. They are now left out until they are ready. Not yet confirmed on a fresh installation.
 - **Sound over HDMI (optional, off)** — In the same three-display setup the HDMI monitor can be a macOS sound output. It is not installed by default: see the folder `HDMI Sound (optional)` on the DMG. Tested with one monitor on an RX 9070 XT. On an RX 9060 XT it is experimental and has not been tried. No sound over DisplayPort yet.
-- **Known issues** — This release was not tested on an RX 9060 XT.
+- **Known issues** — With three displays, turn the HDMI monitor on before you start the Mac: one that is switched on or plugged in later stays black until the next restart. Slight flicker was seen on one RX 9070 XT while the HDMI monitor was on as the third display; the cause is not known yet. This release was not tested on an RX 9060 XT.
 - **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.6.txt`, open `RDNA4-macOS-0.10.6.dmg`, run RDNA4 Install and restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
 
 ## Requirements
