@@ -10,9 +10,10 @@ constexpr uint32_t kSeg1 = 0xc0u, kSeg2 = 0x34c0u, kStride = 0x124u, kDigs = 4u,
 constexpr uint32_t kDtoSource = kSeg1 + 0xabu, kDto1Phase = kSeg1 + 0xaeu, kDto1Module = kSeg1 + 0xafu;
 constexpr uint32_t kEpIndex = kSeg2 + 0x386u, kEpData = kSeg2 + 0x387u, kEpStride = 6u;
 enum Reg : uint32_t { Pkt2 = 0x2075, Status = 0x2081, Pkt = 0x2082, Info = 0x2083, Src = 0x2085, Mem = 0x2087, FeEnable = 0x2095, Clock = 0x20ba, Vid = 0x2122,
-                      Sec = 0x2141, AudN = 0x2147, Stamp = 0x214b };
+                      Sec = 0x2141, AudN = 0x2147, Stamp = 0x214b, Gsp11 = 0x2177 };
 enum Ix : uint32_t { Speaker = 0x25, Desc0 = 0x28, HotPlug = 0x54 };
 constexpr uint32_t kSecAudio = 0x11110u, kSecStream = 1u;      // ASP, ATP, AIP, ACM; the master enable is shared with HDR and the DSC PPS
+constexpr uint32_t kGsp11On = 0x10u;                            // the DSC PPS packet (its own register): it needs the master too
 constexpr uint32_t at(uint32_t dig, uint32_t reg) { return kSeg2 + reg + dig * kStride; }
 // Every register this file may write, and nothing else.
 constexpr bool writable(uint32_t a, uint32_t dig) {
@@ -80,8 +81,9 @@ public:
 		const uint32_t s = rd(at(dig, Sec));
 		if (s == kDead) return;
 		wr(at(dig, Pkt), rd(at(dig, Pkt)) & ~1u);
-		const uint32_t rest = s & ~(kSecAudio | kSecStream);
-		wr(at(dig, Sec), rest | (rest || (o.sec & kSecStream) ? kSecStream : 0u));
+		// The master stays for a packet that is on now, or when it was on alone before; HDR that went off meanwhile must not leave it on (the rate switch refuses it).
+		const uint32_t rest = s & ~(kSecAudio | kSecStream), pps = rd(at(dig, Gsp11)); const bool alone = (o.sec & kSecStream) && !(o.sec & ~kSecStream);
+		wr(at(dig, Sec), rest | (rest || alone || (pps != kDead && (pps & kGsp11On)) ? kSecStream : 0u));
 		ep(HotPlug, ep(HotPlug) | 1u); ep(HotPlug, (o.plug & ~0x80000000u) | 1u);
 		ep(Speaker, o.speaker); ep(Desc0, o.desc); ep(HotPlug, o.plug);
 		wr(at(dig, Info), o.info); wr(at(dig, Pkt2), o.pkt2); wr(at(dig, Src), o.src); wr(at(dig, Stamp), o.stamp); wr(at(dig, AudN), o.audN);
@@ -189,6 +191,13 @@ constexpr bool edid_hdmi_audio(const uint8_t *e, uint32_t len) {
 	for (uint32_t i = 4; i < x[2]; i += (x[i] & 31u) + 1u)
 		if ((x[i] >> 5) == 3u && (x[i] & 31u) >= 5u && i + 3u < x[2] && x[i + 1u] == 0x03u && x[i + 2u] == 0x0cu && x[i + 3u] == 0x00u) return true;
 	return false;
+}
+// A DisplayPort sink takes sound: the CTA-861 extension's basic audio bit (stereo, 32 / 44.1 / 48 kHz, 16 bit). No HDMI vendor block there.
+constexpr bool edid_audio(const uint8_t *e, uint32_t len) {
+	if (!e || len < 256u || e[126] == 0u) return false;
+	const uint8_t *x = e + 128; uint32_t sum = 0;
+	for (uint32_t i = 0; i < 128u; ++i) sum += x[i];
+	return x[0] == 2u && !(sum & 255u) && x[1] >= 2u && (x[3] & 0x40u);
 }
 // The monitor's name (display descriptor 0xFC), printable ASCII only; "HDMI" when it has none.
 inline void edid_name(const uint8_t *e, char out[16]) {

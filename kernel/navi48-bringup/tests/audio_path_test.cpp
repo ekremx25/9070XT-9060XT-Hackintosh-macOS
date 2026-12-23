@@ -26,7 +26,7 @@ struct Card {
 static std::map<uint32_t, uint32_t> without_index(const Card &c) { auto m = c.r; for (uint32_t i = 0; i < kDigs; i++) m.erase(kEpIndex + i * kEpStride); return m; }
 int main() {
 	for (uint32_t d = 0; d < 2; d++) for (uint32_t sec : { 0u, 0x00800001u, 0x00900001u, 1u }) {      // off, HDR, HDR + VSC, master alone
-		Card c(d, sec); (void)c.rd(at(d, Src)); (void)c.rd(at(d, Pkt2)); (void)c.rd(at(d, Info)); (void)c.rd(at(d, Stamp)); (void)c.rd(at(d, Clock));
+		Card c(d, sec); (void)c.rd(at(d, Src)); (void)c.rd(at(d, Gsp11)); (void)c.rd(at(d, Pkt2)); (void)c.rd(at(d, Info)); (void)c.rd(at(d, Stamp)); (void)c.rd(at(d, Clock));
 		const auto before = without_index(c); const auto epb = c.ep[d];
 		Path<Card> p(c, d); assert(p.begin(720000000u) == Rc::Ok && p.active());
 		assert(c.r[at(d, Sec)] == (sec | 0x1111u) && (c.r[at(d, Pkt)] & 1) && c.r[kDtoSource] == 0x100010 && c.r[kDto1Module] == 7200000 && c.r[kDto1Phase] == 240000);
@@ -38,6 +38,8 @@ int main() {
 	}
 	{ Card c(1, 0x00800001); Path<Card> p(c, 1); assert(p.begin(720000000u) == Rc::Ok); p.end(); assert(c.r[at(1, Sec)] == 0x00800001u); }
 	{ Card c(0); Path<Card> p(c, 0); assert(p.begin(720000000u) == Rc::Ok); p.end(); assert(c.r[at(0, Sec)] == 0u); }        // the 160 Hz switch wants it off
+	{ Card c(1, 0x00800001); Path<Card> p(c, 1); assert(p.begin(720000000u) == Rc::Ok); c.r[at(1, Sec)] &= ~0x00800000u; p.end(); assert(c.r[at(1, Sec)] == 0u); }   // HDR went off meanwhile: no master left
+	{ Card c(1, 0x00800001); c.r[at(1, Gsp11)] = kGsp11On; Path<Card> p(c, 1); assert(p.begin(720000000u) == Rc::Ok); c.r[at(1, Sec)] &= ~0x00800000u; p.end(); assert(c.r[at(1, Sec)] == 1u); }   // ... but a DSC PPS keeps it
 	{ Card c(2); Path<Card> p(c, 2); assert(p.begin(720000000u) == Rc::NotLit && c.written.empty()); }
 	{ Card c(0, 0x11); Path<Card> p(c, 0); assert(p.begin(720000000u) == Rc::Refused && c.written.empty()); }
 	{ Card c(0); c.dead = true; Path<Card> p(c, 0); assert(p.begin(720000000u) == Rc::NotLit && c.written.empty()); }
@@ -67,7 +69,8 @@ int main() {
 	{ uint8_t e[256] = {}; e[126] = 1; e[128] = 2; e[130] = 18; e[131] = 0x40; const uint8_t b[] = { 0x23, 9, 7, 7, 0x83, 1, 0, 0, 0x65, 3, 0x0c, 0, 0x10, 0 }; for (int i = 0; i < 14; i++) e[132 + i] = b[i];
 	  auto fix = [&] { uint8_t s = 0; e[255] = 0; for (int i = 128; i < 255; i++) s = uint8_t(s + e[i]); e[255] = uint8_t(-s); };
 	  fix(); assert(edid_hdmi_audio(e, 256) && !edid_hdmi_audio(e, 128)); e[255]++; assert(!edid_hdmi_audio(e, 256));
-	  e[131] = 0; fix(); assert(!edid_hdmi_audio(e, 256)); e[131] = 0x40; e[142] = 0x0d; fix(); assert(!edid_hdmi_audio(e, 256)); }      // no audio; DVI
+	  e[129] = 3; fix(); assert(edid_audio(e, 256) && !edid_audio(e, 128));
+	  e[131] = 0; fix(); assert(!edid_hdmi_audio(e, 256) && !edid_audio(e, 256)); e[131] = 0x40; e[142] = 0x0d; fix(); assert(!edid_hdmi_audio(e, 256) && edid_audio(e, 256)); }      // no audio; DVI
 	{ uint8_t e[128] = {}; char n[16]; edid_name(e, n); assert(!strcmp(n, "HDMI")); e[75] = 0xfc; memcpy(e + 77, "LG TV  \n     ", 13); edid_name(e, n); assert(!strcmp(n, "LG TV")); }
 	puts("audio_path_test: PASS");
 }

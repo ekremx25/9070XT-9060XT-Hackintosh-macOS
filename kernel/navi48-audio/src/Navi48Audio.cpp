@@ -1,12 +1,13 @@
 // Navi48Audio.cpp: see Navi48Audio.hpp. What it does and when:
-//  - every 2 s (until found) it asks Navi48Bringup whether an HDMI monitor that takes audio is lit by a link this driver owns (today: the third display,
-//    NVRAM navi48-hdmi3audio=1). Without one it never touches the audio function: no MMIO, no DMA, no sound device.
+//  - every 2 s (until found) it asks Navi48Bringup for a monitor that takes audio: the HDMI monitor of three displays (NVRAM navi48-hdmi3audio=1), else the
+//    second display on DisplayPort when its EDID says so. Root may name one DisplayPort encoder (registry property Navi48AudioEncoder, -1 = automatic). Without one it never touches the audio function: no MMIO, no DMA, no sound device.
 //  - with one: controller reset, codec read, the display side opened (Attach), the codec routed into it, then ONE output appears in macOS under the
 //    monitor's name: 48 kHz, stereo, 16 bit; volume and mute are applied to the samples (HDMI has none of its own).
 //  - sleep, shutdown: the stream stops first, then the display side is closed, then the controller goes back into reset. After a wake it looks again.
 #include <IOKit/IOCommandGate.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IOUserClient.h>
 #include <kern/clock.h>
 #include <libkern/c++/OSData.h>
 #include "Navi48Audio.hpp"
@@ -60,24 +61,27 @@ bool Navi48Audio::initHardware(IOService *provider) {
 	IOPCIDevice *d = OSDynamicCast(IOPCIDevice, provider);
 	if (!d || !super::initHardware(provider)) return false;
 	pci = d; pci->retain();
-	setDeviceName("HDMI"); setDeviceShortName("HDMI"); setManufacturerName("AMD"); setDeviceTransportType('hdmi');
+	setDeviceName("Monitor"); setDeviceShortName("Monitor"); setManufacturerName("AMD"); setDeviceTransportType('hdmi');
 	timer = IOTimerEventSource::timerEventSource(this, [](OSObject *o, IOTimerEventSource *) { static_cast<Navi48Audio *>(o)->look(); });
 	if (!timer || getWorkLoop()->addEventSource(timer) != kIOReturnSuccess) { OSSafeReleaseNULL(timer); OSSafeReleaseNULL(pci); return false; }
-	say("waiting for an HDMI monitor that takes audio");
+	say("waiting for a monitor that takes audio");
 	timer->setTimeoutMS(2000);
 	return true;
 }
 void Navi48Audio::look() {
 	if (closing || asleep || stuck || !timer) return;
 	n48audabi::Message m;
-	if (display(n48audabi::OpList, 3, m) == n48audabi::kOk && m.hdmi) {
-		dig = m.hdmi - 1;
-		if (!name[0]) { m.name[15] = 0; strlcpy(name, m.name[0] ? m.name : "HDMI", sizeof(name)); }
+	if (display(n48audabi::OpList, 3, m, n48audabi::kAskDp | forced << 8) == n48audabi::kOk && m.hdmi) {
+		dig = (m.hdmi & 0xff) - 1;
+		m.name[15] = 0; if (!m.name[0]) strlcpy(m.name, "Monitor", sizeof(m.name));
+		if (strncmp(name, m.name, sizeof(name))) {
+			strlcpy(name, m.name, sizeof(name)); setDeviceName(name); setDeviceShortName(name); setDeviceTransportType(m.hdmi & n48audabi::kIsDp ? 'dprt' : 'hdmi');
+			if (engine) engine->setDescription(name);
+		}
 		if (!ready && !controller()) quiet(nullptr);
 		if (stuck || link.failed) return;      // the codec did not answer once: it is not asked again before a sleep or a restart
 		if (ready && !attached && path()) {
 			if (!engine) {
-				setDeviceName(name); setDeviceShortName(name);
 				Navi48AudioEngine *e = OSTypeAlloc(Navi48AudioEngine);
 				if (e && e->init(this) && activateAudioEngine(e) == kIOReturnSuccess) engine = e;      // our reference stays with `engine`
 				else { OSSafeReleaseNULL(e); quiet(nullptr); say("the sound device could not be made"); return; }
@@ -88,7 +92,7 @@ void Navi48Audio::look() {
 		if (attached || stuck || link.failed) return;
 	}
 	if (++looks < kLooks) timer->setTimeoutMS(2000);
-	else say("no HDMI monitor that takes audio was found; looking again after a sleep or a restart");
+	else say("no monitor that takes audio was found; looking again after a sleep or a restart");
 }
 bool Navi48Audio::controller() {
 	UInt8 pm = 0;
@@ -174,6 +178,26 @@ IOReturn Navi48Audio::performPowerStateChange(IOAudioDevicePowerState from, IOAu
 	}
 	return kIOReturnSuccess;
 }
+// Navi48AudioEncoder = 0..3: serve the DisplayPort monitor on this encoder, whatever its EDID says; -1 = automatic. Root only.
+IOReturn Navi48Audio::setProperties(OSObject *properties) {
+	OSDictionary *d = OSDynamicCast(OSDictionary, properties);
+	OSNumber *n = d ? OSDynamicCast(OSNumber, d->getObject("Navi48AudioEncoder")) : nullptr;
+	if (!n) return super::setProperties(properties);
+	if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) return kIOReturnNotPrivileged;
+	const int32_t to = static_cast<int32_t>(n->unsigned32BitValue());
+	if (to < -1 || to > 3) return kIOReturnBadArgument;
+	IOCommandGate *g = getCommandGate();
+	return g ? g->runAction(&Navi48Audio::chooseGated, reinterpret_cast<void *>(static_cast<uintptr_t>(to + 1))) : kIOReturnNotReady;
+}
+IOReturn Navi48Audio::chooseGated(OSObject *me, void *to, void *, void *, void *) {
+	Navi48Audio *a = static_cast<Navi48Audio *>(me);
+	if (a->closing || a->asleep || a->stuck) return kIOReturnNotReady;
+	a->timer->cancelTimeout(); a->forced = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(to));
+	if (a->engine && !a->paused) { a->paused = true; a->engine->pauseAudioEngine(); }      // as before a sleep; look() resumes it
+	a->quiet("another monitor was chosen"); a->looks = 0; a->link.failed = nullptr;
+	a->timer->setTimeoutMS(200);
+	return kIOReturnSuccess;
+}
 void Navi48Audio::systemWillShutdown(IOOptionBits specifier) {
 	if (IOCommandGate *g = getCommandGate()) g->runAction(&Navi48Audio::quietGated, const_cast<char *>("shutting down"));
 	super::systemWillShutdown(specifier);
@@ -194,8 +218,8 @@ void Navi48Audio::free() {
 	super::free();
 }
 // Navi48Bringup's answer, or kNotReady when it is not there.
-uint32_t Navi48Audio::display(uint32_t op, uint32_t encoder, n48audabi::Message &m) {
-	m = n48audabi::Message {}; m.magic = n48audabi::kMagic; m.op = op; m.dig = encoder; m.rc = n48audabi::kNotReady;
+uint32_t Navi48Audio::display(uint32_t op, uint32_t encoder, n48audabi::Message &m, uint32_t ask) {
+	m = n48audabi::Message {}; m.magic = n48audabi::kMagic; m.op = op; m.dig = encoder; m.lit = ask; m.rc = n48audabi::kNotReady;
 	IOPCIDevice *gpu = copyGpu(pci); IOService *driver = nullptr;
 	if (!gpu) return m.rc;
 	if (OSIterator *it = gpu->getChildIterator(gIOServicePlane)) {

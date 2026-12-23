@@ -12,6 +12,10 @@ enum Op : uint32_t { OpList = 1, OpBegin = 2, OpEnd = 3,
 // Begin takes the display-operation lock and End gives it back: a caller whose Begin answered kOk ALWAYS calls End, within seconds.
 enum Rc : uint32_t { kOk = 0, kBusy = 1, kNotReady = 2, kNotLit = 3, kUnreadable = 4, kRefused = 5, kArg = 6, kMemory = 7,
                     kDvi = 8, kForeign = 9 };           // an HDMI link in DVI mode; an HDMI link this driver's second display did not set up
+// List, sent in `lit`: kAskDp = a DisplayPort monitor may be named too (an HDMI one comes first); bits 8-10 = 1 + the one DisplayPort encoder to name
+// (root's choice, whatever its EDID says; HDMI is then not named). Answer: kIsDp in `hdmi`. A caller that sends 0 (0.1.0) hears of HDMI only.
+// Attach on a DisplayPort encoder: the display driver takes the packets off before each operation of that display and puts them back after it.
+enum : uint32_t { kAskDp = 1u, kIsDp = 0x100u };
 struct Message {
 	uint32_t magic, op, dig;         // dig = the card's stream encoder (0-3), as wired
 	uint32_t rc, lit;                // lit: bit 0-3 encoders sending DisplayPort, 4-7 HDMI, 8-11 HDMI in DVI mode

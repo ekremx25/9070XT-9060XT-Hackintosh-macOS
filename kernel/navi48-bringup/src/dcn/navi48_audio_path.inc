@@ -14,6 +14,17 @@ n48audpath::HdmiPath<AudioHw> gAudioHdmi(gAudioHw, 0u);
 bool gAudioIsHdmi = false;
 uint32_t gAudioOpen = 0u, gAudioDig = 0u;       // gAudioOpen: 1 = Begin, this file holds the display-operation lock; 2 = Attach, the path is open without the lock
 char gAudioName[16] = {};                       // the third display's monitor (boot EDID)
+// The sound of a DisplayPort monitor (gAudioOpen 2, gAudioPipe 0 / 1): attached = wanted. The packets themselves go off before every operation of that display
+// (vrrSuspendPipe -> audioSuspendPipe) and come back from the VRR tick once its hold is over, so Navi48Audio's stream runs on through a rate change.
+// gAudioLock: begin / end of the path. The hold is stored before the lock is taken there and read under it here, so nothing begins under an operation.
+uint32_t gAudioPipe = 0xffu, gAudioFails = 0u, gAudioLogs = 0u;
+constexpr uint32_t kAudioMaxFails = 5u;
+// Which display sends on this encoder as DisplayPort: 1 = the second display, 0 = the main display, 0xff = none this row knows.
+uint32_t audioPipeOf(uint32_t dig) {
+	if (dp2e::gUp && dp2e::gLinkLive && !dp2e::gHdmiLive && !__atomic_load_n(&dp2e::gHdmic, __ATOMIC_ACQUIRE) && dig == dp2e::gConnReal) return 1u;
+	return dig == dp2e::main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port) ? 0u : 0xffu;
+}
+bool audioHeld(uint32_t p) { return p < kVrrPipes && ::now_ns() < __atomic_load_n(&gVrrP[p].holdUntilNs, __ATOMIC_SEQ_CST); }
 constexpr uint32_t kAudioRefclkHz = 720000000u;   // DPREFCLK (Linux dcn401_clk_mgr.c; the DP DTO modulo this driver uses)
 // The HDMI character clock of the second display's HDMI row (kHz), 0 = this driver does not drive that link itself.
 uint32_t audioTmdsKhz(uint32_t dig) {
@@ -28,6 +39,32 @@ void audioRegs(uint32_t dig, uint32_t *out) {
 	out[2] = gAudioHw.rd(n48audpath::at(dig, n48audpath::Status)); out[3] = gAudioHw.rd(n48audpath::kDtoSource);
 }
 }
+// Before an operation of display p (no look of the VRR tick runs; its hold is set): the packets off, the wish stays.
+static void audioSuspendPipe(uint32_t p) {
+	if (!gAudioLock) return;
+	IOLockLock(gAudioLock);      // always: an Attach that read the hold before it was stored ends first
+	if (gAudioPipe == p && gAudioPath.active()) { gAudioPath.end(); if (gAudioLogs++ < 24u) N48LOG("audio: encoder %u: the packets stop for a display operation", gAudioDig); }
+	IOLockUnlock(gAudioLock);
+}
+// Inside the VRR tick's bracket: no display operation runs.
+namespace {
+void audioLook() {
+	const uint32_t p = __atomic_load_n(&gAudioPipe, __ATOMIC_ACQUIRE);
+	if (p >= kVrrPipes || !gAudioLock || __atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) return;
+	IOLockLock(gAudioLock);
+	if (gAudioPipe == p && !audioHeld(p) && gAudioFails < kAudioMaxFails) {
+		if (gAudioPath.active()) {      // the stream was set up again without us: our packets are gone
+			const uint32_t s = gAudioHw.rd(n48audpath::at(gAudioDig, n48audpath::Sec));
+			if (s != n48audpath::kDead && (s & n48audpath::kSecAudio) != 0x1110u) { gAudioPath.end(); if (gAudioLogs++ < 24u) N48LOG("audio: encoder %u: the packets were gone (%#x)", gAudioDig, s); }
+		} else if (audioPipeOf(gAudioDig) == p && n48audpath::link_of(gAudioHw, gAudioDig) == n48audpath::Link::Dp) {
+			const auto rc = gAudioPath.begin(kAudioRefclkHz);
+			gAudioFails = rc == n48audpath::Rc::Ok ? 0u : gAudioFails + 1u;
+			if (gAudioLogs++ < 24u) N48LOG("audio: encoder %u: the packets are back (rc %u)", gAudioDig, static_cast<uint32_t>(rc));
+		}
+	}
+	IOLockUnlock(gAudioLock);
+}
+}
 // Boot: does the monitor on this DDC line take audio over HDMI? (one EDID read by the bounded reader the hot-plug row uses)
 bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status) {
 	uint8_t *e = static_cast<uint8_t *>(IOMalloc(256)); uint32_t len = 0u;
@@ -40,6 +77,7 @@ bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status) {
 // One caller, one thread (Navi48Audio holds its own lock around the whole trial).
 int audioPathCall(n48audabi::Message &m) {
 	using namespace n48audabi;
+	const uint32_t ask = m.lit;      // List: kAskDp | (1 + encoder) << 8 (an older Navi48Audio sends 0: HDMI only)
 	m.rc = kArg; m.lit = 0u;
 	if (m.magic != kMagic || m.dig >= n48audpath::kDigs) return kIOReturnBadArgument;
 	const uint32_t third = ::n48d2_monb_on_c ? 2u : 3u;
@@ -47,7 +85,12 @@ int audioPathCall(n48audabi::Message &m) {
 		const uint32_t held = m.op == OpEnd ? 1u : 2u;
 		if (__atomic_load_n(&gAudioOpen, __ATOMIC_ACQUIRE) != held || gAudioDig != m.dig) return kIOReturnNotOpen;
 		audioRegs(m.dig, m.before);
-		if (gAudioIsHdmi) gAudioHdmi.end(); else gAudioPath.end();
+		if (gAudioIsHdmi) gAudioHdmi.end();
+		else {
+			if (gAudioLock) IOLockLock(gAudioLock);
+			__atomic_store_n(&gAudioPipe, 0xffu, __ATOMIC_RELEASE); gAudioPath.end();
+			if (gAudioLock) IOLockUnlock(gAudioLock);
+		}
 		audioRegs(m.dig, m.after);
 		__atomic_store_n(&gAudioOpen, 0u, __ATOMIC_RELEASE);
 		if (held == 1u) __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE);
@@ -61,10 +104,20 @@ int audioPathCall(n48audabi::Message &m) {
 		const auto l = n48audpath::link_of(gAudioHw, i);
 		if (l == n48audpath::Link::Dp) m.lit |= 1u << i; else if (l == n48audpath::Link::Hdmi) m.lit |= 0x10u << i; else if (l == n48audpath::Link::Dvi) m.lit |= 0x100u << i;
 	}
-	if (m.op == OpList && ::n48d2_monb_hdmi && (m.lit & (0x10u << third))) { m.hdmi = 1u + third; memcpy(m.name, gAudioName, sizeof(m.name)); }
+	if (m.op == OpList && !(ask >> 8 & 7u) && ::n48d2_monb_hdmi && (m.lit & (0x10u << third))) { m.hdmi = 1u + third; memcpy(m.name, gAudioName, sizeof(m.name)); }
+	if (m.op == OpList && !m.hdmi && (ask & kAskDp)) {      // a DisplayPort monitor: the encoder root asked for, or the second display when its EDID says it takes sound
+		const uint32_t forced = ask >> 8 & 7u;
+		const bool second = dp2e::gUp && dp2e::gLinkLive && audioPipeOf(dp2e::gConnReal) == 1u;
+		const uint32_t dig = forced ? forced - 1u : second && n48audpath::edid_audio(dp2e::gEdid, dp2e::gEdidLen) ? dp2e::gConnReal : 0xffu;
+		if (dig < n48audpath::kDigs && (m.lit & (1u << dig)) && audioPipeOf(dig) != 0xffu) {
+			m.hdmi = (1u + dig) | kIsDp;
+			if (second && dig == dp2e::gConnReal && dp2e::gEdidLen >= 128u) n48audpath::edid_name(dp2e::gEdid, m.name); else strlcpy(m.name, "DisplayPort", sizeof(m.name));
+		}
+	}
 	if (m.op == OpList) { audioRegs(m.dig, m.before); m.rc = kOk; return kIOReturnSuccess; }
 	if (m.op != OpBegin && m.op != OpAttach) return kIOReturnBadArgument;
-	if (m.op == OpAttach && (!::n48d2_monb_hdmi || m.dig != third)) { m.rc = kForeign; return kIOReturnSuccess; }
+	const bool attachDp = m.op == OpAttach && (m.lit & (1u << m.dig)) && audioPipeOf(m.dig) != 0xffu && gAudioLock;
+	if (m.op == OpAttach && !attachDp && (!::n48d2_monb_hdmi || m.dig != third)) { m.rc = kForeign; return kIOReturnSuccess; }
 	if (__atomic_load_n(&gAudioOpen, __ATOMIC_ACQUIRE) || (m.op == OpBegin && n48vcnrt::reserved()) || !dpOperationAcquire()) { m.rc = kBusy; return kIOReturnSuccess; }
 	if (__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); m.rc = kNotReady; return kIOReturnSuccess; }
 	const auto kind = n48audpath::link_of(gAudioHw, m.dig);
@@ -72,6 +125,22 @@ int audioPathCall(n48audabi::Message &m) {
 	if (kind == n48audpath::Link::Dvi || (kind == n48audpath::Link::Hdmi && !tmds)) {      // no packets in DVI mode; no clock known for a link somebody else set up
 		__atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); m.rc = kind == n48audpath::Link::Dvi ? kDvi : kForeign;
 		N48LOG("audio: encoder %u: %s", m.dig, m.rc == kDvi ? "the HDMI link runs in DVI mode (no audio): NVRAM navi48-hdmi3audio, or another refresh rate" : "the HDMI link was not set up by this row");
+		return kIOReturnSuccess;
+	}
+	if (attachDp) {
+		audioRegs(m.dig, m.before);
+		IOLockLock(gAudioLock);
+		const uint32_t p = audioPipeOf(m.dig);
+		gAudioIsHdmi = false; gAudioPath = n48audpath::Path<AudioHw>(gAudioHw, m.dig); gAudioFails = 0u;
+		auto rc = n48audpath::Rc::Ok; const bool held = audioHeld(p);
+		if (p == 0xffu) rc = n48audpath::Rc::NotLit; else if (!held) rc = gAudioPath.begin(kAudioRefclkHz);      // held: the tick begins it
+		if (rc == n48audpath::Rc::Ok) { gAudioDig = m.dig; __atomic_store_n(&gAudioPipe, p, __ATOMIC_RELEASE); __atomic_store_n(&gAudioOpen, 2u, __ATOMIC_RELEASE); }
+		IOLockUnlock(gAudioLock);
+		__atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE);
+		audioRegs(m.dig, m.after);
+		m.rc = rc == n48audpath::Rc::Ok ? kOk : rc == n48audpath::Rc::NotLit ? kNotLit : rc == n48audpath::Rc::Unreadable ? kUnreadable : rc == n48audpath::Rc::Memory ? kMemory : kRefused;
+		N48LOG("audio: encoder %u (%s display): attach %s (rc %u%s), packets %#x -> %#x, AFMT %#x status %#x", m.dig, p == 1u ? "the second" : "the main", m.rc == kOk ? "ok" : "refused", m.rc, held ? ", begins after the hold" : "",
+		       m.before[0], m.after[0], m.after[1], m.after[2]);
 		return kIOReturnSuccess;
 	}
 	gAudioIsHdmi = tmds != 0u;

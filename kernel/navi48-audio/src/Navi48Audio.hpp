@@ -36,6 +36,7 @@ public:
 	void free() override;
 	IOReturn performPowerStateChange(IOAudioDevicePowerState from, IOAudioDevicePowerState to, UInt32 *us) override;
 	void systemWillShutdown(IOOptionBits specifier) override;
+	IOReturn setProperties(OSObject *properties) override;
 	// for the engine; all on the device's work loop
 	bool play();
 	void silence();
@@ -43,11 +44,12 @@ public:
 	int16_t *pcm() { return cpu ? reinterpret_cast<int16_t *>(cpu + 2048) : nullptr; }
 	const char *monitor() { return name; }
 private:
-	void look();                          // timer: is there an HDMI monitor to serve, is everything up again after a wake?
+	void look();                          // timer: is there a monitor to serve, is everything up again after a wake?
 	bool controller();                    // map, DMA page, reset, codec
 	bool path();                          // the display side open, the codec routed into it
 	void quiet(const char *why);          // the reverse, from any state
-	uint32_t display(uint32_t op, uint32_t dig, n48audabi::Message &m);
+	uint32_t display(uint32_t op, uint32_t dig, n48audabi::Message &m, uint32_t ask = 0);
+	static IOReturn chooseGated(OSObject *me, void *to, void *, void *, void *);
 	void say(const char *fmt, ...) __printflike(2, 3);
 	static IOReturn quietGated(OSObject *me, void *why, void *, void *, void *);
 
@@ -58,7 +60,7 @@ private:
 	IOBufferMemoryDescriptor *buf { nullptr }; IODMACommand *dma { nullptr }; IOMapper *mapper { nullptr };
 	uint32_t *cpu { nullptr }; uint64_t bus { 0 };
 	N48AudioIo io { nullptr }; n48hda::Link<N48AudioIo> link { io }; n48hda::Codec codec {};
-	uint32_t stream { 0 }, dig { 0 }, looks { 0 };
+	uint32_t stream { 0 }, dig { 0 }, looks { 0 }, forced { 0 };      // forced: 1 + the encoder root chose, 0 = automatic
 	uint8_t pin { 0 }, converter { 0 };
 	bool opened { false }, ready { false }, attached { false }, playing { false }, paused { false }, asleep { false }, closing { false };
 	bool stuck { false };                 // the controller did not stop: its buffer is kept and nothing more runs this boot

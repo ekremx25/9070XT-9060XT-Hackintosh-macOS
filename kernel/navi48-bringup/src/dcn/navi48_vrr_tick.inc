@@ -11,6 +11,7 @@ namespace {
 thread_call_t gVrrCall = nullptr;
 IOLock *gVrrLookLock = nullptr;      // one user of the gVrrProg bracket at a time: the tick, or a DDC phase of the second display (navi48_dp2_i2c.inc)
 volatile uint32_t gVrrClosing = 0, gVrrArmed = 0;
+IOLock *gAudioLock = nullptr;        // the sound path of a DisplayPort stream (navi48_audio_path.inc)
 volatile uint32_t gVrr2Want = 0, gVrr2MinHz = 0, gVrr2Rate = 0, gVrr2Changes = 0;   // set by the nub (dp2VrrWant)
 uint64_t gVrrLooks = 0, gVrrBusyLooks = 0;
 // No display operation holds the display or one of the engines (read after gVrrProg is raised: the Dekker pair of vrrOpBegin)
@@ -24,6 +25,8 @@ void vrrLookMain() {
 	const bool foreign = dpMainForeign();
 	const char *who = foreign ? "main display (a foreign monitor)" : "main display";
 	if (!have || s.wanted != 1u) { vrrPermTick(0u, false, 0u, 0u, true, have ? "macOS runs a fixed mode" : "RDNA4FB offers no Variable mode", who); return; }
+	n48dphdr::State h{};
+	if (!vrrWithHdr() && dpHdrQuery(&h) && h.wanted == 1u) { vrrPermTick(0u, false, 0u, 0u, true, kVrrHdrWhy, who); return; }
 	const uint32_t mhz = n48dpvrr::milli(s);
 	const char *why = nullptr;
 	if (__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) why = "the system sleeps";
@@ -55,6 +58,7 @@ void vrrLookDp2() {
 	const uint32_t want = __atomic_load_n(&gVrr2Want, __ATOMIC_ACQUIRE), rate = __atomic_load_n(&gVrr2Rate, __ATOMIC_ACQUIRE);
 	const uint32_t minHz = __atomic_load_n(&gVrr2MinHz, __ATOMIC_ACQUIRE);
 	if (!want) { vrrPermTick(1u, false, 0u, 0u, up && !dp2RateBusy(), up ? "macOS runs a fixed mode" : "no DisplayPort monitor on the second link", who); return; }
+	if (!vrrWithHdr() && dp2HdrWanted()) { vrrPermTick(1u, false, 0u, 0u, up && !dp2RateBusy(), kVrrHdrWhy, who); return; }
 	const n48dp2r::Mode *m = up ? n48dp2r::find(dp2e::gModes, rate) : nullptr;
 	const uint32_t mhz = m ? m->t.refreshMilliHz() : 0u;
 	const char *why = nullptr;
@@ -64,12 +68,13 @@ void vrrLookDp2() {
 	else if (dp2e::gRateMode != rate || !m || !mhz) why = "OTG1 does not scan the Variable mode's rate yet";
 	vrrPermTick(1u, true, minHz, mhz, why == nullptr, why, who);
 }
+void audioLook();      // navi48_audio_path.inc
 void vrrTick(thread_call_param_t, thread_call_param_t) {
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	if (gDcn.dev && gDcn.armed && amdgpu::native_s1b_state().gate == n48native::kGateOn) {
 		IOLockLock(gVrrLookLock);
 		__atomic_store_n(&gVrrProg, 1u, __ATOMIC_SEQ_CST);
-		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); }   // Hdr2Look = the second display's HDR packet
+		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); audioLook(); }   // Hdr2Look = the second display's HDR packet; audioLook = the sound of a DisplayPort monitor
 		else { ++gVrrBusyLooks;    // an operation holds the display: it turns the ranges off itself; next look
 			if (hdr2InsideVideoHold()) hdr2Look(); }   // The holder is the video engine: the second display's HDR packet still follows macOS
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
@@ -104,6 +109,7 @@ bool dp2VrrWanted() { return __atomic_load_n(&gVrr2Want, __ATOMIC_ACQUIRE) != 0u
 void vrrArm() {
 	if (__atomic_exchange_n(&gVrrArmed, 1u, __ATOMIC_ACQ_REL)) return;
 	__atomic_store_n(&gVrrLookLock, IOLockAlloc(), __ATOMIC_RELEASE);
+	__atomic_store_n(&gAudioLock, IOLockAlloc(), __ATOMIC_RELEASE);
 	if (!gVrrLookLock) { N48LOG("vrr: no lock (variable refresh stays off in this boot)"); return; }
 	gVrrCall = thread_call_allocate_with_options(vrrTick, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
 	if (!gVrrCall) { N48LOG("vrr: no deferred call (variable refresh stays off in this boot)"); return; }

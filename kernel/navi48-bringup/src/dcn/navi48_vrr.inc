@@ -156,6 +156,7 @@ static void vrrOpWait() {
 // hold and programs nothing, or this waits for the look and turns off what it turned on.
 void dp2HdrKeyHold(bool on);
 void dp2HdrSuspend(const char *why, bool mayStart);   // Navi48_dp2_hdr.inc (the second display's HDR packet off before its operations)
+static void audioSuspendPipe(uint32_t p);      // navi48_audio_path.inc: the sound packets of this pipe's stream off
 static void vrrSuspendPipe(uint32_t p, const char *why, bool mayStart = false) {
 	if (p >= kVrrPipes || !gScan.lock) return;
 	VrrState &v = gVrrP[p];
@@ -163,6 +164,7 @@ static void vrrSuspendPipe(uint32_t p, const char *why, bool mayStart = false) {
 	if (p == 1u && !mayStart) dp2HdrKeyHold(true);   // before the wait, as the hold above
 	vrrOpWait();
 	if (p == 1u) dp2HdrSuspend(why, mayStart);   // No look runs now and the hold keeps the packet off
+	audioSuspendPipe(p);                         // no secondary stream under an operation; the VRR tick brings the sound back after the hold
 	if (!__atomic_load_n(&v.on, __ATOMIC_ACQUIRE)) return;
 	IOLockLock(gScan.lock);
 	if (v.on) { char t[80]; snprintf(t, sizeof(t), "suspended: %s", why ? why : "?"); vrr_off_locked(p, t); v.suspends++; }
@@ -177,6 +179,14 @@ static bool vrrKillSwitch() {
 	return cached == 2u;
 }
 
+// HDR and a variable range together flicker (XG27UCS, 23 Dec 2026: brightness follows the refresh rate, and the monitor dropped its hot-plug line twice under it;
+// gone at a fixed rate). While macOS shows HDR on a display its range stays off: the Variable mode then runs at its fixed top rate. Boot-arg navi48-vrrhdr=1 = both.
+static bool vrrWithHdr() {
+	static uint32_t cached = 0;   // 0 unread, 1 both, 2 HDR alone
+	if (!cached) { uint32_t v = 0; cached = (PE_parse_boot_argn("navi48-vrrhdr", &v, sizeof(v)) && v == 1u) ? 1u : 2u; }
+	return cached == 1u;
+}
+constexpr const char *kVrrHdrWhy = "HDR is on: the display runs at its fixed rate (boot-arg navi48-vrrhdr=1 = both)";
 static void vrrPublish(uint32_t p, const char *text) {
 	static char last[kVrrPipes][200];
 	if (!text || p >= kVrrPipes || !strncmp(last[p], text, sizeof(last[p]) - 1)) return;
@@ -194,7 +204,7 @@ static void vrrPermTick(uint32_t p, bool wanted, uint32_t minHz, uint32_t modeMi
 	const bool on = __atomic_load_n(&v.on, __ATOMIC_ACQUIRE) != 0u;
 	char t[200];
 	if (!wanted || vrrKillSwitch()) {
-		if (on && v.perm) { IOLockLock(gScan.lock); vrr_off_locked(p, "macOS selected a fixed mode"); IOLockUnlock(gScan.lock); v.permOffs++; }
+		if (on && v.perm) { IOLockLock(gScan.lock); vrr_off_locked(p, why ? why : "macOS selected a fixed mode"); IOLockUnlock(gScan.lock); v.permOffs++; }
 		if (v.msaSet && !__atomic_load_n(&v.on, __ATOMIC_ACQUIRE) && ready) (void)vrr_msa_restore(p);
 		snprintf(t, sizeof(t), "%s: off: %s; on %llu / off %llu / suspended %llu times", who, vrrKillSwitch() ? "boot-arg navi48-vrr=0" : why ? why : "macOS runs a fixed mode",
 		         (unsigned long long)v.permOns, (unsigned long long)v.permOffs, (unsigned long long)v.suspends);
