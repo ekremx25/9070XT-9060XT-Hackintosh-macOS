@@ -35,7 +35,8 @@ inline n48zero::Reason qualifyGeneric(const n48odprobe::Report &r) {
 }
 
 // IO needs: now, serial, owns, pause, prepare, transfer, copy, available, stage(payload), upload.
-template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Report &capture, const uint8_t *payload) {
+// answerUs: how long the one upload may take (0.1.201: a table that moves the memory clock is given longer than the 100 ms of the others)
+template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Report &capture, const uint8_t *payload, uint64_t answerUs = n48zero::QueryUs) {
     using n48zero::State; using n48zero::Reason;
     if (r.state != State::Absent || !payload) return false;
     r.profile = capture.profile;
@@ -69,7 +70,7 @@ template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Repo
     if (!guard()) return false;
     r.uploadAttempted = 1;
     const auto start = io.now(); if (start < last || start >= deadline) return fail(Reason::Time); last = start;
-    const auto until = deadline - start < n48zero::QueryUs ? deadline : start + n48zero::QueryUs;
+    const auto until = deadline - start < answerUs ? deadline : start + answerUs;
     if (!io.upload(until, r.upload)) return fail(Reason::Upload);
     if (io.serial() != serial + 1 || r.upload.sent != 1) return fail(Reason::Serial); ++serial;
     if (!guard()) return false;

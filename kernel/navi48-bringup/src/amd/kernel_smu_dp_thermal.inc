@@ -159,6 +159,14 @@ bool smu_dp_thermal_copy(const DeviceContext&dev,uint32_t token,n48thermal::Stat
     if(!out||!smu_dp_thermal_current(dev,token))return false;
     *out=gDpThermal;return smu_dp_thermal_current(dev,token);
 }
+// 0.1.201: a start that asked for a higher memory clock and does not run at it gets no high refresh rate (uclkMeasured); the next one is a stock one.
+static void smu_dp_thermal_memory_note(){
+    static bool noted;
+    if(noted||!n48thermalmodel::uclkRaised()||gDpThermal.reason!=n48thermal::Reason::Memory)return;
+    noted=true;gTuneMemoryMissed=true;navi48_tune_note_hang();
+    SMU_LOG("tune: the memory clock reads %u MHz, %u MHz was asked for: no high refresh rate in this session, stock values from the next start on",
+        gDpThermal.memory.uclkMHz,n48thermalmodel::gUclkHold.raised);
+}
 bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
                             n48thermal::State*out,uint64_t deadline) {
     if(!out)return false;
@@ -252,6 +260,7 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
         s.serialEnd=serial;s.copiedUs=probe_now_us();s.response=1;s.coherent=true;
         trace.stage=n48smutrace::Stage::Validate;
         const bool ready=n48thermal::observe(gDpThermal,s,s.copiedUs,bootAge);*out=gDpThermal;
+        smu_dp_thermal_memory_note();
         SMU_LOG("DP-THERMAL-BOOTSEED v1 seq=%u entry=%u boot_copied_us=%llu age_ms=%llu policy_s=%llu ready=%u reason=%u",
             trace.sequence,index,(unsigned long long)m.copied_us,
             (unsigned long long)((s.copiedUs-m.copied_us)/1000u),(unsigned long long)(bootAge/1000000u),
@@ -283,6 +292,7 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
     s.serialEnd=serial;s.copiedUs=probe_now_us();s.response=1;s.coherent=true;
     trace.stage=n48smutrace::Stage::Validate;
     const bool ready=n48thermal::observe(gDpThermal,s,s.copiedUs);*out=gDpThermal;
+    smu_dp_thermal_memory_note();
     return ready;
 }
 // roadmap-4k160 885: the temperature / fan READING on request (amd/n48_thermal_monitor_pure.h). The same owner, the same pinned

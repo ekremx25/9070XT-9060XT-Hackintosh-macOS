@@ -39,7 +39,7 @@ inline const char *whyName(Why w) {
     case Why::None: return "ok"; case Why::NoCapture: return "the card's limits were not read at this start"; case Why::Request: return "the setting is not valid";
     case Why::Owner: return "the power firmware is in use"; case Why::Window: return "the transfer window did not hold its test pattern";
     case Why::Export: return "the firmware did not hand out its table"; case Why::Layout: return "the table has an unknown size";
-    case Why::Table: return "the table in force is not one this driver knows"; case Why::Higher: return "the result would be above stock";
+    case Why::Table: return "the table in force is not one this driver knows"; case Why::Higher: return "the result would be outside the limits";
     case Why::Stage: return "the new table did not reach the card's memory"; case Why::Import: return "the firmware said no";
     case Why::Readback: return "the read-back does not show the new values"; case Why::Marker: return "the safety marker could not be written";
     }
@@ -52,10 +52,11 @@ struct Report {
     uint8_t before[n48fan::OdBytes]{}, payload[n48fan::OdBytes]{}, after[n48fan::OdBytes]{};
 };
 
-// The request against the board's own limits and this driver's floor (stock is always allowed).
+// The request against the board's own limits and this driver's bounds (stock is always allowed). request.memUp is not looked at and never sent
+// here: the memory clock can only change at a start (n48_tune_pure.h).
 inline bool allowed(const Want &w, const n48tune::Limits &l, const n48fan::Limits &f, const uint8_t *stock) {
     if (!w.any() || !stock || !l.valid || !f.valid) return false;
-    if (w.tune && (w.request.uvMv > n48tune::maxUv(l) || w.request.pptCut > n48tune::maxCut(l) || w.request.clkCut > n48tune::maxClk(l))) return false;
+    if (w.tune && !n48tune::inRange(w.request, l)) return false;
     if (w.fan) {
         if (!f.curve()) return false;
         if (w.curve) { n48fan::Request p = w.points; p.zero = -1; if (!p.curve || n48fan::validate(p, f, stock) != n48fan::Reason::None) return false; }
@@ -63,11 +64,11 @@ inline bool allowed(const Want &w, const n48tune::Limits &l, const n48fan::Limit
     return true;
 }
 
-// The table as exported (its mask may still read as the last operation's) is one this driver may change: known layout, nothing above stock.
+// The table as exported (its mask may still read as the last operation's) is one this driver may change: known layout, inside this driver's bounds.
 inline bool known(const uint8_t *raw) {
     uint8_t t[n48fan::OdBytes];
     for (uint32_t i = 0; i < n48fan::OdBytes; ++i) t[i] = i < 4 ? uint8_t(0) : raw[i];
-    return n48fan::plausibleOd(t) && n48tune::onlyLower(t);
+    return n48fan::plausibleOd(t) && n48tune::bounded(t);
 }
 
 // cur + the asked fields; the mask names only what differs. Returns the mask (0 = nothing to do).
@@ -76,8 +77,8 @@ inline uint32_t build(const uint8_t *cur, const uint8_t *stock, const Want &w, c
     for (uint32_t i = 0; i < OdBytes; ++i) out[i] = i < 4 ? uint8_t(0) : cur[i];
     if (w.tune) {
         if (l.volt) for (uint32_t i = 0; i < n48tune::Zones; ++i) n48tune::put16(out + n48tune::OdVolt + 2 * i, -int(w.request.uvMv));
-        if (l.ppt) n48tune::put16(out + n48tune::OdPpt, -int(w.request.pptCut));
-        if (l.clk) n48tune::put16(out + n48tune::OdClk, -int(w.request.clkCut));
+        if (l.ppt) n48tune::put16(out + n48tune::OdPpt, -w.request.pptCut);
+        if (l.clk) n48tune::put16(out + n48tune::OdClk, -w.request.clkCut);
     }
     if (w.fan) {
         out[OdFanMode] = w.curve ? ModeManualLinear : stock[OdFanMode];
@@ -128,7 +129,7 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
     if (!known(r.before)) return end(Outcome::Refused, Why::Table);
     r.mask = build(r.before, stock, w, l, r.payload);
     if (!r.mask) { for (uint32_t i = 0; i < n48fan::OdBytes; ++i) r.after[i] = r.before[i]; return end(Outcome::Same, Why::None); }
-    if (!n48tune::onlyLower(r.payload)) return end(Outcome::Refused, Why::Higher);
+    if (!n48tune::bounded(r.payload)) return end(Outcome::Refused, Why::Higher);
     if (!io.stage(r.payload)) return end(Outcome::Refused, Why::Stage);
     Reply a; io.importTable(a);
     if (!a.sent) return end(Outcome::Busy, Why::Owner);

@@ -54,7 +54,7 @@ struct IO {
 static const f::Limits FL = f::locateLimits(n48zero::KnownCombo, n48zero::ComboBytes);
 static const t::Limits TL = t::limits(FL, n48zero::KnownCombo);
 static const uint8_t *const stock = n48zero::KnownOd;
-static Want tune(uint32_t mv, uint32_t cut, uint32_t mhz = 0) { Want w; w.tune = true; w.request.uvMv = mv; w.request.pptCut = cut; w.request.clkCut = mhz; return w; }
+static Want tune(uint32_t mv, int cut, int mhz = 0) { Want w; w.tune = true; w.request.uvMv = mv; w.request.pptCut = cut; w.request.clkCut = mhz; return w; }
 static Want curve(const char *s) { Want w; w.fan = true; if (s) { w.curve = f::parseCurve(s, std::strlen(s), w.points) == f::Reason::None; CHECK(w.curve, "curve text"); } return w; }
 static Report go(Card &c, const Want &w) { IO io{c}; Report r; run(io, w, TL, FL, stock, r); return r; }
 static bool volts(const Card &c, int mv) { for (uint32_t i = 0; i < t::Zones; ++i) if (t::s16(c.od + t::OdVolt + 2 * i) != mv) return false; return true; }
@@ -75,16 +75,19 @@ int main() {
     { Card c; Report r = go(c, tune(0, 0, 275)); CHECK(r.outcome == Outcome::Applied && c.lastMask == 256u && t::s16(c.od + t::OdClk) == -275 && volts(c, 0), "the highest clock alone");
       r = go(c, tune(80, 25, 275)); CHECK(r.outcome == Outcome::Applied && c.lastMask == 9u && t::s16(c.od + t::OdClk) == -275 && volts(c, -80), "then voltage and power: the clock keeps");
       r = go(c, curve(kCool)); CHECK(r.outcome == Outcome::Applied && t::s16(c.od + t::OdClk) == -275, "a fan curve keeps the clock");
-      CHECK(go(c, tune(0, 0, 501)).why == Why::Request, "below the floor"); t::Limits a = TL; a.clk = false; IO io{c}; Report x; run(io, tune(0, 0, 100), a, FL, stock, x); CHECK(x.outcome == Outcome::Refused, "a board without it");
+      CHECK(go(c, tune(0, 0, 501)).why == Why::Request, "below the floor");
+      r = go(c, tune(30, -10, -300)); CHECK(r.outcome == Outcome::Applied && t::s16(c.od + t::OdPpt) == 10 && t::s16(c.od + t::OdClk) == 300, "above stock: power and clock"); CHECK(go(c, tune(0, -11)).why == Why::Request && go(c, tune(0, 0, -301)).why == Why::Request, "too far above");
+      { Want m = tune(30, -10, -300); m.request.memUp = 40; const uint16_t was = f::u16(c.od + t::OdMemMax); r = go(c, m); CHECK(r.outcome == Outcome::Same && f::u16(c.od + t::OdMemMax) == was, "a memory clock is never sent while the system runs"); }
+      { Card x; t::put16(x.od + t::OdMemMax, 1300); r = go(x, tune(30, 0)); CHECK(r.outcome == Outcome::Applied && f::u16(x.od + t::OdMemMax) == 1300 && (x.lastMask & 512u) == 0, "a start with a raised memory clock keeps it"); } t::Limits a = TL; a.clk = false; IO io{c}; Report x; run(io, tune(0, 0, 100), a, FL, stock, x); CHECK(x.outcome == Outcome::Refused, "a board without it");
       r = go(c, tune(0, 0)); r = go(c, curve(nullptr)); CHECK(isStock(c), "all of it back to stock"); }
-    { Card c; t::put16(c.od + t::OdClk, 100); CHECK(go(c, tune(30, 0)).why == Why::Table && !c.uploads, "a card somebody else overclocked"); }
+    { Card c; t::put16(c.od + t::OdClk, 400); CHECK(go(c, tune(30, 0)).why == Why::Table && !c.uploads, "a card somebody else overclocked"); }
     { Card c; Want w = tune(40, 10); Want k = curve(kCool); w.fan = true; w.curve = true; w.points = k.points; Report r = go(c, w); CHECK(r.outcome == Outcome::Applied && c.uploads == 1 && c.lastMask == 25u && volts(c, -40) && c.od[f::OdPwm + 4] == 100, "both together: one upload"); }
     { Card c; c.keepsMask = true; CHECK(go(c, tune(30, 0)).outcome == Outcome::Applied && go(c, tune(40, 0)).outcome == Outcome::Applied && go(c, tune(0, 0)).outcome == Outcome::Applied && isStock(c), "a firmware whose table shows the last mask"); }
     // --- every allowed value, and nothing else ---
-    for (uint32_t mv = 0; mv <= 130; ++mv) for (uint32_t cut = 0; cut <= 35; ++cut) {
-        Card c; Report r = go(c, tune(mv, cut)); const bool ok = mv <= 120 && cut <= 30;
-        CHECK(ok ? (r.outcome == (mv || cut ? Outcome::Applied : Outcome::Same) && volts(c, -int(mv)) && t::s16(c.od + t::OdPpt) == -int(cut)) : (r.outcome == Outcome::Refused && r.why == Why::Request && !c.messages), "range");
-        CHECK(t::onlyLower(c.od), "never above stock");
+    for (uint32_t mv = 0; mv <= 130; ++mv) for (int cut = -20; cut <= 35; ++cut) {
+        Card c; Report r = go(c, tune(mv, cut)); const bool ok = mv <= 120 && cut <= 30 && cut >= -10;
+        CHECK(ok ? (r.outcome == (mv || cut ? Outcome::Applied : Outcome::Same) && volts(c, -int(mv)) && t::s16(c.od + t::OdPpt) == -cut) : (r.outcome == Outcome::Refused && r.why == Why::Request && !c.messages), "range");
+        CHECK(t::bounded(c.od), "always inside the bounds");
     }
     { Card c; CHECK(go(c, Want{}).outcome == Outcome::Refused && !c.messages, "nothing asked");
       Want w; w.fan = w.curve = true; w.points.curve = true; const uint8_t T[5] = {40, 50, 60, 70, 80}, P[5] = {30, 30, 30, 30, 40}; std::memcpy(w.points.temp, T, 5); std::memcpy(w.points.pwm, P, 5);
@@ -124,7 +127,7 @@ int main() {
     { Card c; std::srand(7); int mv = 0, cut = 0, mhz = 0; const char *cv = nullptr; bool ok = true;
       for (int i = 0; i < 20000 && ok; ++i) {
           const int k = std::rand() % 4; c.busyAt = std::rand() % 5 == 0 ? c.messages + 1 + std::rand() % 2 : 0;
-          if (k < 2) { const int a = std::rand() % 121, b = std::rand() % 31, h = std::rand() % 501; const Outcome o = go(c, tune(uint32_t(a), uint32_t(b), uint32_t(h))).outcome; if (o == Outcome::Applied || o == Outcome::Same) mv = a, cut = b, mhz = h; else ok = ok && o == Outcome::Busy; }
+          if (k < 2) { const int a = std::rand() % 121, b = std::rand() % 41 - 10, h = std::rand() % 801 - 300; const Outcome o = go(c, tune(uint32_t(a), b, h)).outcome; if (o == Outcome::Applied || o == Outcome::Same) mv = a, cut = b, mhz = h; else ok = ok && o == Outcome::Busy; }
           else { const char *n = k == 2 ? kCool : std::rand() % 2 ? kBalanced : nullptr; const Outcome o = go(c, curve(n)).outcome; if (o == Outcome::Applied || o == Outcome::Same) cv = n; else ok = ok && o == Outcome::Busy; }
           f::Request q; if (cv) (void)f::parseCurve(cv, std::strlen(cv), q);
           ok = ok && volts(c, -mv) && t::s16(c.od + t::OdPpt) == -cut && t::s16(c.od + t::OdClk) == -mhz && c.od[f::OdFanMode] == (cv ? 1 : stock[f::OdFanMode]) && c.od[f::OdPwm + 4] == (cv ? q.pwm[4] : stock[f::OdPwm + 4]) && c.mailbox == 1;

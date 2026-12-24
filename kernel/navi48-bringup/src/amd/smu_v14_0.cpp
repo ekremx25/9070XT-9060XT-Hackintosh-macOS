@@ -109,6 +109,8 @@
 // refused by the diagnostic instead of assuming a coherent CPU cache mode.
 bool navi48_bar0_write_combined(void);
 
+n48thermalmodel::UclkHold n48thermalmodel::gUclkHold;      // 0.1.201: smu_dp_model_limits.h
+
 namespace amdgpu {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1213,6 +1215,7 @@ void smu_resume_rearm()
     s3_pristine(gZeroRpmProbe); gZeroRpmProbePublished = 0; gZeroRpmKept = 0;
     s3_pristine(gZeroRpmOverride); gZeroRpmOverridePublished = 0;
     s3_pristine(gFanGeneric); gFanGenericPublished = 0; gFanLiveInForce = false;
+    n48thermalmodel::uclkStock();
     s3_pristine(gBoardBootReport); gBoardBootPublished = 0; s3_pristine(gBoardBootSeries); gBoardBootSeriesPublished = 0;
     s3_pristine(g704FixedMemoryState);
     gBootUclkFloorMhz = 0; s3_pristine(gBootUclkReceipt); gBootDpmReady = 0; gPpsmcEarlyPending = 0;

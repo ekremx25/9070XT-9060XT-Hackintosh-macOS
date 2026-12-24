@@ -13,9 +13,25 @@ static uint8_t gFanPayload[n48fan::OdBytes];
 // power firmware again and must send the same table again, without reading its own run marker as a crash).
 static n48tune::Request gTuneRequest;
 static n48tune::Limits gTuneLimits;
+static bool gTuneLimitsRead;
 static uint32_t gTuneWatts;          // 0.1.200: the board's own power limit, 0 = not found
+static uint32_t gTuneMemStock, gTuneMemRoom;      // 0.1.201: the stock highest memory clock (0 = not one this driver knows) and how far above it a request may go
+static bool gTuneMemoryMissed;       // 0.1.201: this start asked for a higher memory clock and does not run at it (kernel_smu_dp_thermal.inc)
+// From this start's own capture (combo table, OverDrive table), all of it before anything is changed. The memory clock is offered on Navi 48 only.
+static void smu_tune_read_limits(const n48fan::Limits &f, const n48odprobe::Report &p) {
+    gTuneLimits = n48tune::limits(f, p.samples[0].raw);
+    if (card().kind != CardKind::Navi48) gTuneLimits.mem = false;
+    gTuneWatts = n48tune::boardWatts(f, p.samples[0].raw, p.samples[0].changedEnd);
+    gTuneMemStock = n48tune::memStock(p.samples[2].raw); gTuneMemRoom = n48tune::maxMemUp(gTuneLimits, p.samples[2].raw);
+    gTuneLimitsRead = true;
+}
+static inline const char *smu_tune_plus(int v) { return v > 0 ? "+" : ""; }
+static void smu_tune_words(const n48tune::Request &r, char *out, size_t cap) {      // as the page shows it: offsets from stock
+    snprintf(out, cap, "voltage %s%u mV, power %s%d %%, clock %s%d MHz, memory %s%u MHz", r.uvMv ? "-" : "", r.uvMv, smu_tune_plus(-r.pptCut), -r.pptCut,
+             smu_tune_plus(-r.clkCut), -r.clkCut, r.memUp ? "+" : "", r.memUp);
+}
 static n48tune::Start gTuneStart = n48tune::Start::None;
-static bool gTuneLatched, gTuneInForce, gTuneLimitsRead;
+static bool gTuneLatched, gTuneInForce;
 static bool gFanLiveInForce;      // 0.1.199: the curve in gFanRequest was put in force by a live change of this SMU lifetime (kernel_smu_tune_live.inc)
 static uint32_t gTuneReason = uint32_t(n48tune::Reason::NoRequest);
 static void smu_tune_hold(n48tune::Reason why) {
@@ -27,7 +43,7 @@ static void smu_tune_hold(n48tune::Reason why) {
 void smu_tune_latch() {
     if (gTuneLatched) return;
     gTuneLatched = true;
-    char t[16] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
+    char t[24] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
     if (!tl) return;
     const auto why = n48tune::parse(t, tl, gTuneRequest);
     gTuneReason = uint32_t(why);
@@ -35,7 +51,8 @@ void smu_tune_latch() {
     char m[8] = {}; const size_t ml = navi48_nvram_text("navi48-tune-run", m, sizeof m - 1);
     gTuneStart = n48tune::decide(true, m, ml);
     if (gTuneStart == n48tune::Start::Hold) { smu_tune_hold(n48tune::Reason::Held); return; }
-    if (navi48_tune_mark('1')) { SMU_LOG("tune: voltage -%u mV, power limit -%u %%, highest clock -%u MHz asked for; navi48-tune-run=1 written", gTuneRequest.uvMv, gTuneRequest.pptCut, gTuneRequest.clkCut); return; }
+    char words[96]; smu_tune_words(gTuneRequest, words, sizeof words);
+    if (navi48_tune_mark('1')) { SMU_LOG("tune: asked for: %s; navi48-tune-run=1 written", words); return; }
     gTuneStart = n48tune::Start::None; gTuneReason = uint32_t(n48tune::Reason::Marker);      // no marker, no tuning
     SMU_LOG("tune: not applied (%s)", n48tune::reasonName(n48tune::Reason::Marker));
 }
@@ -74,7 +91,7 @@ struct SmuFanGenericIO : SmuZeroRpmApplyIO {
         smu_note_traffic(); out.sent = 1;
         WREG32(dev, n48dal::kPpsmcResp, 0); WREG32(dev, n48dal::kPpsmcArg, 8);
         WREG32(dev, n48dal::kPpsmcMsg, PPSMC::TransferTableDram2Smu);
-        for (unsigned n = 0; n < 101; ++n) {
+        for (unsigned n = 0; n < 601; ++n) {      // `end` is the bound: 100 ms, 500 ms with a new memory clock
             if (!owns(epoch) || now() >= end) return false;
             out.response = RREG32(dev, n48dal::kPpsmcResp);
             if (out.response) break;
@@ -110,8 +127,7 @@ static bool smu_fan_generic_apply(DeviceContext &dev, uint64_t epoch) {
     gFanLimits = n48fan::locateLimits(gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd);
     const auto why = n48fan::validate(gFanRequest, gFanLimits, gZeroRpmProbe.samples[2].raw);
     const bool qualified = n48fan::qualifyGeneric(gZeroRpmProbe) == n48zero::Reason::None;
-    gTuneLimits = n48tune::limits(gFanLimits, gZeroRpmProbe.samples[0].raw); gTuneLimitsRead = true;
-    gTuneWatts = n48tune::boardWatts(gFanLimits, gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd);
+    smu_tune_read_limits(gFanLimits, gZeroRpmProbe);
     bool tune = gTuneStart == n48tune::Start::Apply && qualified;
     gTuneInForce = false;
     if (tune) {
@@ -130,15 +146,17 @@ static bool smu_fan_generic_apply(DeviceContext &dev, uint64_t epoch) {
     if (why != n48fan::Reason::None && why != n48fan::Reason::NoRequest) gFanReason = uint32_t(why);      // the tuning alone goes on, the fan stays the firmware's
     (void)n48fan::build(why == n48fan::Reason::None ? gFanRequest : n48fan::Request{}, gZeroRpmProbe.samples[2].raw, gFanPayload);
     if (tune) n48tune::add(gTuneRequest, gFanPayload);
-    if (tune && !n48tune::onlyLower(gFanPayload)) return false;      // cannot happen after validate(): nothing above stock is ever sent
+    if (tune && !n48tune::bounded(gFanPayload)) return false;      // cannot happen after validate(): nothing outside the bounds is ever sent
     const auto start = probe_now_us();
     if (start > UINT64_MAX - n48zero::BudgetUs || !smu_704_current(dev)) return false;
     SmuFanGenericIO io(dev, epoch, gDriverTableBootAddress.offset, start + n48zero::BudgetUs);
-    const bool ok = n48fan::apply(io, gFanGeneric, gZeroRpmProbe, gFanPayload);
+    const bool ok = n48fan::apply(io, gFanGeneric, gZeroRpmProbe, gFanPayload, tune && gTuneRequest.memUp ? uint64_t(500000) : n48zero::QueryUs);
     if (tune) {
         gTuneInForce = ok && n48fan::confirmed(gFanGeneric);
-        SMU_LOG("tune: voltage -%u mV, power limit -%u %%, highest clock -%u MHz: %s (board allows %d..%d mV, %d..%d %%, %d..%d MHz)", gTuneRequest.uvMv, gTuneRequest.pptCut, gTuneRequest.clkCut,
-                gTuneInForce ? "in force, read back twice" : "NOT in force", gTuneLimits.voltMin, gTuneLimits.voltMax, gTuneLimits.pptMin, gTuneLimits.pptMax, gTuneLimits.clkMin, gTuneLimits.clkMax);
+        if (gTuneInForce && gTuneRequest.memUp) n48thermalmodel::uclkRaise(n48fan::u16(gFanPayload + n48tune::OdMemMax));      // the level table and the floor come after this
+        char words[96]; smu_tune_words(gTuneRequest, words, sizeof words);
+        SMU_LOG("tune: %s: %s (board allows %d..%d mV, %d..%d %%, %d..%d MHz, memory up to %d MHz)", words, gTuneInForce ? "in force, read back twice" : "NOT in force",
+                gTuneLimits.voltMin, gTuneLimits.voltMax, gTuneLimits.pptMin, gTuneLimits.pptMax, gTuneLimits.clkMin, gTuneLimits.clkMax, gTuneLimits.memMax);
         if (!gTuneInForce) smu_tune_hold(n48tune::Reason::Firmware);      // never the same upload again on the next start
     }
     SMU_LOG("fan generic: state=%u reason=%u upload=%u reads=%u zero=%d curve=%d limits@%u temp %u..%u pwm %u..%u",
@@ -170,16 +188,18 @@ void smu_fan_generic_describe(char *out, size_t cap) {
 void smu_tune_describe(char *out, size_t cap) {
     if (!out || !cap) return;
     if (!gTuneLimitsRead && smu_zero_rpm_probe_record() && n48fan::qualifyGeneric(gZeroRpmProbe) == n48zero::Reason::None) {      // 0.1.200: read at this start by the Zero RPM switch alone
-        const auto f = n48fan::locateLimits(gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd);
-        gTuneLimits = n48tune::limits(f, gZeroRpmProbe.samples[0].raw); gTuneWatts = n48tune::boardWatts(f, gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd); gTuneLimitsRead = true;
+        smu_tune_read_limits(n48fan::locateLimits(gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd), gZeroRpmProbe);
     }
     const auto why = n48tune::Reason(gTuneReason);
-    char req[64];
+    char req[128];
     if (!gTuneRequest.any()) snprintf(req, sizeof req, "%s", why == n48tune::Reason::Format ? "setting malformed" : "stock");
-    else snprintf(req, sizeof req, "voltage -%u mV, power -%u %%, clock -%u MHz", gTuneRequest.uvMv, gTuneRequest.pptCut, gTuneRequest.clkCut);
-    snprintf(out, cap, "%s; %s; limits %s (voltage 0..%u mV, power 0..%u %%, clock 0..%u MHz, board %u W)", req,
+    else {
+        smu_tune_words(gTuneRequest, req, sizeof req);
+        if (gTuneMemoryMissed) { const size_t used = strlen(req); snprintf(req + used, sizeof req - used, " (memory clock not reached)"); }
+    }
+    snprintf(out, cap, "%s; %s; limits %s (voltage %d..0 mV, power %d..%d %%, clock %d..%d MHz, memory 0..%u MHz over %u MHz, board %u W)", req,
              !gTuneRequest.any() ? "no tuning" : gTuneInForce ? "IN FORCE" : n48tune::reasonName(why),
-             gTuneLimits.valid ? "found" : gTuneLimitsRead ? "not found" : "not read", n48tune::maxUv(gTuneLimits), n48tune::maxCut(gTuneLimits),
-             n48tune::maxClk(gTuneLimits), gTuneWatts);
+             gTuneLimits.valid ? "found" : gTuneLimitsRead ? "not found" : "not read", -int(n48tune::maxUv(gTuneLimits)), -int(n48tune::maxCut(gTuneLimits)),
+             int(n48tune::maxPptUp(gTuneLimits)), -int(n48tune::maxClk(gTuneLimits)), int(n48tune::maxClkUp(gTuneLimits)), gTuneMemRoom, gTuneMemStock, gTuneWatts);
 }
 bool smu_tune_in_force() { return gTuneInForce; }

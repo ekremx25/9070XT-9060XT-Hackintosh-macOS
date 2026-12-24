@@ -262,7 +262,7 @@ struct PerformanceView: View {
 
 // ---------------- OC ----------------
 // The layout and the idea of this page are those of LACT's OC page (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT);
-// it is written anew for this driver, none of LACT's code is used. Here every setting only goes DOWN from the card's stock values.
+// it is written anew for this driver, none of LACT's code is used. The ranges are the card's own limits and the driver's bounds.
 struct OCView: View {
     @EnvironmentObject var m: Model
     @State private var charts = false
@@ -272,7 +272,7 @@ struct OCView: View {
             VStack(alignment: .leading, spacing: 14) {
                 statistics
                 if !t.known {
-                    Label("The settings need RDNA4 kernel driver 0.1.200 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+                    Label("The settings need RDNA4 kernel driver 0.1.201 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
                 } else {
                     notices(t)
                     powerSection(t)
@@ -290,7 +290,7 @@ struct OCView: View {
         HStack(spacing: 12) {
             Text(powerText(t, m.editTune.pptCut)).monospacedDigit().frame(width: 110, alignment: .leading)
             if t.maxCut > 0 {
-                Slider(value: Binding(get: { Double(100 - m.editTune.pptCut) }, set: { m.editTune.pptCut = 100 - Int($0.rounded()) }), in: Double(100 - t.maxCut)...100)
+                Slider(value: Binding(get: { Double(100 - m.editTune.pptCut) }, set: { m.editTune.pptCut = 100 - Int($0.rounded()) }), in: Double(100 - t.maxCut)...Double(100 + t.pptUp))
                 Button("Default") { m.editTune.pptCut = 0 }.disabled(m.editTune.pptCut == 0)
             } else { Text("not supported by this card").foregroundStyle(.secondary); Spacer() }
         }
@@ -299,7 +299,7 @@ struct OCView: View {
         title("Performance")
         HStack {
             Text("Mode:").frame(width: 110, alignment: .leading)
-            Picker("Mode", selection: Binding(get: { Tune.presets.firstIndex { fitted($0.tune, t) == t.inForce } ?? -1 }, set: { choose($0, t) })) {
+            Picker("Mode", selection: Binding(get: { Tune.presets.firstIndex { isMode($0.tune, t) } ?? -1 }, set: { choose($0, t) })) {
                 ForEach(Tune.presets.indices, id: \.self) { Text(Tune.presets[$0].name).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
         }
@@ -313,19 +313,26 @@ struct OCView: View {
     }
     @ViewBuilder private func clockSection(_ t: TuneState) -> some View {
         title("Clockspeed and Voltage")
-        Text("Too low a voltage breaks the picture, closes a game or freezes the Mac. Every card is different: go down 10 mV at a time.")
+        Text("Warning: values above stock make the card hotter, and they, like too low a voltage, can break the picture, close a game or freeze the Mac. Every card is different: small steps.")
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        setting("Maximum GPU Clock Offset (MHz)", cut: $m.editTune.clkCut, limit: t.maxClk, step: 25)
-        setting("GPU voltage offset (mV)", cut: $m.editTune.uvMv, limit: t.maxUv, step: 5)
+        setting("Maximum GPU Clock Offset (MHz)", value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp, step: 25)
+        setting("Maximum VRAM Clock (MHz)", value: Binding(get: { 2 * (t.memStock + m.editTune.memUp) }, set: { m.editTune.memUp = $0 / 2 - t.memStock }),
+                range: 2 * t.memStock...2 * (t.memStock + t.memRoom), step: 10)
+        if t.memRoom > 0 {
+            Text(t.memoryMissed ? "The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values."
+                                : "The VRAM clock changes at a restart only: the displays hold it while they run.")
+                .font(.callout).foregroundStyle(t.memoryMissed ? Color.orange : Color.secondary)
+        }
+        setting("GPU voltage offset (mV)", value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0, step: 5)
         HStack {
             Button("Reset", role: .destructive) { m.saveTune(Tune()) }.tint(.red).disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
             Text("In force: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Revert") { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
             Button(m.live ? "Apply" : "Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction)
-                .disabled(m.busy || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
+                .disabled(m.busy || !t.allows(m.editTune) || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
         }
-        Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " Nothing here goes above the card's stock values. The memory clock is not offered: the displays need it to stand still at high refresh rates. If the Mac freezes, hold the power button: the next start uses the stock values by itself.")
+        Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -373,24 +380,40 @@ struct OCView: View {
     @ViewBuilder private func stat(_ name: String, _ value: String) -> some View {
         HStack { Text(name); Spacer(minLength: 8); Text(value).bold().monospacedDigit().lineLimit(1).truncationMode(.tail) }.frame(maxWidth: .infinity)
     }
-    /// `cut` is how far BELOW stock; the page shows it as LACT does, as a negative offset.
-    @ViewBuilder private func setting(_ name: String, cut: Binding<Int>, limit: Int, step: Int) -> some View {
+    @ViewBuilder private func setting(_ name: String, value: Binding<Int>, range: ClosedRange<Int>, step: Int) -> some View {
         HStack(spacing: 12) {
             Text(name).frame(width: 230, alignment: .leading)
-            if limit >= step {
-                Slider(value: Binding(get: { -Double(cut.wrappedValue) }, set: { cut.wrappedValue = min(Int((-$0 / Double(step)).rounded()) * step, limit) }), in: -Double(limit)...0)
-                OffsetBox(cut: cut, limit: limit, step: step)
+            if range.upperBound - range.lowerBound >= step {
+                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = snapped($0, range, step) }), in: Double(range.lowerBound)...Double(range.upperBound))
+                NumberBox(value: value, range: range, step: step)
             } else { Text("not supported by this card or driver").foregroundStyle(.secondary); Spacer() }
         }
     }
-    private func fitted(_ p: Tune, _ t: TuneState) -> Tune { Tune(uvMv: min(p.uvMv, t.maxUv), pptCut: min(p.pptCut, t.maxCut)) }
+    /// To the next step counted from stock: 0, or the lower end of a range that starts at stock (the VRAM clock).
+    private func snapped(_ v: Double, _ range: ClosedRange<Int>, _ step: Int) -> Int {
+        let from = range.lowerBound > 0 ? range.lowerBound : 0
+        let n = from + Int(((v - Double(from)) / Double(step)).rounded()) * step
+        return min(max(n, range.lowerBound), range.upperBound)
+    }
+    private func fitted(_ p: Tune, _ t: TuneState) -> Tune {
+        Tune(uvMv: min(p.uvMv, t.maxUv), pptCut: max(min(p.pptCut, t.maxCut), -t.pptUp), clkCut: max(min(p.clkCut, t.maxClk), -t.clkUp))
+    }
+    private func isMode(_ p: Tune, _ t: TuneState) -> Bool {
+        var now = t.inForce
+        if !p.isStock { now.memUp = 0 }
+        return fitted(p, t) == now
+    }
     private func choose(_ i: Int, _ t: TuneState) {
         guard Tune.presets.indices.contains(i) else { return }
-        m.editTune = fitted(Tune.presets[i].tune, t)
+        var next = fitted(Tune.presets[i].tune, t)
+        if !next.isStock { next.memUp = m.editTune.memUp }      // a mode does not touch the VRAM clock, Stock does
+        m.editTune = next
         if m.live { m.saveTune(m.editTune) } else { m.message = Tune.presets[i].note }
     }
-    private func modeNote(_ t: TuneState) -> String { Tune.presets.first { fitted($0.tune, t) == t.inForce }?.note ?? "Your own values: \(t.inForce.text)." }
-    private func powerText(_ t: TuneState, _ cut: Int) -> String { t.watts > 0 ? "\(t.watts * (100 - cut) / 100)/\(t.watts) W" : cut == 0 ? "100 %" : "\(100 - cut) %" }
+    private func modeNote(_ t: TuneState) -> String { Tune.presets.first { isMode($0.tune, t) }?.note ?? "Your own values: \(t.inForce.text)." }
+    private func powerText(_ t: TuneState, _ cut: Int) -> String {
+        t.watts > 0 ? "\(t.watts * (100 - cut) / 100)/\(t.watts * (100 + t.pptUp) / 100) W" : "\(100 - cut) %"
+    }
     private func wattsText(_ w: Int?) -> String {
         guard let w else { return "–" }
         let t = m.tune
@@ -411,16 +434,20 @@ struct OCView: View {
     }
 }
 
-/// The number beside a slider: typed or stepped. "80" and "-80" mean the same, because nothing here goes above stock.
-struct OffsetBox: View {
-    @Binding var cut: Int
-    let limit: Int, step: Int
+/// The number beside a slider: typed or stepped. Where a range ends at stock ("−120 ... 0"), "80" and "-80" mean the same.
+struct NumberBox: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>, step: Int
     var body: some View {
         HStack(spacing: 4) {
-            TextField("", value: Binding(get: { -cut }, set: { cut = min(abs($0), limit) }), format: .number.grouping(.never))
+            TextField("", value: Binding(get: { value }, set: { typed($0) }), format: .number.grouping(.never))
                 .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder).frame(width: 60)
-            Stepper("", value: Binding(get: { -cut }, set: { cut = min(max(-$0, 0), limit) }), in: -limit...0, step: step).labelsHidden()
+            Stepper("", value: Binding(get: { value }, set: { typed($0) }), in: range, step: step).labelsHidden()
         }
+    }
+    private func typed(_ n: Int) {
+        let v = range.upperBound == 0 ? -abs(n) : n
+        value = min(max(v, range.lowerBound), range.upperBound)
     }
 }
 

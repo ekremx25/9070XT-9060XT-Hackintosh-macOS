@@ -160,7 +160,8 @@ final class Model: ObservableObject {
 
     private func tell(_ a: LiveAnswer, what: String) {
         switch a.word {
-        case "applied": message = "\(what): in force now, and saved for every start."
+        case "applied":
+            message = a.detail.contains("memory clock") ? "\(what): in force now, the VRAM clock after a restart." : "\(what): in force now, and saved for every start."
         case "waiting": waiting = (a.number, what); message = "\(what) saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free."
         case "not now": message = "\(what) saved. The card stayed busy: it takes effect after a restart."
         default: message = "\(what) was not applied: \(a.detail)."
@@ -188,9 +189,9 @@ final class Model: ObservableObject {
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     func saveTune(_ t: Tune) {
-        guard tune.known, (0...max(tune.maxUv, 0)).contains(t.uvMv), (0...max(tune.maxCut, 0)).contains(t.pptCut), (0...max(tune.maxClk, 0)).contains(t.clkCut) else { return }
+        guard tune.known, tune.allows(t) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage, power limit and clock" : "OC settings (\(t.text))", now: "tune")
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage, power limit and clocks" : "OC settings (\(t.text))", now: "tune")
     }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {

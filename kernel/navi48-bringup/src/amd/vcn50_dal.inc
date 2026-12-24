@@ -24,7 +24,7 @@ static bool vcn50Identity(){
  if(vcn60Active())return vcn60ReadIdentity();
 // VCN60-END
  const auto t=vcn50Token();
- return t&&gV50Device&&gV50Device==gDpMemoryDev&&gDpMemory.token==t&&gDpMemory.ppsmc&&smu_boot_uclk_floor_mhz()==1258u&&
+ return t&&gV50Device&&gV50Device==gDpMemoryDev&&gDpMemory.token==t&&gDpMemory.ppsmc&&n48thermalmodel::uclkFloor(smu_boot_uclk_floor_mhz())&&
   gDpMemory.phase==n48dpmem::Phase::Held&&gDpMemory.first==n48dpmem::Fault::None&&
   gV50Capability==gDpMemory.capabilityEpoch&&dp_memory_capabilities_current()&&
   __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)==t&&dal_hdmi_owned(t)&&

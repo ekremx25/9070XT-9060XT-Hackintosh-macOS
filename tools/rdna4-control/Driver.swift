@@ -218,40 +218,60 @@ enum BoostMode: Int, CaseIterable, Identifiable {
     var name: String { self == .off ? "Off" : self == .smart ? "Smart" : "Always" }
 }
 
-// ---- undervolt / lower power limit / lower highest clock (kernel n48_tune_pure.h). The kernel checks everything again. ----
+// ---- the OC settings (kernel n48_tune_pure.h). The kernel checks everything again against the card's own limits. ----
 struct Tune: Equatable {
     var uvMv = 0          // mV below stock
-    var pptCut = 0        // % below the card's own power limit
-    var clkCut = 0        // MHz the highest GPU clock is below stock (kernel 0.1.200)
-    var isStock: Bool { uvMv == 0 && pptCut == 0 && clkCut == 0 }
-    var nvramValue: String { clkCut == 0 ? "\(uvMv):\(pptCut)" : "\(uvMv):\(pptCut):\(clkCut)" }
+    var pptCut = 0        // % below the card's own power limit; negative = above it (kernel 0.1.201)
+    var clkCut = 0        // MHz the highest GPU clock is below stock (kernel 0.1.200); negative = above it (0.1.201)
+    var memUp = 0         // MHz the highest memory clock is above stock, in the firmware's units: 1 is 2 MHz of what the page shows (0.1.201, at a start only)
+    var isStock: Bool { self == Tune() }
+    var nvramValue: String {
+        func part(_ cut: Int) -> String { cut < 0 ? "+\(-cut)" : "\(cut)" }
+        var s = "\(uvMv):\(part(pptCut))"
+        if clkCut != 0 || memUp != 0 { s += ":\(part(clkCut))" }
+        if memUp != 0 { s += ":\(memUp)" }
+        return s
+    }
+    static func signed(_ v: Int) -> String { v < 0 ? "−\(-v)" : v > 0 ? "+\(v)" : "0" }
     var text: String {
-        isStock ? "stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "power −\(pptCut) %" : nil, clkCut > 0 ? "clock −\(clkCut) MHz" : nil].compactMap { $0 }.joined(separator: ", ")
+        if isStock { return "stock" }
+        var parts: [String] = []
+        if uvMv != 0 { parts.append("−\(uvMv) mV") }
+        if pptCut != 0 { parts.append("power \(Tune.signed(-pptCut)) %") }
+        if clkCut != 0 { parts.append("clock \(Tune.signed(-clkCut)) MHz") }
+        if memUp != 0 { parts.append("VRAM +\(2 * memUp) MHz") }
+        return parts.joined(separator: ", ")
     }
 
-    init(uvMv: Int = 0, pptCut: Int = 0, clkCut: Int = 0) { self.uvMv = uvMv; self.pptCut = pptCut; self.clkCut = clkCut }
+    init(uvMv: Int = 0, pptCut: Int = 0, clkCut: Int = 0, memUp: Int = 0) { self.uvMv = uvMv; self.pptCut = pptCut; self.clkCut = clkCut; self.memUp = memUp }
     init?(_ s: String) {
-        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
-        guard p.count == 2 || p.count == 3, let a = p[0], let b = p[1], let c = p.count == 3 ? p[2] : 0,
-              (0...999).contains(a), (0...999).contains(b), (0...999).contains(c) else { return nil }
-        uvMv = a; pptCut = b; clkCut = c
+        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { String($0) }
+        guard (2...4).contains(p.count) else { return nil }
+        func cut(_ t: String) -> Int? { t.hasPrefix("+") ? Int(t.dropFirst()).map { -$0 } : Int(t) }
+        guard let a = Int(p[0]), let b = cut(p[1]), let c = p.count > 2 ? cut(p[2]) : 0, let d = p.count > 3 ? Int(p[3]) : 0,
+              (0...999).contains(a), (-999...999).contains(b), (-999...999).contains(c), (0...999).contains(d) else { return nil }
+        uvMv = a; pptCut = b; clkCut = c; memUp = d
     }
     static let presets: [(name: String, tune: Tune, note: String)] = [
-        ("Stock", Tune(), "The card's own voltage, power limit and clock."),
-        ("Mild", Tune(uvMv: 30), "−30 mV. Start here: most cards should run it."),
-        ("Medium", Tune(uvMv: 50, pptCut: 5), "−50 mV, power −5 %. Cooler; test it with your heaviest game for an hour."),
+        ("Stock", Tune(), "The card's own voltage, power limit and clocks."),
         ("Eco", Tune(uvMv: 50, pptCut: 15), "−50 mV, power −15 %. Clearly less power and noise, a few FPS less in heavy games."),
+        ("Medium", Tune(uvMv: 50, pptCut: 5), "−50 mV, power −5 %. Cooler; test it with your heaviest game for an hour."),
+        ("Mild", Tune(uvMv: 30), "−30 mV. Start here: most cards should run it."),
+        ("Turbo", Tune(uvMv: 30, pptCut: -10, clkCut: -100), "−30 mV, power +10 %, clock +100 MHz. More FPS where the power limit holds the card back; hotter and louder."),
     ]
 }
 
-// "Navi48,Tune": "voltage -50 mV, power -10 %, clock -100 MHz; IN FORCE; limits found (voltage 0..120 mV, power 0..30 %, clock 0..500 MHz, board 304 W)"
-// (kernel 0.1.198 and 0.1.199: without the clock and the board)
+// "Navi48,Tune" (0.1.201): "voltage -50 mV, power +10 %, clock +100 MHz, memory +40 MHz; IN FORCE; limits found (voltage -120..0 mV, power -30..10 %,
+// clock -500..300 MHz, memory 0..141 MHz over 1259 MHz, board 304 W)". Older kernels: without the memory, with reductions only ("power 0..30 %").
 struct TuneState: Equatable {
     var known = false            // the kernel driver has the feature (0.1.198 or newer)
     var inForce = Tune()
     var status = ""              // the driver's own words when a request is not in force
     var held = false
-    var maxUv = 0, maxCut = 0, maxClk = 0
+    var maxUv = 0, maxCut = 0, maxClk = 0           // downwards
+    var pptUp = 0, clkUp = 0, memRoom = 0           // upwards (0.1.201)
+    var memStock = 0             // the highest memory clock of the card in the firmware's units, 0 = not known
+    var memoryMissed = false     // the higher memory clock of this start was not reached
     var watts = 0                // the card's own power limit, 0 = not known
     init() {}
     init(_ line: String?) {
@@ -259,15 +279,32 @@ struct TuneState: Equatable {
         known = true
         let parts = line.components(separatedBy: "; ")
         guard parts.count == 3 else { status = line; return }
-        func numbers(_ s: String) -> [Int] { s.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
-        if parts[1] == "IN FORCE" { let n = numbers(parts[0]); if n.count == 2 || n.count == 3 { inForce = Tune(uvMv: n[0], pptCut: n[1], clkCut: n.count == 3 ? n[2] : 0) } }
-        else if parts[1] != "no tuning" || parts[0] == "setting malformed" { status = parts[1] == "no tuning" ? parts[0] : parts[1] }
+        func numbers(_ s: String) -> [Int] {
+            var out: [Int] = [], sign = 1, value: Int? = nil
+            for ch in s {
+                if let d = ch.wholeNumberValue, ch.isASCII { value = (value ?? 0) * 10 + d; continue }
+                if let v = value { out.append(sign * v); value = nil }
+                sign = ch == "-" ? -1 : 1
+            }
+            if let v = value { out.append(sign * v) }
+            return out
+        }
+        if parts[1] == "IN FORCE" {
+            let n = numbers(parts[0])
+            if n.count >= 2 { inForce = Tune(uvMv: -n[0], pptCut: -n[1], clkCut: n.count > 2 ? -n[2] : 0, memUp: n.count > 3 ? n[3] : 0) }
+            memoryMissed = parts[0].contains("not reached")
+        } else if parts[1] != "no tuning" || parts[0] == "setting malformed" { status = parts[1] == "no tuning" ? parts[0] : parts[1] }
         held = parts[1].hasPrefix("held")
         let l = numbers(parts[2])
         if l.count == 4 || l.count == 7 { maxUv = l[1]; maxCut = l[3] }
         if l.count == 7 { maxClk = l[5]; watts = l[6] }
+        if l.count == 10 { maxUv = -l[0]; maxCut = -l[2]; pptUp = l[3]; maxClk = -l[4]; clkUp = l[5]; memRoom = l[7]; memStock = l[8]; watts = l[9] }
         // The driver reads the card's limits only when a fan or tuning setting is saved: offer its own floor, it checks the value at the next start.
         if parts[2].hasPrefix("limits not read") { maxUv = 120; maxCut = 30 }
+    }
+    /// Inside what this card and this driver allow.
+    func allows(_ t: Tune) -> Bool {
+        (0...max(maxUv, 0)).contains(t.uvMv) && (-max(pptUp, 0)...max(maxCut, 0)).contains(t.pptCut) && (-max(clkUp, 0)...max(maxClk, 0)).contains(t.clkCut) && (0...max(memRoom, 0)).contains(t.memUp)
     }
 }
 

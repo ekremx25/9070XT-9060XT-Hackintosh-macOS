@@ -257,7 +257,7 @@ uint32_t smu_boot_uclk_floor_mhz()
 bool smu_boot_uclk_receipt(const DeviceContext&dev,n48dpmem::BootFloor*out){
     if(!out||!smu_boot_uclk_floor_mhz())return false;
     const auto receipt=gBootUclkReceipt;
-    if(!receipt.epoch||!receipt.serial||!receipt.completedUs||receipt.mhz!=1258u||
+    if(!receipt.epoch||!receipt.serial||!receipt.completedUs||!n48thermalmodel::uclkFloor(receipt.mhz)||
        receipt.generation!=__atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)||
        !smu_boot_dpm_current(dev,receipt.epoch))return false;
     *out=receipt;return smu_boot_dpm_current(dev,receipt.epoch);
@@ -299,6 +299,7 @@ static void smu_boot_uclk_floor(const DeviceContext &dev, uint32_t msg, uint32_t
     else if (r == SMUResp::OK && us < 1000000ull && smu_704_legacy_guard(dev) &&
              smu_boot_dpm_current(dev,expectedEpoch) &&
              __atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)==expectedGeneration) {
+        n48thermalmodel::uclkTableTop(mhz);      // 0.1.201: a start with a raised memory clock holds that level
         gBootUclkReceipt={expectedEpoch,expectedGeneration,smu_traffic_serial(),probe_now_us(),mhz};
         __atomic_store_n(&gBootUclkFloorMhz, mhz, __ATOMIC_RELEASE);
         n48dm::observe_floor({reinterpret_cast<uintptr_t>(&dev),gBootUclkReceipt.generation},gBootUclkReceipt.epoch,gBootUclkReceipt.serial);
@@ -306,7 +307,7 @@ static void smu_boot_uclk_floor(const DeviceContext &dev, uint32_t msg, uint32_t
     }
     SMU_LOG("BOOT-UCLK-FLOOR msg=0x1b param=0x%x resp=0x%x us=%llu held=%u; %s",
             param, r, us, (unsigned)published,
-            !r ? "unanswered: mailbox latched, no retry" : published ? "UCLK floor at table maximum" :
+            !r ? "unanswered: mailbox latched, no retry" : published ? (n48thermalmodel::uclkRaised() ? "UCLK floor at table maximum (memory clock raised for this start)" : "UCLK floor at table maximum") :
             r == SMUResp::OK ? "ACK unusable: deadline, capability epoch or lifecycle changed" : "rejected");
 }
 

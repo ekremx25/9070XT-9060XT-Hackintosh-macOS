@@ -112,7 +112,7 @@ static kern_return_t smu_704_setup_fixed_memory(const DeviceContext&dev,uint32_t
     if(!smu_boot_dpm_copy(dev,&tables) || !valid_boot_tables(tables) ||
        !smu_boot_uclk_receipt(dev,&floor) || floor.epoch!=tables.epoch ||
        floor.generation!=generation || floor.mhz!=tables.u.mhz[tables.u.count-1] ||
-       floor.mhz!=1258u || floor.serial<=tables.serial || floor.serial>smu_traffic_serial() ||
+       !n48thermalmodel::uclkFloor(floor.mhz) || floor.serial<=tables.serial || floor.serial>smu_traffic_serial() ||
        floor.completedUs<tables.capturedUs || floor.completedUs>start ||
        !generation || generation==UINT64_MAX || start>UINT64_MAX-1000000u ||
        !dev.ip.isVersion(IPBlock::GC,12,0,1) || !dev.rmmio ||

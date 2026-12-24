@@ -39,7 +39,7 @@ inline Clocks clocks(const uint8_t*p,uint32_t channels){
 }
 inline bool memoryReady(const Clocks&c){
     using namespace n48thermalmodel;
-    return c.channels==Channels && c.uclkMHz>=UclkMinMHz && c.uclkMHz<=UclkMaxMHz+1u &&
+    return c.channels==Channels && uclkMeasured(c.uclkMHz) &&
         c.fclkMHz>=FclkMinMHz && c.fclkMHz<=FclkMaxMHz+1u && c.socMHz>=SocMinMHz &&
         c.socMHz<=SocMaxMHz+1u && c.dcfMHz>=DcfMinMHz && c.dcfMHz<=DcfMaxMHz+1u;
 }

@@ -29,7 +29,7 @@ inline Fault qualify(const n48dpmem::BootTables&t,const n48dpmem::BootFloor&b,
   return Fault::Capabilities;
  if(thermal.owner.epoch!=t.epoch||thermal.owner.firmware!=t.firmware||thermal.owner.driverIf!=t.driverIf||
     b.epoch!=t.epoch||b.generation!=thermal.owner.generation||
-    b.mhz!=n48thermalmodel::UclkMinMHz||b.mhz!=t.u.mhz[t.u.count-1]||
+    !n48thermalmodel::uclkFloor(b.mhz)||b.mhz!=t.u.mhz[t.u.count-1]||
     !b.serial||b.serial<=t.serial||b.serial>=thermal.serial||
     !b.completedUs||b.completedUs<t.capturedUs||b.completedUs>=thermal.firstUs)
   return Fault::BootReceipt;

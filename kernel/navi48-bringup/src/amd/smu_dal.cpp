@@ -1239,7 +1239,7 @@ static bool dp_memory_step(DeviceContext&dev,uint32_t token,n48dpmem::State*out,
 // It may update the traffic receipt only for a complete acknowledged export.
 bool dal_dp_thermal_owned(const DeviceContext&dev,uint32_t token){
  return token && gDpMemoryDev==&dev && gDpMemory.token==token && gDpMemory.ppsmc &&
-  gDpMemory.capabilityEpoch && smu_boot_uclk_floor_mhz()==1258u &&
+  gDpMemory.capabilityEpoch && n48thermalmodel::uclkFloor(smu_boot_uclk_floor_mhz()) &&
   __atomic_load_n(&gDpClockOperation,__ATOMIC_ACQUIRE)==kDpClockWriter &&
   __atomic_load_n(&gDpClockSendingToken,__ATOMIC_ACQUIRE)==token &&
   __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)==token && dal_hdmi_owned(token) &&
@@ -1254,7 +1254,7 @@ uint32_t dal_dp_thermal_owned_why(const DeviceContext&dev,uint32_t token){
  if(gDpMemory.token!=token)return 3;
  if(!gDpMemory.ppsmc)return 4;
  if(!gDpMemory.capabilityEpoch)return 5;
- if(smu_boot_uclk_floor_mhz()!=1258u)return 6;
+ if(!n48thermalmodel::uclkFloor(smu_boot_uclk_floor_mhz()))return 6;
  if(__atomic_load_n(&gDpClockOperation,__ATOMIC_ACQUIRE)!=kDpClockWriter)return 7;
  if(__atomic_load_n(&gDpClockSendingToken,__ATOMIC_ACQUIRE)!=token)return 8;
  if(__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)!=token)return 9;

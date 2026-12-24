@@ -92,7 +92,7 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
     const uint64_t start = probe_now_us(), offset = dev.vramBase + kSMUDriverTableVRAMOffset, end = start + 4 * SmuTuneLiveIO::kAnswerUs;
     const auto fan = n48fan::locateLimits(probe.samples[0].raw, probe.samples[0].changedEnd);
     const auto lim = n48tune::limits(fan, probe.samples[0].raw);
-    gFanLimits = fan; gTuneLimits = lim; gTuneLimitsRead = true; gTuneWatts = n48tune::boardWatts(fan, probe.samples[0].raw, probe.samples[0].changedEnd);
+    gFanLimits = fan; smu_tune_read_limits(fan, probe);
     N48LogQuiet quiet;      // as the temperature reading: a verbose console must not stretch the hold
     if (token) {
         n48dpmem::BootTables tables{};
@@ -109,12 +109,15 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
 // mailbox was busy and the caller should come back; *text = one line for the registry and the log.
 bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket &ticket, bool tune, bool fan, bool last, char *text, size_t cap) {
     using namespace n48tunelive;
-    Want w; const bool before = gTuneInForce;
+    Want w; const bool before = gTuneInForce; bool memoryLater = false;
     if (tune) {
-        char t[16] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
+        char t[24] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
         const auto why = tl ? n48tune::parse(t, tl, w.request) : n48tune::Reason::NoRequest;
         if (why != n48tune::Reason::None && why != n48tune::Reason::NoRequest) { snprintf(text, cap, "refused: undervolt: %s", n48tune::reasonName(why)); return false; }
         w.tune = true;
+        const uint32_t now = gTuneInForce ? gTuneRequest.memUp : 0u;      // the memory clock of this session stays; a new one is for the next start
+        memoryLater = w.request.memUp != now;
+        w.request.memUp = now;
     }
     if (fan) {
         char c[64] = {}; const size_t cl = navi48_nvram_text("navi48-fan-curve", c, sizeof c - 1);
@@ -146,8 +149,9 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
     snprintf(text, cap, "%s: %s%s%s%s", ok ? "applied" : r.outcome == Outcome::Busy ? "not now" : r.outcome == Outcome::Rejected ? "rejected" : r.outcome == Outcome::Refused ? "refused" : "failed",
              w.tune ? "undervolt" : "", w.tune && w.fan ? " and " : "", w.fan ? "fan curve" : "", ok ? r.outcome == Outcome::Same ? " (already in force)" : " (read back)" : "");
     if (!ok) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, ": %s", whyName(r.why)); }
-    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x; asked: voltage -%u mV, power -%u %%, clock -%u MHz", text, r.mask, r.messages, r.uploads, r.response,
-            w.tune ? w.request.uvMv : gTuneRequest.uvMv, w.tune ? w.request.pptCut : gTuneRequest.pptCut, w.tune ? w.request.clkCut : gTuneRequest.clkCut);
+    if (ok && memoryLater) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, "; the memory clock changes at the next start"); }
+    char words[96]; smu_tune_words(w.tune ? w.request : gTuneRequest, words, sizeof words);
+    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x; asked: %s", text, r.mask, r.messages, r.uploads, r.response, words);
     if (r.outcome == Outcome::Unconfirmed && r.after[n48fan::OdMaxOp])      // which bytes the firmware shows differently
         for (uint32_t i = 4, n = 0; i < n48fan::OdBytes && n < 12; ++i)
             if (!n48fan::dynamicField(i) && r.after[i] != r.payload[i]) { ++n; SMU_LOG("tune live: byte %u: was %#x, sent %#x, reads %#x", i, r.before[i], r.payload[i], r.after[i]); }

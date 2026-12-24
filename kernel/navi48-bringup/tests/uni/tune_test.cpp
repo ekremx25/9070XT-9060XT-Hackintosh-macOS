@@ -3,6 +3,7 @@
 //   tests/run_tests.sh --only tune_test
 #include "../../src/amd/n48_fan_apply.h"
 #include "../../src/amd/n48_tune_pure.h"
+#include "../../src/amd/smu_dp_model_limits.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -57,12 +58,14 @@ int main() {
     CHECK(text("0:0", r) == Reason::NoRequest && !r.any(), "0:0 = stock");
     CHECK(text("0:15", r) == Reason::None && r.uvMv == 0 && r.pptCut == 15, "power only");
     { const char s[] = "50:10"; CHECK(parse(s, sizeof s, r) == Reason::None && r.uvMv == 50, "trailing NUL"); }
-    for (const char *bad : {"", "50", ":", "50:", ":10", "-50:10", "50:-10", "+50:10", "50 :10", "50:10 ", "50:10:", "50:10:1:1", "50:10:0500", "50:10:-1", "50:10:x", "50:10:100 ", "::", "50::100", "0050:10", "50.5:10", "x", "50;10"})
+    for (const char *bad : {"", "50", ":", "50:", ":10", "-50:10", "50:-10", "50 :10", "50:10 ", "50:10:", "50:10:1:", "50:10:1:1:1", "+50:10", "50:+", "50:+:1", "50:++1", "50:10:1:+1", "50:10:1:-1", "50:10:1:0040", "50:10:0500", "50:10:-1", "50:10:x", "50:10:100 ", "::", "50::100", "0050:10", "50.5:10", "x", "50;10"})
         CHECK(text(bad, r) == Reason::Format && !r.any(), "malformed: no request");
     CHECK(parse(nullptr, 5, r) == Reason::Format, "null");
     CHECK(text("50:10:100", r) == Reason::None && r.uvMv == 50 && r.pptCut == 10 && r.clkCut == 100, "the three-part form");
     CHECK(text("0:0:275", r) == Reason::None && r.clkCut == 275 && !r.uvMv && text("0:0:0", r) == Reason::NoRequest && !r.any(), "clock only / all stock");
     CHECK(text("50:10", r) == Reason::None && r.clkCut == 0, "the two-part form asks for no clock change");
+    CHECK(text("30:+10:+100:40", r) == Reason::None && r.uvMv == 30 && r.pptCut == -10 && r.clkCut == -100 && r.memUp == 40, "above stock: power, clock and memory");
+    CHECK(text("0:+10", r) == Reason::None && r.pptCut == -10 && text("0:0:0:20", r) == Reason::None && r.memUp == 20 && r.any() && text("0:+0:+0:0", r) == Reason::NoRequest, "one of them alone; +0 is stock");
     { const char s[] = "50:10:100"; CHECK(parse(s, sizeof s, r) == Reason::None && r.clkCut == 100, "trailing NUL"); }
 
     // --- the board's own limits (the real RX 9070 XT table) ---
@@ -70,7 +73,10 @@ int main() {
     const Limits L = limits(fl, n48zero::KnownCombo);
     CHECK(L.valid && L.volt && L.ppt && L.voltMin == -200 && L.voltMax == 0 && L.pptMin == -30 && L.pptMax == 10, "9070 XT: -200..0 mV, -30..+10 %");
     CHECK(maxUv(L) == 120 && maxCut(L) == 30, "this driver: at most 120 mV and 30 % lower");
-    CHECK(L.clk && L.clkMin == -500 && L.clkMax == 1000 && maxClk(L) == 500, "9070 XT: the highest clock -500..+1000 MHz, here only lower");
+    CHECK(L.clk && L.clkMin == -500 && L.clkMax == 1000 && maxClk(L) == 500, "9070 XT: the highest clock -500..+1000 MHz");
+    CHECK(maxPptUp(L) == 10 && maxClkUp(L) == 300, "above stock: the board's +10 %, this driver's +300 MHz");
+    CHECK(L.mem && L.memMax == 1500 && memStock(n48zero::KnownOd) == 1259 && maxMemUp(L, n48zero::KnownOd) == 141, "memory: 1259 MHz, the board allows 1500, this driver 1400");
+    { uint8_t o[f::OdBytes]; std::memcpy(o, n48zero::KnownOd, sizeof o); put16(o + OdMemMax, 1500); CHECK(memStock(o) == 0 && maxMemUp(L, o) == 0, "a memory clock this driver does not know"); f::Limits a = fl; a.mask &= ~(1u << BitMem); CHECK(!limits(a, n48zero::KnownCombo).mem, "a board without the memory feature"); }
     { f::Limits a = fl; a.mask &= ~(1u << BitClk); CHECK(!limits(a, n48zero::KnownCombo).clk && maxClk(limits(a, n48zero::KnownCombo)) == 0, "a board without the clock feature"); }
     CHECK(boardWatts(fl, n48zero::KnownCombo, n48zero::ComboBytes) == 304, "its power limit: 304 W");
     CHECK(boardWatts(f::Limits{}, n48zero::KnownCombo, n48zero::ComboBytes) == 0 && boardWatts(fl, nullptr, n48zero::ComboBytes) == 0 && boardWatts(fl, n48zero::KnownCombo, fl.offset + 840) == 0, "no limits, no table, a short table: no watts");
@@ -85,22 +91,23 @@ int main() {
 
     // --- validation ---
     const uint8_t *od = n48zero::KnownOd;
-    auto v = [&](uint32_t mv, uint32_t cut, const Limits &l, const uint8_t *o) { Request q; q.uvMv = mv; q.pptCut = cut; return validate(q, l, o); };
+    auto v = [&](uint32_t mv, uint32_t cut, const Limits &l, const uint8_t *o) { Request q; q.uvMv = mv; q.pptCut = int(cut); return validate(q, l, o); };
     CHECK(v(0, 0, L, od) == Reason::NoRequest && v(50, 10, L, od) == Reason::None && v(120, 30, L, od) == Reason::None, "inside");
     CHECK(v(121, 0, L, od) == Reason::Range && v(0, 31, L, od) == Reason::Range && v(999, 0, L, od) == Reason::Range, "outside");
     CHECK(v(50, 0, Limits{}, od) == Reason::Limits && v(50, 0, L, nullptr) == Reason::Od, "no limits / no table");
     { uint8_t o[f::OdBytes]; std::memcpy(o, od, sizeof o); put16(o + OdVolt + 4, -10); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned voltage"); std::memcpy(o, od, sizeof o); put16(o + OdPpt, 5); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned power"); std::memcpy(o, od, sizeof o); put16(o + OdClk, 50); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned clock"); }
-    { Request q; q.clkCut = 500; CHECK(validate(q, L, od) == Reason::None, "clock inside"); q.clkCut = 501; CHECK(validate(q, L, od) == Reason::Range, "clock outside"); Limits a = L; a.clk = false; q.clkCut = 50; CHECK(validate(q, a, od) == Reason::Unsupported, "clock not offered"); }
+    { Request q; q.clkCut = 500; CHECK(validate(q, L, od) == Reason::None, "clock inside"); q.clkCut = 501; CHECK(validate(q, L, od) == Reason::Range, "clock outside"); q.clkCut = -300; CHECK(validate(q, L, od) == Reason::None, "clock up"); q.clkCut = -301; CHECK(validate(q, L, od) == Reason::Range, "clock too far up"); q.clkCut = 0; q.pptCut = -10; CHECK(validate(q, L, od) == Reason::None, "power up"); q.pptCut = -11; CHECK(validate(q, L, od) == Reason::Range, "power above the board's limit"); q.pptCut = 0; q.memUp = 141; CHECK(validate(q, L, od) == Reason::None, "memory up"); q.memUp = 142; CHECK(validate(q, L, od) == Reason::Range, "memory too far up"); { Limits b = L; b.mem = false; q.memUp = 10; CHECK(validate(q, b, od) == Reason::Unsupported, "memory not offered (RX 9060 XT)"); } q.memUp = 0; Limits a = L; a.clk = false; q.clkCut = 50; CHECK(validate(q, a, od) == Reason::Unsupported, "clock not offered"); }
 
     // --- the payload: only the asked fields and their bits, never above stock ---
     for (uint32_t mv = 0; mv <= kMaxUvMv; mv += 5) for (uint32_t cut = 0; cut <= kMaxPptCut; cut += 5) {
-        Request q; q.uvMv = mv; q.pptCut = cut; uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p);
+        Request q; q.uvMv = mv; q.pptCut = int(cut); uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p);
         bool rest = true; for (uint32_t i = 4; i < f::OdBytes; ++i) if (!(i >= OdVolt && i < OdVolt + 12) && i != OdPpt && i != OdPpt + 1 && p[i] != od[i]) rest = false;
         bool zones = true; for (uint32_t i = 0; i < Zones; ++i) if (s16(p + OdVolt + 2 * i) != -int(mv)) zones = false;
-        CHECK(rest && zones && s16(p + OdPpt) == -int(cut) && onlyLower(p) && f::u32(p) == ((mv ? 1u : 0u) | (cut ? 8u : 0u)), "payload");
+        CHECK(rest && zones && s16(p + OdPpt) == -int(cut) && bounded(p) && f::u32(p) == ((mv ? 1u : 0u) | (cut ? 8u : 0u)), "payload");
     }
-    { uint8_t p[f::OdBytes]; std::memcpy(p, od, sizeof p); put16(p + OdVolt + 10, 1); CHECK(!onlyLower(p), "a raised zone is caught"); std::memcpy(p, od, sizeof p); put16(p + OdPpt, 1); CHECK(!onlyLower(p), "a raised power limit is caught"); std::memcpy(p, od, sizeof p); put16(p + OdClk, 25); CHECK(!onlyLower(p), "a raised clock is caught"); put16(p + OdClk, -501); CHECK(!onlyLower(p), "a clock below the floor is caught"); }
+    { uint8_t p[f::OdBytes]; std::memcpy(p, od, sizeof p); put16(p + OdVolt + 10, 1); CHECK(!bounded(p), "a raised zone is caught"); std::memcpy(p, od, sizeof p); put16(p + OdPpt, 16); CHECK(!bounded(p), "a power limit above the bound is caught"); std::memcpy(p, od, sizeof p); put16(p + OdClk, 301); CHECK(!bounded(p), "a clock above the bound is caught"); put16(p + OdClk, 0); p[1] = 2; put16(p + OdMemMax, 1401); CHECK(!bounded(p), "a memory clock above the bound is caught"); p[1] = 0; CHECK(bounded(p), "a memory clock that is not sent is not judged"); put16(p + OdClk, -501); CHECK(!bounded(p), "a clock below the floor is caught"); }
     { Request q; q.clkCut = 275; uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p); CHECK(f::u32(p) == 1u << BitClk && s16(p + OdClk) == -275 && s16(p + OdVolt) == 0 && s16(p + OdPpt) == 0, "the clock alone: its bit and its field"); }
+    { Request q; q.uvMv = 30; q.pptCut = -10; q.clkCut = -100; q.memUp = 41; uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p); CHECK(f::u32(p) == 0x309u && s16(p + OdVolt) == -30 && s16(p + OdPpt) == 10 && s16(p + OdClk) == 100 && f::u16(p + OdMemMax) == 1300 && f::u16(p + 28) == f::u16(od + 28) && bounded(p), "above stock: four bits, four fields, the lowest memory clock stays"); }
 
     // --- the protocol: with a fan curve in the same single upload ---
     auto run = [&](Card &c, bool fan, n48zero::Report &z) {
@@ -114,6 +121,16 @@ int main() {
     { Card c; c.answer = 0xfe; n48zero::Report z; CHECK(run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "refused by the firmware: not in force, not repeated"); }
     { Card c; c.ignore = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "accepted but not in the readback: a fault, not in force"); }
     { Card c; c.touchesOther = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z), "another field moved: a fault, not in force"); }
+
+    // --- the clock the displays are held on (smu_dp_model_limits.h) ---
+    { using namespace n48thermalmodel;
+      uclkStock(); CHECK(uclkFloor(1258) && !uclkFloor(1300) && uclkMeasured(1258) && uclkMeasured(1259) && !uclkMeasured(1260) && !uclkMeasured(1257) && !uclkRaised(), "stock: exactly as before");
+      uclkTableTop(1300); CHECK(uclkFloor(1258) && !uclkFloor(1300), "a level table that shows another clock without a raise: refused as before");
+      uclkRaise(1259); CHECK(!uclkRaised(), "the stock value is no raise");
+      uclkRaise(1300); uclkTableTop(1300); CHECK(uclkFloor(1300) && !uclkFloor(1258) && uclkMeasured(1300) && uclkMeasured(1299) && uclkMeasured(1301) && uclkMeasured(1294) && !uclkMeasured(1293) && !uclkMeasured(1302) && !uclkMeasured(1258), "raised, the table shows it");
+      uclkRaise(1300); uclkTableTop(1258); CHECK(uclkFloor(1258) && uclkMeasured(1300) && !uclkMeasured(1258), "raised, the table keeps 1258: the card must run at the raised level");
+      uclkRaise(1300); uclkTableTop(1400); CHECK(uclkFloor(1258) && !uclkFloor(1400), "a table entry above the request is not taken");
+      uclkStock(); CHECK(uclkFloor(1258) && uclkMeasured(1258), "the next start"); }
 
     // --- the run marker ---
     CHECK(decide(false, "1", 1) == Start::None, "no request: the marker is not looked at");

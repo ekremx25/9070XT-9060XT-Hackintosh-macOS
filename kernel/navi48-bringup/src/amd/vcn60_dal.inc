@@ -31,7 +31,7 @@ bool vcn60Identity(n48vcn60::Failure&f){
 #define C60(c,id,raw) if(!n48vcn60::check((c),id,uint32_t(raw),f))return false
  C60(t,Token,t);C60(gV50Device&&gV50Device==gDpMemoryDev,Device,gV50Device==gDpMemoryDev);
  C60(gDpMemory.token==t,MemoryToken,gDpMemory.token);C60(gDpMemory.ppsmc,Ppsmc,gDpMemory.ppsmc);
- C60(smu_boot_uclk_floor_mhz()==1258u,Uclk,smu_boot_uclk_floor_mhz());
+ C60(n48thermalmodel::uclkFloor(smu_boot_uclk_floor_mhz()),Uclk,smu_boot_uclk_floor_mhz());
  C60(gDpMemory.phase==n48dpmem::Phase::Held,MemoryPhase,gDpMemory.phase);
  C60(gDpMemory.first==n48dpmem::Fault::None,MemoryFault,gDpMemory.first);
  C60(gV50Capability==gDpMemory.capabilityEpoch,Capability,gDpMemory.capabilityEpoch);
