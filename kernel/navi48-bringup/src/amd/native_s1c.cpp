@@ -168,6 +168,7 @@ struct Session {
     volatile UInt32 uqStalling;          // CAS: one thread runs uq_stall
     uint64_t uqCheckNs;                  // (C5 / K3) when the pipe was last looked at on this queue's behalf (atomics); the stall check counts from max(progress, check)
     uint64_t uqBusyStartNs;              // (busy boost) when this queue last went from idle to busy; 0 once that period has been counted (atomics)
+    bool     boostLight;                 // 0.1.195: a program that only draws windows / pages / video (n48boost::light_app); written once with `app`
     n48dp_gate dpPause; // session lock -> gCliLock; no hardware traffic
     IOService *dpProvider; // retained on negotiated attach; never released while scan ownership is unresolved
     struct {uint32_t state,lease;uint64_t startUs,endUs;} dpAbort; // 0 fresh,1 cancelling,2 resumed; sticky
@@ -4014,11 +4015,12 @@ bool n1c_app_allowed(const char *comm, bool *struckOut) {
 }
 // Mark the session the client was just opened with as an APP. Called by create() right after n1c_open, before the client is returned (so no selector can have run). A stale reference
 // or a disabled role is refused; the client then closes the session again. 0.0.641: `key` = the opener's executable-name key (for the strike count).
-IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key) {
+IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key, bool boostLight) {
     if (!apps_on()) return kIOReturnNotPermitted;
     Session *s = sess_lock(ref, false);
     if (s == nullptr) return kIOReturnNotReady;
     s->appKey = key;
+    s->boostLight = boostLight;
     __atomic_store_n(&s->app, true, __ATOMIC_RELEASE);
     sess_unlock(s);
     return kIOReturnSuccess;

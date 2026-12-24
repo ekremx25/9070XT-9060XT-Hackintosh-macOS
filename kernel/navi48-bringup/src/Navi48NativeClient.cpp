@@ -24,6 +24,7 @@
 #include <sys/kauth.h>        // kauth_cred_get / kauth_cred_getuid: the opening thread's credential
 #include <kern/task.h>         // current_task (selector 21: only a thread of the owning task may import)
 #include <sys/proc.h>          // (G4) proc_name / proc_selfpid - the opener's executable name for the APP allow-list
+#include "amd/n48_boost_pure.h"
 #include "amd/native_g4_pure.h"   // kLogPerSec, ws_already_open (g2) via g4
 #include "amd/native_appident.h"        // 0.1.165: which program the opener is, beyond its name
 #include "amd/native_appident_pure.h"
@@ -56,7 +57,7 @@ IOReturn IOAccelNavi48NativeClient::create(Navi48Bringup *owner, IOService *atta
 	uc->sessSlot = ref.slot; uc->sessId = ref.id;
 	// (G4) an APP session is marked before the client is returned (no selector can have run yet); if the mark is refused the session is closed again.
 	if (uc->appSession) {
-		const IOReturn mrc = amdgpu::n1c_mark_app(ref, uc->appKey);
+		const IOReturn mrc = amdgpu::n1c_mark_app(ref, uc->appKey, uc->appLight);
 		if (mrc != kIOReturnSuccess) { amdgpu::n1c_close(ref, "app mark refused"); uc->release(); return mrc; }
 	}
 	uc->opened = true;
@@ -104,6 +105,7 @@ bool IOAccelNavi48NativeClient::initWithTask(task_t owningTask, void *securityID
 			if (gVtBuiltinLogged < 4u && OSIncrementAtomic((volatile SInt32 *)&gVtBuiltinLogged) < 4) NCLOG("app open: \"%s\" admitted by the built-in video service list (0.1.72)", comm);
 		}
 		appKey = n48a_comm_key(comm);
+		appLight = n48boost::light_app(comm);   // 0.1.195: only read with navi48-boost=3
 		// 0.1.165: the name is listed; is this the program the list means? (amd/native_appident_pure.h. Not armed: kUnarmed, the name decides as in
 		// 0.1.164 and the session is checked once when the table is armed.) An application opens for ITSELF: a client made for another task is
 		// refused, so that "the calling process" below and in externalMethod is always the one that was checked. A refusal is no strike.

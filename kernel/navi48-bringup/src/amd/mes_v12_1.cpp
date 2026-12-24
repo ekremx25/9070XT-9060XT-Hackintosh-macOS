@@ -1906,7 +1906,11 @@ static volatile uint32_t gBoostOn = 0, gBoostLock = 0;
 static n48boost::State gBoost {};
 static uint64_t gBoostNotes = 0, gBoostArmed = 0, gBoostSkips = 0;
 static inline uint64_t boost_now_ns() { uint64_t t = 0, ns = 0; clock_get_uptime(&t); absolutetime_to_nanoseconds(t, &ns); return ns; }
-void idle_boost_set(bool on) { __atomic_store_n(&gBoostOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
+static volatile uint32_t gBoostSmart = 0;      // 0.1.195 (navi48-boost=3)
+static uint64_t gBoostLight = 0;
+void idle_boost_set(bool on, bool smart) { __atomic_store_n(&gBoostSmart, on && smart ? 1u : 0u, __ATOMIC_RELEASE); __atomic_store_n(&gBoostOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
+bool idle_boost_smart() { return __atomic_load_n(&gBoostSmart, __ATOMIC_ACQUIRE) != 0u; }
+void idle_boost_light() { (void)__atomic_add_fetch(&gBoostLight, 1ull, __ATOMIC_RELAXED); }
 bool idle_boost_on() { return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u; }
 void idle_boost_note(uint64_t startNs, uint64_t nowNs)
 {
@@ -1915,7 +1919,7 @@ void idle_boost_note(uint64_t startNs, uint64_t nowNs)
     if (!__atomic_compare_exchange_n(&gBoostLock, &expect, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
     n48boost::State st = gBoost;
     st.untilNs = __atomic_load_n(&gBoost.untilNs, __ATOMIC_RELAXED);
-    const bool armed = n48boost::note(st, startNs, nowNs);
+    const bool armed = n48boost::note(st, startNs, nowNs, idle_boost_smart() ? n48boost::kSmartHoldNs : n48boost::kHoldNs);
     gBoost.winStartNs = st.winStartNs; gBoost.busyNs = st.busyNs;
     if (armed) { __atomic_store_n(&gBoost.untilNs, st.untilNs, __ATOMIC_RELEASE); gBoostArmed++; }
     gBoostNotes++;
@@ -2046,6 +2050,8 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
             MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s | 0.1.132 WindowServer waiting: poked anyway %llu (tick) + %llu (kick) (%s)",
                     (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "",
                     (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) ? "ON" : "OFF: NVRAM navi48-wspoke=2");
+        if (idle_boost_smart())
+            MES_LOG("smart boost: %llu busy periods of window / page / video programs left out", (unsigned long long)__atomic_load_n(&gBoostLight, __ATOMIC_RELAXED));
         for (uint32_t i = 0; i < (uint32_t)n48idlex::St::Count; i++) gPokeSeen[i] = 0;      // every number but the totals is per interval
         gPokeSentMark = gPokeSent; gPokeCpf80Sent = 0; gCpf80EndIdle = gCpf80EndWork = gCpf80EndStuck = 0; gCpf80RunMsMax = 0; gIdleRunMsMax = 0;
     }

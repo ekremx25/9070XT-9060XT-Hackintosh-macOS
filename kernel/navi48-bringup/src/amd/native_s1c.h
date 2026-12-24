@@ -248,7 +248,7 @@ uint32_t n1c_app_allow_preload(const uint64_t *keys, uint32_t n);
 bool n1c_app_allowed(const char *comm, bool *struckOut);   // *struckOut = listed but out of strikes (3 recoveries blamed on that name this boot)
 // Mark the session `ref` (just returned by n1c_open) as an APP session: it then refuses ReadRegs and the scanout / mode / DAL calls by itself. NotPermitted when the role is disabled.
 // `key` = the opener's executable-name key (the strike count's key).
-IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key);
+IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key, bool boostLight);
 bool n1c_ws_is_open();
 bool n1c_ws_active();                          // true while a WindowServer session is open and has not entered close teardown
 bool n1c_ws_ever_opened();                     // roadmap-4k160: a WindowServer native session was opened at least once this boot                          // 0.0.641: a WindowServer session is open (apps ON: the open policy's alreadyOpen input)

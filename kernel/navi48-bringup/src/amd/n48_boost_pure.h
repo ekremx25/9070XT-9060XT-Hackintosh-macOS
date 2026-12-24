@@ -26,18 +26,21 @@ constexpr uint64_t kBusyNs      = 12000000ull;    // 12 ms of it (12 %) arms the
 constexpr uint64_t kHoldNs      = 250000000ull;   // the pokes are skipped for 250 ms from the last arming
 constexpr uint64_t kSampleCapNs = 50000000ull;    // one busy period counts for at most 50 ms (a hung or forgotten queue cannot hold the boost)
 
+constexpr uint64_t kSmartHoldNs = 1000000000ull;  // 0.1.195, the smart mode: 1 s. Only heavy applications arm it, and their own CPU work between two bursts
+                                                  // is often longer than 250 ms (Geekbench 7, 24 Dec 2026: ~2000 pokes in every 5000 ticks of a run with the boost on)
+
 struct State { uint64_t winStartNs, busyNs, untilNs; };
 
 // One finished busy period of an application queue: it became busy at startNs and was seen idle again at nowNs.
 // Returns true when this period armed (or re-armed) the boost.
-constexpr bool note(State &s, uint64_t startNs, uint64_t nowNs) {
+constexpr bool note(State &s, uint64_t startNs, uint64_t nowNs, uint64_t holdNs = kHoldNs) {
     if (startNs == 0ull || nowNs <= startNs) return false;
     uint64_t d = nowNs - startNs;
     if (d > kSampleCapNs) d = kSampleCapNs;
     if (nowNs < s.winStartNs || nowNs - s.winStartNs >= kWindowNs) { s.winStartNs = nowNs - d; s.busyNs = 0ull; }   // a new window, opened where this period began
     s.busyNs += d;
     if (s.busyNs < kBusyNs) return false;
-    s.untilNs = nowNs + kHoldNs;
+    s.untilNs = nowNs + holdNs;
     return true;
 }
 constexpr bool active(uint64_t untilNs, uint64_t nowNs) { return nowNs < untilNs; }
@@ -45,6 +48,53 @@ constexpr bool active(uint64_t untilNs, uint64_t nowNs) { return nowNs < untilNs
 // NVRAM navi48-boost: 1 = this boot only (the driver deletes the variable when it reads it), 2 = every boot until the variable is removed.
 constexpr bool nvram_once(uint32_t v) { return v == 1u; }
 constexpr bool nvram_always(uint32_t v) { return v == 2u; }
+
+// 0.1.195: navi48-boost = 3, the smart boost (every boot): the same boost, but programs that only draw windows, pages and video do not arm it.
+// With 2 a video in a browser keeps the card at full clock (120 - 135 W on an RX 9070 XT, ~55 W without the boost); with 0 every application
+// starts each burst on a slow core (Geekbench 7 Metal 151 872 against 167 123 with 2, the same Mac and hour).
+// The rule is the program's name: a program that is NOT listed here is heavy, so at worst it is treated as with 2. A listed one is treated as
+// with 0. This is a clock choice, never an admission: whether a program may use the card is decided elsewhere (native_appident_pure.h).
+constexpr bool nvram_smart(uint32_t v) { return v == 3u; }
+struct LightName { const char *name; bool prefix; };       // compared with p_comm: the first 16 characters of the executable's name
+constexpr LightName kLight[] = {
+    // browsers: their own process and their GPU helper ("Microsoft Edge H", "Google Chrome He", "Firefox GPU Help")
+    {"Microsoft Edge", true}, {"Google Chrome", true}, {"Chromium", true}, {"Brave Browser", true}, {"Opera", false}, {"Vivaldi", true},
+    {"firefox", true}, {"Firefox", true}, {"Arc", false}, {"Orion", false}, {"zen", false}, {"Thorium", true}, {"Safari", true}, {"plugin-container", false},
+    // macOS's own services and helpers: com.apple.WebKit.GPU, com.apple.Safari..., com.apple.appkit...
+    {"com.apple.", true}, {"VTDecoderXPCServ", false}, {"VTEncoderXPCServ", false}, {"Wallpaper", true},
+    // macOS's own applications that draw windows, maps and films
+    {"Finder", false}, {"Dock", true}, {"Spotlight", false}, {"ControlCenter", false}, {"NotificationCent", false}, {"System Settings", false},
+    {"System Informati", false}, {"system_profiler", false}, {"Activity Monitor", false}, {"Terminal", false}, {"Preview", false}, {"QuickTime Player", false},
+    {"Maps", false}, {"Weather", true}, {"Music", false}, {"TV", false}, {"Mail", false}, {"Messages", false}, {"Notes", false}, {"Photo Booth", false},
+    // video players
+    {"IINA", false}, {"VLC", false}, {"mpv", false}, {"Movist", true}, {"Infuse", true}, {"PhoneCam", false},
+    // messengers, music, AI chat windows
+    {"Discord", true}, {"Telegram", true}, {"WhatsApp", true}, {"Slack", true}, {"Signal", false}, {"Spotify", true}, {"zoom.us", false}, {"Microsoft Teams", true},
+    {"ChatGPT", true}, {"Claude", true}, {"Codex", true},
+    // this project's tools and small status programs
+    {"RDNA4", true}, {"RyzenStatus", false}, {"iStat Menus", true}, {"DisplayWidget Ce", false}, {"KeePassXC", false}, {"AmneziaWG", false}, {"NextDNS", false},
+};
+constexpr bool light_match(const LightName &l, const char *comm) {
+    unsigned i = 0;
+    for (; i < 16u && l.name[i] != 0; i++) if (comm[i] != l.name[i]) return false;
+    return l.prefix || i == 16u || comm[i] == 0;
+}
+// Any "<App> Helper" (or "<app>-Helper") is Chromium's / Electron's process that draws the windows of a web-page application ("Steam Helper", "Discord Helper").
+constexpr bool helper_name(const char *comm) {
+    const char h[] = "Helper";
+    for (unsigned i = 1; i < 16u && comm[i] != 0; i++) {
+        if (comm[i - 1] != ' ' && comm[i - 1] != '-') continue;
+        unsigned k = 0;
+        while (h[k] != 0 && i + k < 16u && comm[i + k] == h[k]) k++;
+        if (h[k] == 0) return true;
+    }
+    return false;
+}
+constexpr bool light_app(const char *comm) {
+    if (comm == nullptr || comm[0] == 0) return false;
+    for (const LightName &l : kLight) if (light_match(l, comm)) return true;
+    return helper_name(comm);
+}
 
 namespace selftest {
 constexpr uint64_t ms(uint64_t v) { return v * 1000000ull; }
@@ -67,6 +117,14 @@ static_assert(ui160_never(), "a 160 Hz user interface must not arm the boost");
 static_assert(burst_holds(), "a burst workload arms the boost and it ends 250 ms after the last burst");
 static_assert(tiny_jobs(), "a stream of tiny jobs arms the boost");
 static_assert(capped(), "one period is capped; bad stamps are ignored");
+// the smart mode's longer hold: still active 900 ms after the last burst, over after 1.1 s
+constexpr bool smart_holds() { State s {}; return note(s, ms(1000), ms(1015), kSmartHoldNs) && active(s.untilNs, ms(1915)) && !active(s.untilNs, ms(2115)); }
+static_assert(smart_holds(), "the smart hold is one second");
+static_assert(nvram_smart(3) && !nvram_smart(2) && !nvram_smart(0) && !nvram_always(3) && !nvram_once(3), "3 is the smart boost only");
+static_assert(light_app("Microsoft Edge H") && light_app("Microsoft Edge") && light_app("Google Chrome He") && light_app("Firefox GPU Help") && light_app("com.apple.WebKit") &&
+              light_app("VTDecoderXPCServ") && light_app("Steam Helper") && light_app("Discord Helper") && light_app("WallpaperAerials") && light_app("RDNA4Control"), "windows, pages, video");
+static_assert(!light_app("Geekbench 7") && !light_app("geekbench_avx2") && !light_app("java") && !light_app("Resolve") && !light_app("steam_osx") && !light_app("eurotrucks2") &&
+              !light_app("Archicad") && !light_app("Mapster") && !light_app("Zen Studio") && !light_app("Blender") && !light_app("") && !light_app(nullptr), "everything else is heavy");
 static_assert(nvram_once(1) && !nvram_once(2) && nvram_always(2) && !nvram_always(0) && !nvram_once(0), "the NVRAM values");
 }
 

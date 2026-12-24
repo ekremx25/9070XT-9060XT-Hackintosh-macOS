@@ -2447,7 +2447,8 @@ bool Navi48Bringup::start(IOService *provider) {
 			{   // The busy boost (amd/n48_boost_pure.h). 1 = THIS boot only: the variable is deleted here before it can act, so a boot
 				// that turns out bad is followed by one without it (945's rule). 2 = every boot until the variable is removed.
 				const uint32_t bst = ::navi48_nvram_u32("navi48-boost");
-				bool boost = n48boost::nvram_always(bst);
+				const bool smart = n48boost::nvram_smart(bst);   // 0.1.195
+				bool boost = n48boost::nvram_always(bst) || smart;
 				if (n48boost::nvram_once(bst)) {
 					if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 						const bool del = options->setProperty("IONVRAM-DELETE-PROPERTY", "navi48-boost");
@@ -2457,10 +2458,10 @@ bool Navi48Bringup::start(IOService *provider) {
 					}
 					N48LOG("boost: NVRAM navi48-boost=1 read and %s for the next boot", boost ? "DELETED" : "NOT deleted (the boost does not run)");
 				}
-				amdgpu::idle_boost_set(boost);
+				amdgpu::idle_boost_set(boost, smart);
 				{ const uint32_t wsp = ::navi48_nvram_u32("navi48-wspoke"); const bool wsOn = wsp != 2u; amdgpu::idle_boost_wspoke_set(wsOn);
 				  setProperty("Navi48,BoostWsPoke", wsOn ? "on: a stuck core is poked while WindowServer's ring has work, boost or not (NVRAM navi48-wspoke=2 turns it off)" : "off (NVRAM navi48-wspoke=2)"); }
-				setProperty("Navi48,BusyBoost", boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
+				setProperty("Navi48,BusyBoost", smart ? "on, smart (NVRAM navi48-boost=3): as with 2, but browsers, video and window-only programs do not arm it (12 ms in 100 ms, held 1 s)" : boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
 				                                                   : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)") : "off");
 			}
 			{   // 895: the application allow-list of the last verified boot (NVRAM navi48-applist; the guard clears it now and writes it again

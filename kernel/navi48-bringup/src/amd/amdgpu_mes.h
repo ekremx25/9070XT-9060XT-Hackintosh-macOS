@@ -932,7 +932,10 @@ void idle_poke_kick();      // 902 (bit 9): from the interrupt work loop after a
 void idle_poke_stats(uint64_t *ticks, uint64_t *sent, uint64_t *failed, uint32_t *on);
 // The busy boost (amd/n48_boost_pure.h). idle_boost_set: the switch of this boot (NVRAM navi48-boost, before any session opens).
 // idle_boost_note: one finished busy period of an application queue (native_userq_sess.inc). The tick and the kick skip their poke while it holds.
-void idle_boost_set(bool on);
+// smart (0.1.195, navi48-boost=3): a period of a program n48boost::light_app names is not counted, and the boost holds 1 s instead of 250 ms.
+void idle_boost_set(bool on, bool smart = false);
+bool idle_boost_smart();
+void idle_boost_light();      // a light program's period was left out (a counter for the log)
 bool idle_boost_on();
 void idle_boost_note(uint64_t startNs, uint64_t nowNs);
 void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips);

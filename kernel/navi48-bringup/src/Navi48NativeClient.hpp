@@ -53,6 +53,7 @@ private:
 	bool           wsSession { false };     // (G2) admitted by the uid-88 (WindowServer) rule (policy reason kReasonWindowServer): THIS client's session is WindowServer's
 	bool           appSession { false };    // (G4) admitted by the allow-list rule (policy reason kReasonApp): an ordinary user application, limited to n48native::policy::selector_allowed_for_app
 	uint64_t       appKey { 0 };            // The opener's executable-name key (Navi48AppKey.h) when admitted as an APP; the strike count's key
+	bool           appLight { false };      // 0.1.195: n48boost::light_app of the opener's name
 	// 0.1.165 (amd/native_appident_pure.h), APP clients only. The client is used by the task that opened it and no other: every identity question is asked about the CALLING process.
 	char           appComm[17] { 0 };       // The opener's executable name (16 characters), for the late check and the log
 	uint32_t       identVerdict { 0 };      // n48native::ident::Verdict of the open (0 = admitted by name before the table was armed)

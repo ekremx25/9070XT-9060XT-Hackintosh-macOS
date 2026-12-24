@@ -174,7 +174,7 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
         if (res == 0ull || re >= res) {
             if (n48uqs::idle(re, em)) {   // (busy boost) the queue is idle again: its busy period is counted once
                 const uint64_t st = __atomic_exchange_n(&s->uqBusyStartNs, 0ull, __ATOMIC_ACQ_REL);
-                if (st != 0ull) idle_boost_note(st, now_ns());
+                if (st != 0ull) { if (s->boostLight && idle_boost_smart()) idle_boost_light(); else idle_boost_note(st, now_ns()); }
             }
             out[0] = 0; out[1] = re; out[2] = em; return kIOReturnSuccess;
         }
