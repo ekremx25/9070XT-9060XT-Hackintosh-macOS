@@ -286,6 +286,15 @@ uint64_t n48_m3_buffer_address(id resource) {
 }
 - (void)didModifyRange:(NSRange)r {   // the application's call (Metal 214: it marks the process as one that keeps the Managed contract)
     if (((_opts >> 4) & 0xF) == 1) n48tw214_note();
+    // Only GLD's Managed imports, never construction, OpenCL, pieced or heap buffers.
+    if (_tw && !_twc && _ptr && _vkbuf && !_hpHeap && (_opts & (1ull << 20)) &&
+        r.length && r.length <= (32u << 10) && r.location < _len && r.length <= _len-r.location &&
+        atomic_load_explicit(&n48gl_live, memory_order_relaxed) && !n48cl220_process() &&
+        n48gld220_caller(__builtin_return_address(0)) && n48os_async()) {
+        if (N48DO.glUpload && !((r.location | r.length) & 3) &&
+            n48gl_upload_add(self, _vkbuf, r, (const uint8_t *)_ptr + r.location)) return;
+        atomic_fetch_add(&N48DO.uploadFallback, 1);
+    }
     [self n48DidModify:r];
 }
 - (void)n48DidModify:(NSRange)r {   // The bundle's own calls (no mark)

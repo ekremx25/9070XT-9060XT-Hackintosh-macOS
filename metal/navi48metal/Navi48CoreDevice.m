@@ -1000,6 +1000,8 @@ static void n48_drawopt_latch(void) {
     N48DO.glPacked = N48DO.glDrawFast && access("/private/tmp/n48m-noglpacked", F_OK) != 0;
     N48DO.glBorrow = N48DO.glBindings && access("/private/tmp/n48m-noglborrow", F_OK) != 0;
     N48DO.glPreprocess = N48DO.glBindings && access("/private/tmp/n48m-noglprep", F_OK) != 0;
+    if (!n48_is_ws() && vkGetDeviceProcAddr && access("/private/tmp/n48m-noglupload", F_OK) != 0)
+        N48DO.glUpload = (PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(N48R.dev, "vkCmdUpdateBuffer");
     N48LOG("T1 GL blit cache %s, GL compute variants %s, GL push descriptors %s", N48DO.glBlit ? "ON" : "OFF", N48DO.glCompute ? "ON" : "OFF", N48DO.glCompute && N48DO.glPush ? "ON" : "OFF");
     N48LOG("T1 drawopt: ON (latched at device creation): descriptor-set reuse, pipeline-bind skip, variant cache, render-pass cache (<= %d), GL dynamic offsets %s", N48DC_RP_CAP, N48DO.glDynamic ? "ON" : "OFF");
 }
@@ -1014,6 +1016,15 @@ static void n48_drawopt_report(unsigned tick) {
                    (unsigned long long)atomic_load(&N48DO.stageHits), (unsigned long long)atomic_load(&N48DO.stageClean),
                    (unsigned long long)atomic_load(&N48DO.packedDraws), (unsigned long long)atomic_load(&N48DO.packedSlots),
                    (unsigned long long)atomic_load(&N48DO.prepScans), (unsigned long long)atomic_load(&N48DO.busyBuffers), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.uploadWrites) || atomic_load(&N48DO.uploadFallback))
+            N48LOG("T1 GL upload: writes %llu, regions %llu, joined %llu, standalone %llu, fallback %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.uploadWrites), (unsigned long long)atomic_load(&N48DO.uploadRegions),
+                   (unsigned long long)atomic_load(&N48DO.uploadJoined), (unsigned long long)atomic_load(&N48DO.uploadAlone),
+                   (unsigned long long)atomic_load(&N48DO.uploadFallback), getprogname(), (int)getpid());
+        if (atomic_load_explicit(&n48gl_live, memory_order_relaxed))
+            N48LOG("T1 GL sync: resource waits %llu (%.3f ms), present waits %llu (%.3f ms) [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.glResourceWaits), atomic_load(&N48DO.glResourceWaitNS) / 1e6,
+                   (unsigned long long)atomic_load(&N48DO.glSubmitWaits), atomic_load(&N48DO.glSubmitWaitNS) / 1e6, getprogname(), (int)getpid());
         if (atomic_load(&N48DO.indexPushed) || atomic_load(&N48DO.indexFallback))
             N48LOG("T1 GL index: pushed %llu / fallback %llu, compute barriers on pushed dispatches %llu, merged tails %llu, fast %llu / skipped binds %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.indexPushed), (unsigned long long)atomic_load(&N48DO.indexFallback),

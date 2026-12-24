@@ -350,6 +350,13 @@ struct N48B_s { pthread_mutex_t mu; uint64_t gen, t0; _Atomic int state; _Atomic
 N48_SHARED extern struct N48B_s N48B;
 N48_SHARED BOOL n48b_on(void);
 N48_SHARED void n48b_flush_locked(int why);
+// GL Managed writes precede the next submission. Hold N48R.qlock for the
+// submit; only a completed fence retires its prefix.
+typedef struct n48gl_upload n48gl_upload;
+N48_SHARED BOOL n48gl_upload_add(id buffer, VkBuffer dst, NSRange range, const void *bytes);
+N48_SHARED VkResult n48_submit_locked(const VkCommandBuffer *cmd, uint32_t count, VkFence fence, n48gl_upload **prefix);
+N48_SHARED void n48gl_upload_done(n48gl_upload *prefix, VkResult status);
+N48_SHARED VkResult n48gl_upload_drain_locked(void);
 N48_SHARED void n48_ios_writeback(VkCommandBuffer cmd, N48Texture *t);
 N48_SHARED void n48sh_writeback_rows(VkCommandBuffer cmd, N48Texture *t, int32_t y0, int32_t y1);
 N48_SHARED void n48sh_writeback(VkCommandBuffer cmd, N48Texture *t);

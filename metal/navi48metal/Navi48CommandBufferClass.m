@@ -272,7 +272,10 @@ static BOOL n48_gl_present_caller(void) {
         static _Atomic uint64_t n, lateN, us;
         const uint64_t t0 = n48_now();
         const long to = dispatch_semaphore_wait(sw, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC));
-        const uint64_t d = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&n, 1) + 1; atomic_fetch_add(&us, d); if (to) atomic_fetch_add(&lateN, 1);
+        const uint64_t elapsed = n48_now() - t0;
+        atomic_fetch_add(&N48DO.glSubmitWaits, 1);
+        atomic_fetch_add(&N48DO.glSubmitWaitNS, elapsed);
+        const uint64_t d = elapsed / 1000ull, k = atomic_fetch_add(&n, 1) + 1; atomic_fetch_add(&us, d); if (to) atomic_fetch_add(&lateN, 1);
         if (k <= 6 || k % 2000 == 0) N48LOG("Metal 160: submit wait #%llu: %llu us%s (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)d, to ? " RAN OUT" : "", (unsigned long long)(atomic_load(&us) / 1000ull), (unsigned long long)atomic_load(&lateN));
     }
 }

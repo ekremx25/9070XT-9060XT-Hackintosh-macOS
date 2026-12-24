@@ -94,6 +94,8 @@ API_AVAILABLE(macos(13.0)) static NSError *n48io_read(N48IOFile *f,void *p,NSUIn
 }
 @end
 static VkResult n48io_wait_gpu(void) {
+    VkResult r = n48gl_upload_drain_locked();
+    if (r != VK_SUCCESS) return r;
     PFN_vkQueueWaitIdle wait=(PFN_vkQueueWaitIdle)vkGetDeviceProcAddr(N48R.dev,"vkQueueWaitIdle");
     return wait?wait(N48R.q):VK_ERROR_INITIALIZATION_FAILED;
 }

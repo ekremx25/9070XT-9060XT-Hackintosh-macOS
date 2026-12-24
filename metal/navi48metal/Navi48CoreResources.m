@@ -159,12 +159,15 @@ BOOL n48res230_done(uint64_t s) {
 }
 void n48res230_wait(uint64_t s) {
     if (n48res230_done(s)) return;
+    const uint64_t begin = n48_now();
     n48b_flush(N48B_WAIT);   // Was 5: one past the end of n48b_why[5], so each such flush added 1 to n48b_q (Dubler2 crash)
     const uint64_t t0 = n48_now();
     while (!n48res230_done(s)) {
-        if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); return; }
+        if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); break; }
         usleep(50);
     }
+    atomic_fetch_add(&N48DO.glResourceWaits, 1);
+    atomic_fetch_add(&N48DO.glResourceWaitNS, n48_now() - begin);
 }
 // TWINS FOR EVERY APPLICATION THAT KEEPS THE MANAGED CONTRACT. A Managed buffer without a twin is host memory,
 // and every GPU access goes over PCIe: Geekbench 7's Fluid Simulation (2600 kernel dispatches a run on 1216x896 Managed buffers) spent

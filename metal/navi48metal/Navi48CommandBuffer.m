@@ -71,6 +71,7 @@ static void n48cl221_spin(VkFence f) {
 @end
 struct N48B_s N48B = { .mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER };
 static NSMutableArray *n48b_cbs;
+#include "n48_glupload.inc"
 static N48CommandQueue *n48b_q;
 static _Atomic uint64_t n48b_why[5];   // why batches were sent
 BOOL n48b_on(void) {
@@ -94,14 +95,14 @@ void n48b_flush_locked(int why) {
     for (N48CommandBuffer *cb in cbs) v[k++] = [cb vk];
     NSError *err = nil; BOOL ok = YES;
     N48FenceBox *box = [[N48FenceBox alloc] init];
+    n48gl_upload *prefix = NULL;
     VkResult r = n48_fence_take(&box->f);
     if (r != VK_SUCCESS) { box->f = VK_NULL_HANDLE; err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
     if (ok) {
         for (N48CommandBuffer *cb in cbs) [cb n48SetFenceBox:box fence:box->f];
-        VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = k, .pCommandBuffers = v };
         n48_qlock();
         for (N48CommandBuffer *cb in cbs) [cb n48CBSubmit:t0];   // Stage 0b (logs only when its switch is on)
-        r = vkQueueSubmit(N48R.q, 1, &si, box->f);
+        r = n48_submit_locked(v, k, box->f, &prefix);
         pthread_mutex_unlock(&N48R.qlock);
         if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s (batch of %u)", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : "", k]); ok = NO; }
     }
@@ -135,6 +136,7 @@ void n48b_flush_locked(int why) {
         }
         NSError *werr = wr == VK_SUCCESS ? nil : n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", wr, wr == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : wr == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
         if (wr == VK_SUCCESS) box->gpuDone = YES;
+        n48gl_upload_done(prefix, wr);
         n48t_add(&T1.gpu, n48_now() - t1);
         for (N48CommandBuffer *keep in cbs) {
             n48ctr_keep_uncertain(keep, wr);
@@ -257,6 +259,7 @@ N48_DNR(N48CommandQueue)
         if (ok) ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks the submission, in commit order
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
         VkFence fence = VK_NULL_HANDLE;
+        n48gl_upload *prefix = NULL;
         if (ok) {
             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE display admission",(__bridge void *)cb);
             if (![cb n48DispAdmit]) {
@@ -271,13 +274,12 @@ N48_DNR(N48CommandQueue)
         if (ok) {
             [cb setFence:fence];
             VkCommandBuffer vcb = [cb vk];
-            VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &vcb };
             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE queue lock",(__bridge void *)cb);
             n48_qlock();
             [cb n48DispTakeSeq];   // lock-free atomic sequence number in GPU submission order
             [cb n48CBSubmit:t0];   // Stage 0b
             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit",(__bridge void *)cb);
-            VkResult r = vkQueueSubmit(N48R.q, 1, &si, fence);
+            VkResult r = n48_submit_locked(&vcb, 1, fence, &prefix);
             if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
             pthread_mutex_unlock(&N48R.qlock);
             if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // outside N48R.qlock, before completion dispatch
@@ -323,6 +325,7 @@ N48_DNR(N48CommandQueue)
                 r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
                 if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
             }
+            n48gl_upload_done(prefix, r);
             n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
             n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory
             [keep n48DpRetainUnknown:r]; // before pool/events/completion handlers, without consuming the ticket
