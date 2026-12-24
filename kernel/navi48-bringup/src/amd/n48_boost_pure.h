@@ -49,6 +49,36 @@ constexpr bool active(uint64_t untilNs, uint64_t nowNs) { return nowNs < untilNs
 constexpr bool nvram_once(uint32_t v) { return v == 1u; }
 constexpr bool nvram_always(uint32_t v) { return v == 2u; }
 
+// 0.1.196: WindowServer behind a stuck core while the boost holds. 0.1.132 poked at every such look (Photoshop on the 4K: ~230 frames a second
+// waited 7 .. 15 ms). Each poke also lets the core rest, and a program that works in short bursts then starts its next burst on a slow clock:
+// Geekbench 7 Metal 165 000 - 167 123 with ~280 such pokes in a run, 175 246 with none (24 Dec 2026, RX 9070 XT, the same evening).
+// The rule: a frame that a stuck core has kept waiting for 1 ms is late. A few late frames a second are left alone; from kWsLateFrames in a
+// second on (in this one or the one before) every stuck look is poked at once, as 0.1.132 did, until the rate falls below that again.
+constexpr uint64_t kWsStuckNs = 1000000ull, kWsWindowNs = 1000000000ull;
+constexpr uint32_t kWsLateFrames = 20u;      // the benchmark above: about 5 such looks a second on average; Photoshop: 230
+struct WsWait { uint64_t front, sinceNs, winStartNs; uint32_t late, latePrev; bool seen, counted; };
+enum class WsDo : uint32_t { Wait, Leave, Poke };
+// One look: the core shows the stuck pattern and WindowServer's ring has work. `front` = the ring's retired sequence number (it names the
+// frame that waits next). Wait = look again when the frame has waited kWsStuckNs.
+constexpr WsDo ws_stuck(WsWait &w, uint64_t front, uint64_t nowNs) {
+    if (w.winStartNs == 0ull || nowNs < w.winStartNs || nowNs - w.winStartNs >= kWsWindowNs) {
+        w.latePrev = w.winStartNs != 0ull && nowNs >= w.winStartNs && nowNs - w.winStartNs < 2ull * kWsWindowNs ? w.late : 0u;
+        w.late = 0u; w.winStartNs = nowNs;
+    }
+    if (!w.seen || w.front != front || nowNs < w.sinceNs) { w.seen = true; w.counted = false; w.front = front; w.sinceNs = nowNs; }
+    const bool often = w.late >= kWsLateFrames || w.latePrev >= kWsLateFrames;
+    if (!often && nowNs - w.sinceNs < kWsStuckNs) return WsDo::Wait;
+    if (!w.counted) { w.counted = true; w.late++; }
+    return often ? WsDo::Poke : WsDo::Leave;
+}
+constexpr uint32_t ws_look_again_us(const WsWait &w, uint64_t nowNs) {
+    const uint64_t waited = nowNs > w.sinceNs ? nowNs - w.sinceNs : 0ull;
+    return waited >= kWsStuckNs ? 1u : (uint32_t)((kWsStuckNs - waited + 999ull) / 1000ull);
+}
+// NVRAM navi48-wspoke: 2 = never poke for WindowServer while the boost holds, 1 = at every look (0.1.132 .. 0.1.195), anything else = the rule above
+enum class WsMode : uint32_t { Off, Always, Rule };
+constexpr WsMode ws_mode(uint32_t v) { return v == 2u ? WsMode::Off : v == 1u ? WsMode::Always : WsMode::Rule; }
+
 // 0.1.195: navi48-boost = 3, the smart boost (every boot): the same boost, but programs that only draw windows, pages and video do not arm it.
 // With 2 a video in a browser keeps the card at full clock (120 - 135 W on an RX 9070 XT, ~55 W without the boost); with 0 every application
 // starts each burst on a slow core (Geekbench 7 Metal 151 872 against 167 123 with 2, the same Mac and hour).

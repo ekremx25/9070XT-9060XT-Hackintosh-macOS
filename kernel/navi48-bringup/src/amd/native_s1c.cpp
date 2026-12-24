@@ -410,7 +410,15 @@ static inline uint64_t retired_now(uint64_t emitted) {
 static inline bool hung_now() { return __atomic_load_n(&gHang.hung, __ATOMIC_ACQUIRE); }
 // (Photoshop lag) the kernel ring (WindowServer's queue) holds work that has not retired. Read by the idle poke (mes_v12_1.cpp):
 // while the busy boost holds it skips its poke, and a stuck core then left WindowServer's frames waiting 7..15 ms (230 of them a second).
-bool n1c_kq_pending() { if (gCtx == nullptr || gCtx->cp.wb_cpu == nullptr) return false; const uint64_t em = emitted_now(); return em != 0ull && retired_now(em) < em; }
+bool n1c_kq_front(uint64_t *retired) {
+    if (gCtx == nullptr || gCtx->cp.wb_cpu == nullptr) return false;
+    const uint64_t em = emitted_now();
+    if (em == 0ull) return false;
+    const uint64_t re = retired_now(em);
+    *retired = re;
+    return re < em;
+}
+bool n1c_kq_pending() { uint64_t re = 0; return n1c_kq_front(&re); }
 
 // ---- the sessions (0.0.627, G2) ------------------------------------------------------------------------------------------------------
 static bool multi_on();   // boot-arg navi48-multisession=1 (latched once; below)

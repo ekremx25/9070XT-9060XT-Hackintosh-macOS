@@ -14,5 +14,33 @@ int main() {
     const char *heavy[] = {"Geekbench 7", "geekbench_avx2", "java", "steam_osx", "MC_Client", "Skydive", "n48enctest", "launcher", "OBS", "Resolve", "heaven_x64.macos", "RDNA3", "Operator", "Arcade"};
     for (const char *n : light) if (!light_app(n)) { bad++; std::printf("%s should be light\n", n); }
     for (const char *n : heavy) if (light_app(n)) { bad++; std::printf("%s should be heavy\n", n); }
+    // 0.1.196: the WindowServer poke. frames(rate, stuckUs): `rate` frames a second for 5 s, each kept waiting `stuckUs` unless poked; a look every 100 us
+    auto frames = [](unsigned rate, unsigned stuckUs, unsigned *late) {
+        WsWait w {}; unsigned pokes = 0; *late = 0; uint64_t front = 7;
+        for (unsigned f = 0; f < rate * 5u; f++) {
+            const uint64_t t0 = 1000000000ull + (uint64_t)f * 1000000000ull / rate; front++;
+            for (unsigned us = 0; us <= stuckUs; us += 100u) {
+                const WsDo d = ws_stuck(w, front, t0 + (uint64_t)us * 1000ull);
+                if (d == WsDo::Poke) { pokes++; break; }      // the poke frees the core
+                if (us >= 1000u) (*late)++;
+                if (d == WsDo::Leave) break;
+            }
+        }
+        return pokes;
+    };
+    unsigned late = 0;
+    const unsigned photoshop = frames(230, 7000, &late), lateP = late;       // 0.1.132's case: 230 frames a second, 7 ms and more
+    if (photoshop < 230u * 5u - 21u || lateP > 21u) { bad++; std::printf("Photoshop-shaped: %u pokes, %u frames late\n", photoshop, lateP); }
+    const unsigned burst = frames(15, 7000, &late);                          // a benchmark's window: some late frames a second
+    if (burst != 0u) { bad++; std::printf("burst-shaped: %u pokes\n", burst); }
+    const unsigned brief = frames(230, 300, &late);                          // stuck looks that end by themselves in 0.3 ms
+    if (brief != 0u) { bad++; std::printf("brief: %u pokes\n", brief); }
+    WsWait w {};                                                             // after the busy second is over the rule goes back to leaving frames alone
+    for (unsigned f = 0; f < 60u; f++) for (uint64_t us = 0; us <= 1100ull; us += 1100ull) (void)ws_stuck(w, f + 1u, 1000000000ull + f * 10000000ull + us * 1000ull);
+    if (ws_stuck(w, 100, 1700000000ull) != WsDo::Poke) { bad++; std::printf("the rule did not switch on\n"); }
+    if (ws_stuck(w, 101, 9000000000ull) != WsDo::Wait || ws_stuck(w, 101, 9001000000ull) != WsDo::Leave) { bad++; std::printf("the rule did not switch off again\n"); }
+    if (ws_look_again_us(w, 9000400000ull) != 600u) { bad++; std::printf("look again\n"); }
+    if (ws_mode(0) != WsMode::Rule || ws_mode(1) != WsMode::Always || ws_mode(2) != WsMode::Off) bad++;
+    std::printf("WindowServer poke: Photoshop-shaped %u pokes (%u late), burst-shaped %u, brief %u\n", photoshop, lateP, burst, brief);
     return armed > 0 && bad == 0 ? 0 : 1;
 }

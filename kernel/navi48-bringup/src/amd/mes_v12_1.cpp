@@ -1925,11 +1925,32 @@ void idle_boost_note(uint64_t startNs, uint64_t nowNs)
     gBoostNotes++;
     __atomic_store_n(&gBoostLock, 0u, __ATOMIC_RELEASE);
 }
-static volatile uint32_t gWsPokeOn = 1u;      // Default ON
+static volatile uint32_t gWsPokeOn = (uint32_t)n48boost::WsMode::Rule;      // n48boost::WsMode
 static uint64_t gWsPokes = 0, gWsKicks = 0;
-void idle_boost_wspoke_set(bool on) { __atomic_store_n(&gWsPokeOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
+void idle_boost_wspoke_set(uint32_t mode) { __atomic_store_n(&gWsPokeOn, mode, __ATOMIC_RELEASE); }
 // WindowServer's frames are on the kernel ring; while they wait there the boost must not leave a stuck core alone
 static inline bool idle_boost_ws_waiting() { return __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) != 0u && n1c_kq_pending(); }
+// 0.1.196: the boost holds, WindowServer's ring has work and the core shows the stuck pattern: poke now? The tick and the kick can ask at the
+// same time (their own thread calls): the record is under a one-word try-lock, the one that loses it leaves the core to the other.
+static n48boost::WsWait gWsWait {};
+static volatile uint32_t gWsWaitLock = 0;
+static uint64_t gWsLate = 0, gWsLeft = 0;
+static bool idle_boost_ws_poke_now(uint32_t *againUs)
+{
+    *againUs = 0u;
+    if (__atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) == (uint32_t)n48boost::WsMode::Always) return true;
+    uint64_t front = 0;
+    if (!n1c_kq_front(&front)) return false;      // the frame has gone through by itself meanwhile
+    uint32_t expect = 0u;
+    if (!__atomic_compare_exchange_n(&gWsWaitLock, &expect, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return false;
+    const uint64_t now = boost_now_ns();
+    const bool counted = gWsWait.counted && gWsWait.seen && gWsWait.front == front;
+    const n48boost::WsDo d = n48boost::ws_stuck(gWsWait, front, now);
+    if (d == n48boost::WsDo::Wait) *againUs = n48boost::ws_look_again_us(gWsWait, now);
+    else if (!counted) { gWsLate++; if (d == n48boost::WsDo::Leave) gWsLeft++; }
+    __atomic_store_n(&gWsWaitLock, 0u, __ATOMIC_RELEASE);
+    return d == n48boost::WsDo::Poke;
+}
 static inline bool idle_boost_active()
 {
     return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u && n48boost::active(__atomic_load_n(&gBoost.untilNs, __ATOMIC_ACQUIRE), boost_now_ns());
@@ -1978,6 +1999,18 @@ static void idle_poke_kick_run(thread_call_param_t, thread_call_param_t)
         if ((s.grbm & n48idlex::kGuiActive) != 0u) { s.cpStat = rd(n48idlex::kRegCpStat); s.cpf = rd(n48idlex::kRegCpCpfStatus); s.grbm2 = rd(n48idlex::kRegGrbmStatus2); }
         const n48idlex::KickDo k = n48idlex::kick_step(n48idlex::classify(s));
         if (k == n48idlex::KickDo::Done) { gKickIdle++; return; }
+        if (k == n48idlex::KickDo::Poke && wsKick) {      // 0.1.196: only for a frame that is late, and only when that happens often
+            uint32_t againUs = 0;
+            if (!idle_boost_ws_poke_now(&againUs)) {
+                (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
+                if (againUs != 0u && __atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE) && __atomic_exchange_n(&gKickPending, 1u, __ATOMIC_ACQ_REL) == 0u) {
+                    uint64_t deadline = 0;
+                    clock_interval_to_deadline(againUs, kMicrosecondScale, &deadline);
+                    thread_call_enter_delayed(gKickCall, deadline);      // one more look, when this frame has waited long enough to be late
+                }
+                return;
+            }
+        }
         if (k == n48idlex::KickDo::Poke) { if (idle_poke_send(dev)) { gKickPoked++; if (wsKick) (void)__atomic_add_fetch(&gWsKicks, 1ull, __ATOMIC_RELAXED); } return; }
     }
     gKickGaveUp++;      // still working after the last look: the next interrupt or the tick takes it
@@ -2022,7 +2055,8 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
     const bool wsWaiting = boost && idle_boost_ws_waiting();
     if (boost) {
         if (st == n48idlex::St::Stuck88) {
-            if (wsWaiting) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
+            uint32_t againUs = 0;      // the tick comes back by itself (1 ms while WindowServer waits)
+            if (wsWaiting && idle_boost_ws_poke_now(&againUs)) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
             else (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
         }
     } else if (st == n48idlex::St::Stuck88) {
@@ -2047,9 +2081,11 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);
         if (__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE))      // Totals since the boot
-            MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s | 0.1.132 WindowServer waiting: poked anyway %llu (tick) + %llu (kick) (%s)",
+            MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s | 0.1.132 WindowServer waiting: poked anyway %llu (tick) + %llu (kick), late frames %llu, left alone %llu (%s)",
                     (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "",
-                    (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) ? "ON" : "OFF: NVRAM navi48-wspoke=2");
+                    (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), (unsigned long long)gWsLate, (unsigned long long)gWsLeft,
+                    __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) == (uint32_t)n48boost::WsMode::Rule ? "when frames are late often" :
+                    __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) == (uint32_t)n48boost::WsMode::Always ? "ALWAYS: NVRAM navi48-wspoke=1" : "OFF: NVRAM navi48-wspoke=2");
         if (idle_boost_smart())
             MES_LOG("smart boost: %llu busy periods of window / page / video programs left out", (unsigned long long)__atomic_load_n(&gBoostLight, __ATOMIC_RELAXED));
         for (uint32_t i = 0; i < (uint32_t)n48idlex::St::Count; i++) gPokeSeen[i] = 0;      // every number but the totals is per interval

@@ -2459,8 +2459,10 @@ bool Navi48Bringup::start(IOService *provider) {
 					N48LOG("boost: NVRAM navi48-boost=1 read and %s for the next boot", boost ? "DELETED" : "NOT deleted (the boost does not run)");
 				}
 				amdgpu::idle_boost_set(boost, smart);
-				{ const uint32_t wsp = ::navi48_nvram_u32("navi48-wspoke"); const bool wsOn = wsp != 2u; amdgpu::idle_boost_wspoke_set(wsOn);
-				  setProperty("Navi48,BoostWsPoke", wsOn ? "on: a stuck core is poked while WindowServer's ring has work, boost or not (NVRAM navi48-wspoke=2 turns it off)" : "off (NVRAM navi48-wspoke=2)"); }
+				{ const n48boost::WsMode wsm = n48boost::ws_mode(::navi48_nvram_u32("navi48-wspoke")); amdgpu::idle_boost_wspoke_set((uint32_t)wsm);
+				  setProperty("Navi48,BoostWsPoke", wsm == n48boost::WsMode::Rule ? "when needed: a stuck core is poked for WindowServer while the boost holds only when its frames are late often (1 ms, 20 a second)"
+				                                  : wsm == n48boost::WsMode::Always ? "always (NVRAM navi48-wspoke=1): a stuck core is poked at every look while WindowServer's ring has work"
+				                                                                   : "off (NVRAM navi48-wspoke=2)"); }
 				setProperty("Navi48,BusyBoost", smart ? "on, smart (NVRAM navi48-boost=3): as with 2, but browsers, video and window-only programs do not arm it (12 ms in 100 ms, held 1 s)" : boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
 				                                                   : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)") : "off");
 			}
