@@ -1,0 +1,114 @@
+// 0.1.199: settings that change while the system runs: the busy boost, the undervolt / power limit and the fan curve.
+//
+// RDNA4 Control saves a setting in NVRAM (macOS asks for the administrator's password there) and then sets the property "Navi48,Apply" of this
+// service to the NAME of what it saved: "tune", "fan" or "boost". The property carries no value: the driver reads the saved one from NVRAM and
+// checks it exactly as at a start, so this door cannot ask for anything an administrator has not saved, and asking twice changes nothing.
+// The answer is "Navi48,Live" = "<number> <word>: ..." (the number grows with every answer; the word: applied, waiting, refused, rejected, not now, failed).
+//
+// The card is touched only by liveTick, on its own thread call: at most four short messages under the owners of kernel_smu_tune_live.inc. While
+// the video engine or a display change has the mailbox it waits (2 s steps, at most ten minutes); what is saved is applied at the next start anyway.
+
+static constexpr uint32_t kLiveTune = 1u, kLiveFan = 2u, kLiveStepMs = 2000u, kLiveTries = 300u;
+
+void Navi48Bringup::boostSet(uint32_t nvram, bool on, bool smart) {
+	amdgpu::idle_boost_set(on, smart);
+	setProperty("Navi48,BusyBoost", !on ? "off"
+	    : smart ? "on, smart (NVRAM navi48-boost=3): as with 2, but browsers, video and window-only programs do not arm it (12 ms in 100 ms, held 1 s)"
+	    : nvram == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
+	                  : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)");
+}
+
+void Navi48Bringup::liveSay(const char *text) {
+	char line[224];
+	snprintf(line, sizeof line, "%u %s", __atomic_add_fetch(&liveSeq, 1u, __ATOMIC_RELAXED), text);
+	setProperty("Navi48,Live", line);
+}
+
+void Navi48Bringup::liveStart() {
+	if (liveCall) return;
+	liveCall = thread_call_allocate_with_options(liveTick, this, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+	if (liveCall) setProperty("Navi48,Live", "0 ready: settings can be changed while the system runs");
+}
+
+void Navi48Bringup::liveQueue(uint32_t ms) {
+	if (!liveCall || __atomic_load_n(&liveHeld, __ATOMIC_ACQUIRE)) return;
+	uint64_t when = 0;
+	clock_interval_to_deadline(ms, kMillisecondScale, &when);
+	thread_call_enter_delayed(liveCall, when);
+}
+
+// Held: nothing starts, and an attempt that runs (some milliseconds, with the marker some hundred) has ended when this returns.
+void Navi48Bringup::liveHold(bool on) {
+	if (!liveCall) return;
+	__atomic_store_n(&liveHeld, on ? 1u : 0u, __ATOMIC_RELEASE);
+	if (on) {
+		thread_call_cancel_wait(liveCall);
+		thread_call_cancel_wait(liveCall);      // a running attempt may have queued itself again before it saw the flag
+	} else if (__atomic_load_n(&liveWant, __ATOMIC_ACQUIRE)) liveQueue(5000);
+}
+
+void Navi48Bringup::liveStop() {
+	if (!liveCall) return;
+	liveHold(true);
+	thread_call_free(liveCall);
+	liveCall = nullptr;
+}
+
+void Navi48Bringup::liveTick(thread_call_param_t p, thread_call_param_t) {
+	auto *self = static_cast<Navi48Bringup *>(p);
+	if (self->isInactive() || __atomic_load_n(&self->liveHeld, __ATOMIC_ACQUIRE)) return;
+	const uint32_t want = __atomic_exchange_n(&self->liveWant, 0u, __ATOMIC_ACQ_REL);
+	if (!want) return;
+	const bool last = ++self->liveTries >= kLiveTries;
+	const n48captureboot::ReadTicket ticket(self->clockCaptureGate, &self->dev);
+	const auto phase = __atomic_load_n(&self->s3Phase, __ATOMIC_ACQUIRE);
+	const bool ready = (phase == 0 || phase == 3) && ticket.current(&self->dev) && self->pciDevice && self->rmmioMap && self->bar0Map &&
+	    self->dev.rmmio == self->rmmio && self->dev.rmmioSize == self->rmmioSize && self->dev.bar0 == self->bar0 && self->dev.bar0Size == self->bar0Size &&
+	    self->bar0WriteCombined() && gBringup.dev == &self->dev && gBringup.lastResult == kIOReturnSuccess &&
+	    gBringup.reached == amdgpu::BringupStage::ComputeDispatch && !amdgpu::n1c_hung();
+	char text[192] = "not now: the card is not ready";
+	const bool again = ready ? amdgpu::smu_tune_live_attempt(self->dev, ticket, (want & kLiveTune) != 0u, (want & kLiveFan) != 0u, last, text, sizeof text) : !last;
+	if (again) {
+		(void)__atomic_fetch_or(&self->liveWant, want, __ATOMIC_ACQ_REL);
+		if (self->liveTries == 1u) self->liveSay(ready ? text : "waiting: the card is not ready");
+		self->liveQueue(kLiveStepMs);
+		return;
+	}
+	self->liveTries = 0;
+	char line[320];
+	amdgpu::smu_tune_describe(line, sizeof line); self->setProperty("Navi48,Tune", line);
+	amdgpu::smu_fan_generic_describe(line, sizeof line); self->setProperty("Navi48,FanSettings", line);
+	self->liveSay(text);
+	N48LOG("live settings: %s", text);
+	if (__atomic_load_n(&self->liveWant, __ATOMIC_ACQUIRE)) self->liveQueue(10);      // asked for again meanwhile
+}
+
+IOReturn Navi48Bringup::setProperties(OSObject *properties) {
+	OSDictionary *probe = OSDictionary::withCapacity(1);      // the class object is taken from an instance: no new link-time symbol (Navi48UserClient.cpp)
+	if (!probe) return kIOReturnNoMemory;
+	OSDictionary *d = static_cast<OSDictionary *>(OSMetaClassBase::safeMetaCast(properties, probe->getMetaClass()));
+	probe->release();
+	OSObject *v = d ? d->getObject("Navi48,Apply") : nullptr;
+	OSString *s = v ? static_cast<OSString *>(OSMetaClassBase::safeMetaCast(v, OSString::metaClass)) : nullptr;
+	if (!s) return super::setProperties(properties);
+	if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess &&
+	    IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeLocalUser) != kIOReturnSuccess) return kIOReturnNotPrivileged;
+	if (!liveCall || isInactive() || __atomic_load_n(&liveHeld, __ATOMIC_ACQUIRE)) return kIOReturnNotReady;
+	if (s->isEqualTo("boost")) {
+		const uint32_t bst = ::navi48_nvram_u32("navi48-boost");
+		if (n48boost::nvram_once(bst)) return kIOReturnUnsupported;      // 1 = "the next start only": not a mode to switch to
+		const bool smart = n48boost::nvram_smart(bst), on = n48boost::nvram_always(bst) || smart;
+		boostSet(bst, on, smart);
+		char text[64];
+		snprintf(text, sizeof text, "applied: busy boost %s", !on ? "off" : smart ? "smart" : "always");
+		liveSay(text);
+		N48LOG("live settings: %s", text);
+		return kIOReturnSuccess;
+	}
+	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : 0u;
+	if (!bit) return kIOReturnBadArgument;
+	(void)__atomic_fetch_or(&liveWant, bit, __ATOMIC_ACQ_REL);
+	__atomic_store_n(&liveTries, 0u, __ATOMIC_RELEASE);
+	liveQueue(1);
+	return kIOReturnSuccess;
+}

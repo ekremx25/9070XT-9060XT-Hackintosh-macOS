@@ -69,6 +69,7 @@
 #include "amd/navi48_dp_dto_io.hpp"
 #include "navi48_dp_abort.h"
 #include "amd/smu_dp_thermal_api.h"
+#include "amd/smu_live_telemetry_api.h"   // 0.1.199: dal_dp_tune_live
 #include "amd/n48_s3_arm_pure.h"
 #include "navi48_dp160_coordinator.h"
 #include "amd/smu_dal.h"            // Amdgpu::dal_busy() - the mode trial and the DAL step refuse each other

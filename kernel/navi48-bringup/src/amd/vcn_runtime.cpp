@@ -94,6 +94,19 @@ void sampleN44Sensors(const amdgpu::DeviceContext &dev, const n48captureboot::Re
     amdgpu::dal_n44_sensors(dev, ticket, out);
 }
 
+// 0.1.199: the same turn for one change of the undervolt / power limit / fan curve (n48_tune_live_pure.h)
+void tuneLive(const amdgpu::DeviceContext &dev, const n48captureboot::ReadTicket &ticket, const n48tunelive::Want &want, n48tunelive::Report &r) {
+    r = n48tunelive::Report{}; r.outcome = n48tunelive::Outcome::Busy; r.why = n48tunelive::Why::Owner;
+    if (!enter()) return;
+    struct Exit { ~Exit() { leave(); } } exit;
+    if (__atomic_load_n(&closing, __ATOMIC_ACQUIRE) || __atomic_load_n(&gYield, __ATOMIC_ACQUIRE) ||
+        state.quarantined || n48vcn50::window() || n48vcn50::requested() || keptOwnerReservation() || reserved()) return;
+    if (state.powered != powerReserved() || state.reserved != state.powered) return;
+    if (state.powered && (!context || context->dev != &dev || !amdgpu::vcnrtOwnerHeld() ||
+                          n48vcn48::pending() || n48vcn48::faulted())) return;
+    amdgpu::dal_tune_live(dev, ticket, want, r);
+}
+
 static void idleTick(thread_call_param_t,thread_call_param_t);
 static bool timerReady() {
  if(!idleCall)idleCall=thread_call_allocate(idleTick,nullptr);

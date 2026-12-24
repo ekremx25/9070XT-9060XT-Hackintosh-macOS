@@ -49,6 +49,16 @@ enum Driver {
         return String(describing: v)
     }
 
+    // ---- settings changed while the system runs (kernel driver 0.1.199, Navi48BringupLive.inc) ----
+    /// Tells the driver WHICH saved setting to take now ("tune", "fan", "boost"). No value goes with it: the driver reads the saved one from NVRAM.
+    static func applyLive(_ name: String) -> Bool {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Bringup"))
+        guard svc != 0 else { return false }
+        defer { IOObjectRelease(svc) }
+        return IORegistryEntrySetCFProperty(svc, "Navi48,Apply" as CFString, name as CFString) == KERN_SUCCESS
+    }
+    static func liveAnswer() -> LiveAnswer? { bringupProperty("Navi48,Live").flatMap { LiveAnswer($0) } }
+
     // ---- NVRAM ----
     static func nvram(_ key: String) -> String? {
         let opts = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/options")
@@ -161,6 +171,19 @@ enum Driver {
     }
 }
 
+// "Navi48,Live": "<number> <word>: ..." ("7 applied: undervolt (read back)", "8 waiting: the video engine is in use")
+struct LiveAnswer: Equatable {
+    var number = 0
+    var word = ""        // ready, applied, waiting, refused, rejected, not now, failed
+    var detail = ""
+    init?(_ s: String) {
+        guard let sp = s.firstIndex(of: " "), let n = Int(s[..<sp]) else { return nil }
+        let rest = s[s.index(after: sp)...]
+        guard let c = rest.firstIndex(of: ":") else { return nil }
+        number = n; word = String(rest[..<c]); detail = rest[rest.index(after: c)...].trimmingCharacters(in: .whitespaces)
+    }
+}
+
 // ---- busy boost (kernel n48_boost_pure.h): the NVRAM value is the mode ----
 enum BoostMode: Int, CaseIterable, Identifiable {
     case off = 0, smart = 3, always = 2
@@ -168,7 +191,7 @@ enum BoostMode: Int, CaseIterable, Identifiable {
     var name: String { self == .off ? "Off" : self == .smart ? "Smart" : "Always" }
 }
 
-// ---- undervolt / lower power limit (kernel n48_tune_pure.h). The kernel checks everything again at boot. ----
+// ---- undervolt / lower power limit (kernel n48_tune_pure.h). The kernel checks everything again. ----
 struct Tune: Equatable {
     var uvMv = 0          // mV below stock
     var pptCut = 0        // % below the card's own power limit
@@ -187,13 +210,13 @@ struct Tune: Equatable {
         ("Stock", Tune(), "The card's own voltage and power limit."),
         ("Mild", Tune(uvMv: 30), "Start here: most cards should run it."),
         ("Medium", Tune(uvMv: 50, pptCut: 5), "Cooler. Test it with your heaviest game for an hour."),
-        ("Cool", Tune(uvMv: 50, pptCut: 15), "Clearly less power and noise, a few FPS less in heavy games."),
+        ("Eco", Tune(uvMv: 50, pptCut: 15), "Clearly less power and noise, a few FPS less in heavy games."),
     ]
 }
 
 // "Navi48,Tune": "voltage -50 mV, power -10 %; IN FORCE; limits found (voltage 0..120 mV, power 0..30 %)"
 struct TuneState: Equatable {
-    var known = false            // the kernel driver has the feature (0.1.198 or newer)
+    var known = false            // the kernel driver has the feature (0.1.199 or newer)
     var inForce = Tune()
     var status = ""              // the driver's own words when a request is not in force
     var held = false

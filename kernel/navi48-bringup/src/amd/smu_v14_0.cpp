@@ -94,6 +94,7 @@
 #include "smu_late_dal.h"       // 700: private six-query transport allowlist
 #include "smu_live_telemetry.h"
 #include "smu_live_telemetry_api.h"
+#include "n48_fan_apply.h"      // 0.1.199: at file scope, before kernel_smu_fan_generic.inc names it inside this namespace
 #include "smu_dp_thermal_api.h"
 
 #include <kern/thread.h>          // current_thread(): the owner of the shared mailbox lock
@@ -1134,6 +1135,7 @@ smu_log_metrics(const SmuMetricsResult &res)
 
 #include "kernel_live_telemetry.inc"
 #include "kernel_smu_dp_thermal.inc"
+#include "kernel_smu_tune_live.inc"   // 0.1.199: undervolt / power limit / fan curve while the system runs
 #include "kernel_smu_observe.inc"
 } // namespace amdgpu
 
@@ -1210,7 +1212,7 @@ void smu_resume_rearm()
     // on the 16 KiB kernel stack (panic in this function's stack probe, one second after the wake).
     s3_pristine(gZeroRpmProbe); gZeroRpmProbePublished = 0; gZeroRpmKept = 0;
     s3_pristine(gZeroRpmOverride); gZeroRpmOverridePublished = 0;
-    s3_pristine(gFanGeneric); gFanGenericPublished = 0;
+    s3_pristine(gFanGeneric); gFanGenericPublished = 0; gFanLiveInForce = false;
     s3_pristine(gBoardBootReport); gBoardBootPublished = 0; s3_pristine(gBoardBootSeries); gBoardBootSeriesPublished = 0;
     s3_pristine(g704FixedMemoryState);
     gBootUclkFloorMhz = 0; s3_pristine(gBootUclkReceipt); gBootDpmReady = 0; gPpsmcEarlyPending = 0;

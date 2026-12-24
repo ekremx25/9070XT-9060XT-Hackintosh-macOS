@@ -1,11 +1,12 @@
-// 0.1.198: undervolt and a lower power limit for RDNA4, asked for in NVRAM and applied once per start.
+// 0.1.198: undervolt and a lower power limit for RDNA4, asked for in NVRAM and applied at every start (0.1.199: and while the system runs,
+// n48_tune_live_pure.h, with the same limits).
 // Pure: no kernel, no IO. Host test tests/uni/tune_test.cpp. The idea of the setting is LACT's (github.com/ilya-zlobintsev/LACT, MIT; no code of
 // it is used); the table fields and their meaning are Linux's smu_v14_0_2 (PP_OD_EDIT_VDDGFX_OFFSET, OverDriveTable_t, smu14_driver_if_v14_0.h).
 //
 // What it allows, in the SAME single OverDrive upload as the fan settings (n48_fan_pure.h):
 //   - a negative GFX voltage offset     (FeatureCtrlMask bit 0, VoltageOffsetPerZoneBoundary[0..5], mV, all six zones the same as Linux writes it)
 //   - a lower socket power limit        (FeatureCtrlMask bit 3, Ppt, per cent of the board's own limit)
-// What it never does: a higher voltage, a higher power limit, any clock, any thermal limit, anything while the system runs.
+// What it never does: a higher voltage, a higher power limit, any clock, any thermal limit.
 //
 // The board's own OverDriveLimits (located by n48fan::locateLimits) bound both; this driver's floor on top: kMaxUvMv.
 //

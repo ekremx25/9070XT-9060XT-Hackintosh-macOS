@@ -72,6 +72,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "dcn/navi48_fbname.hpp"
 #include <IOKit/IOLib.h>
 #include "amd/amdgpu_smu.h"
+#include "amd/smu_live_telemetry_api.h"   // 0.1.199: smu_tune_live_attempt
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <kern/thread.h>            // current_thread() - the MM-window priority owner identity
@@ -1126,6 +1127,8 @@ bool Navi48Bringup::bootArgsLineHas(const char *name) {
 
 #include "Navi48BringupUsbQuiesce.inc"
 
+#include "Navi48BringupLive.inc"      // 0.1.199: settings changed while the system runs
+
 // 0.1.198: the run marker of the undervolt / power limit (n48_tune_pure.h). Written at most twice in a session that asked for it, never otherwise.
 static uint32_t gTuneHung;
 static char gTuneMark;      // the last state this session wrote
@@ -1145,6 +1148,10 @@ bool navi48_tune_mark(char state) {
 	gTuneMark = state;
 	return true;
 }
+char navi48_tune_marked() {
+	char now[8] = {};
+	return navi48_nvram_text("navi48-tune-run", now, sizeof now - 1) ? now[0] : '\0';
+}
 static void navi48_tune_finish() {
 	const char mark = n48tune::finishMark(gTuneMark, amdgpu::smu_tune_in_force(), __atomic_load_n(&gTuneHung, __ATOMIC_ACQUIRE) != 0u);
 	if (!mark) return;
@@ -1159,6 +1166,7 @@ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 messa
 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
 	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart) {
+		self->liveHold(true);      // 0.1.199: no change of the settings may start or still run from here on
 		navi48_tune_finish();      // 0.1.198: the tuned session ends normally
 		amdgpu::n1c_note_system_shutdown();
 		self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart", message == kIOMessageSystemWillPowerOff);
@@ -2489,13 +2497,11 @@ bool Navi48Bringup::start(IOService *provider) {
 					}
 					N48LOG("boost: NVRAM navi48-boost=1 read and %s for the next boot", boost ? "DELETED" : "NOT deleted (the boost does not run)");
 				}
-				amdgpu::idle_boost_set(boost, smart);
 				{ const n48boost::WsMode wsm = n48boost::ws_mode(::navi48_nvram_u32("navi48-wspoke")); amdgpu::idle_boost_wspoke_set((uint32_t)wsm);
 				  setProperty("Navi48,BoostWsPoke", wsm == n48boost::WsMode::Rule ? "when needed: a stuck core is poked for WindowServer while the boost holds only when its frames are late often (1 ms, 20 a second)"
 				                                  : wsm == n48boost::WsMode::Always ? "always (NVRAM navi48-wspoke=1): a stuck core is poked at every look while WindowServer's ring has work"
 				                                                                   : "off (NVRAM navi48-wspoke=2)"); }
-				setProperty("Navi48,BusyBoost", smart ? "on, smart (NVRAM navi48-boost=3): as with 2, but browsers, video and window-only programs do not arm it (12 ms in 100 ms, held 1 s)" : boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
-				                                                   : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)") : "off");
+				boostSet(bst, boost, smart);
 			}
 			{   // 895: the application allow-list of the last verified boot (NVRAM navi48-applist; the guard clears it now and writes it again
 				// after this boot is verified), so a program that opens the driver during login is not refused
@@ -2664,6 +2670,7 @@ bool Navi48Bringup::start(IOService *provider) {
 		n48vcn::runStages(*this,vcnStage,onDieDisc,n48::kDiscTmrSize,&dev,&gBringup.psp,established,&gBringup);
 	}
 	armFinalReset();      // After the ladder, so the stage it reached is known
+	liveStart();          // 0.1.199: settings changed while the system runs (after the ladder: the card is up)
 	armUsbQuiesce();      // Before registerService (the platform halt action is installed by it)
 	registerService();
 	return true;
@@ -2740,6 +2747,7 @@ void Navi48Bringup::finishHdmiTermination(void *p, void *) {
 }
 
 void Navi48Bringup::stop(IOService *provider) {
+	liveStop();                 // 0.1.199
 	if (sensorCall) {
 		__atomic_store_n(&sensorClosing, true, __ATOMIC_RELEASE);
 		thread_call_cancel_wait(sensorCall);

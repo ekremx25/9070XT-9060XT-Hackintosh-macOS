@@ -100,6 +100,7 @@ TESTS=(
   "tests/uni/fan_test.cpp|"
   "tests/uni/fan_generic_test.cpp|"
   "tests/uni/tune_test.cpp|"
+  "tests/uni/tune_live_test.cpp|"
   "tests/uni/card_profile_test.cpp|src/amd/card_profile.cpp src/amd/fw_table.cpp"
   "tests/g2/edid_wide_test.cpp|DISPLAY"
   "tests/g2/scanned_base_test.cpp|DISPLAY"

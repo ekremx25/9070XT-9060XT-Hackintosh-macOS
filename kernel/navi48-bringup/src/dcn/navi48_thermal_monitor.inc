@@ -31,3 +31,14 @@ uint32_t thermalMonitorRead(Navi48ThermalReading*out){
  for(unsigned i=0;i<NAVI48_THERMAL_RAW_BYTES;++i)out->raw[i]=r.raw[i];
  return 0;
 }
+// 0.1.199: one change of the undervolt / power limit / fan curve (amd/n48_tune_live_pure.h) takes the same single flight, and like the reading it
+// never falls between a 160 Hz hold and its adoption. A refusal here is "busy": nothing was sent, the driver asks again.
+void tuneLive(const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ if(!gDcn.dev||!gDcn.armed||!dpOperationAcquire())return;
+ struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
+ const auto&hold=dp160PreholdReceipt();
+ if(n48tmon::adopt_pending(__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE)&&hold.result==n48prehold::Result::Held,gDp160Preheld.adopted,
+     hold.heldUs,::now_ns()/1000ull,n48prehold::MaxPolicyAgeUs))return;
+ (void)amdgpu::dal_dp_tune_live(*gDcn.dev,ticket,want,r);
+}

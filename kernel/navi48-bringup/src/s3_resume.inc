@@ -293,6 +293,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 		}
 		break;
 	case kIOMessageSystemWillSleep:
+		self->liveHold(true);      // 0.1.199: no change of the settings while the card is saved and off
 		__atomic_store_n(&self->s3PoweredOn, 0u, __ATOMIC_RELEASE);
 		__atomic_store_n(&self->s3ResumeQueued, 0u, __ATOMIC_RELEASE);
 		if (self->s3Phase == 1u && self->s3ResumeCall) {      // a dark wake and a new sleep before the resume ran: the saved copy is still the one
@@ -348,6 +349,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			n48_s3_mark(false);      // 0.1.80
 			N48LOG("s3resume: the sleep was called off: fence opened, interrupts and the idle poke back");
 		}
+		if (self->s3Phase == 0u || self->s3Phase == 3u) self->liveHold(false);
 		break;
 	}
 	case kIOMessageSystemHasPoweredOn:
@@ -746,6 +748,7 @@ void Navi48Bringup::s3Resume() {
 	(void)amdgpu::n1c_s3_redirect(false);      // The video memory is back: the applications' own mappings run again
 	(void)amdgpu::n1c_s3_hold(false, 0u);      // Every session again (the 0.1.38 experiment answered: a fresh session draws after a resume)
 	s3Phase = 3u;
+	liveHold(false);           // 0.1.199: a change that was waiting goes on 5 s from now
 	// The rate reconciler runs again: whatever rate macOS selected for the main display (60 / 120 / 144 / 160 Hz) is brought back
 	// by the ordinary round, as after a mode change at run time (the main display came back at the firmware's 60 Hz; the second display
 	// already got its own rate back in s3SecondRelight). Until 0.1.50 the hold stayed on after the wake: 60 Hz on the main display while

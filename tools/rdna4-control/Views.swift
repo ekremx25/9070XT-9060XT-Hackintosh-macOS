@@ -137,7 +137,9 @@ struct FanView: View {
                 Text("Presets:")
                 ForEach(FanCurve.presets, id: \.name) { p in
                     Button(p.name) {
-                        if let c = p.curve { m.editCurve = c; m.message = p.note } else { m.message = p.note; m.saveAutomaticFan() }
+                        guard let c = p.curve else { m.saveAutomaticFan(); return }
+                        m.editCurve = c
+                        if m.live { m.saveCurve() } else { m.message = p.note }
                     }
                     .help(p.note)
                 }
@@ -209,7 +211,7 @@ struct FanView: View {
                 Spacer()
                 Toggle("Fans never stop", isOn: Binding(get: { !(m.zeroSaved ?? m.zeroInForce ?? true) },
                                                              set: { m.saveZero(fansMayStop: !$0) }))
-                Button("Save curve") { m.saveCurve() }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
+                Button(m.live ? "Apply" : "Save curve") { m.saveCurve() }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
             }
         }
     }
@@ -250,7 +252,7 @@ struct PerformanceView: View {
                     }
                 }.padding(6)
             }
-            Text("No overclocking: the driver sends settings to the power chip only while it starts, and never above the card's stock values. Every setting here takes effect after a restart.")
+            Text("No overclocking: the driver never asks the card for more than its stock values. The clock floor takes effect after a restart\(m.live ? "; the busy boost, the fan curve and the undervolt at once" : ", like every other setting here").")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
         }
@@ -266,7 +268,7 @@ struct TuneView: View {
         let t = m.tune
         VStack(alignment: .leading, spacing: 16) {
             if !t.known {
-                Label("This needs RDNA4 kernel driver 0.1.198 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+                Label("This needs RDNA4 kernel driver 0.1.199 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
             } else {
                 if t.held {
                     Label("The undervolt is switched off for safety: the Mac did not end its last undervolted session normally (freeze, forced power-off, power cut), or the card did not take the setting. Choose a smaller value and save it again.", systemImage: "exclamationmark.triangle.fill")
@@ -282,7 +284,10 @@ struct TuneView: View {
                 HStack {
                     Text("Presets:")
                     ForEach(Tune.presets, id: \.name) { p in
-                        Button(p.name) { m.editTune = Tune(uvMv: min(p.tune.uvMv, t.maxUv), pptCut: min(p.tune.pptCut, t.maxCut)); m.message = p.note }.help(p.note)
+                        Button(p.name) {
+                            m.editTune = Tune(uvMv: min(p.tune.uvMv, t.maxUv), pptCut: min(p.tune.pptCut, t.maxCut))
+                            if m.live { m.saveTune(m.editTune) } else { m.message = p.note }
+                        }.help(p.note).disabled(m.busy)
                     }
                 }
                 GroupBox {
@@ -298,11 +303,11 @@ struct TuneView: View {
                             Text("Now: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption)
                             Spacer()
                             Button("Back to stock") { m.saveTune(Tune()) }.disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
-                            Button("Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction).disabled(m.busy || (m.editTune == m.tuneSaved && t.status.isEmpty))
+                            Button(m.live ? "Apply" : "Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction).disabled(m.busy || (m.editTune == m.tuneSaved && t.status.isEmpty))
                         }
                     }.padding(6)
                 }
-                Text("Takes effect after a restart. The driver sends it once while it starts, checks it against the card's own limits and reads it back; it never raises voltage, power or clocks. If the Mac freezes with it, hold the power button: the next start uses the stock values by itself.")
+                Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " The driver checks it against the card's own limits and reads it back; it never raises voltage, power or clocks. If the Mac freezes with it, hold the power button: the next start uses the card's stock values by itself.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()

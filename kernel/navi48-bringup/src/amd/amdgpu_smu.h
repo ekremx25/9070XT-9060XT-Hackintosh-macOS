@@ -49,6 +49,7 @@
 
 uint32_t navi48_nvram_u32(const char *name);   // roadmap-4k160 886: Navi48Bringup.cpp (a small decimal number from NVRAM; anything else = 0)
 void navi48_tune_note_hang();             // 0.1.198: Navi48Bringup.cpp: the GPU hung in this session (a flag; any thread)
+char navi48_tune_marked();                 // 0.1.199: the same variable as it reads now ('\0' = absent)
 bool navi48_tune_mark(char state);      // 0.1.198: Navi48Bringup.cpp: NVRAM navi48-tune-run = state, synced and read back
 size_t navi48_nvram_text(const char *name, char *out, size_t cap);   // UNI: Navi48Bringup.cpp (raw NVRAM bytes, 0 = absent or too long)
 

@@ -205,6 +205,20 @@ void dal_n44_sensors(const DeviceContext &dev, const n48captureboot::ReadTicket 
     smu_n44_sensors_locked(dev, ticket, out);
 }
 
+// 0.1.199: the same bracket for one change of the undervolt / power limit / fan curve (no DisplayPort owner is kept in this session).
+void dal_tune_live(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket, const n48tunelive::Want &want, n48tunelive::Report &r) {
+    SmuTrySeq sequence;
+    if (!sequence.held || smu_dp_policy_owned() || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE)) return;
+    const bool video = n48vcnrt::powerReserved();
+    if (video ? !vcnrtOwnerHeld() : !owner_cas(kOwnerIdle, kOwnerDal)) return;
+    struct Release {
+        bool acquired;
+        ~Release() { if (acquired) owner_cas(kOwnerDal, kOwnerIdle); }
+    } release{!video};
+    if (n48dcn::modeTrialBusy() || gDal.latch.stopped || smu_dp_policy_owned()) return;
+    smu_tune_live_locked(dev, ticket, 0u, want, r);
+}
+
 static n48n_scan_status gSt;             // file-scope: the stack stays small; used only while gDalOwner is 1
 static n48n_scan_query gQ;
 
@@ -1329,6 +1343,30 @@ bool dal_dp_thermal_monitor(DeviceContext&dev,n48tmon::Reading*out,uint64_t end,
   gDpMemory.receipt=after;
  }
  return ok;
+}
+// 0.1.199: one change of the undervolt / power limit / fan curve under the kept DisplayPort owner: the reading's bracket above, message for
+// message (announced epoch, clock operation, mailbox lock, receipt moved by exactly the messages that were answered).
+bool dal_dp_tune_live(DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ if(n48vcn50::window()||vcn50Closing())return false;
+ const auto token=__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);
+ if(!token)return false;
+ struct Announce{Announce(){__atomic_add_fetch(&gDpThermalMonitorEpoch,1u,__ATOMIC_SEQ_CST);}
+                 ~Announce(){__atomic_add_fetch(&gDpThermalMonitorEpoch,1u,__ATOMIC_SEQ_CST);}}announce;
+ DpClockOperation operation(token);if(!operation.held)return false;
+ if(vcn60Active()&&(n48vcn50::window()||vcn50Closing()))return false;
+ SmuSeq sequence;
+ if(!sequence.held||!dal_dp_thermal_owned(dev,token)||
+   (gDpMemory.phase!=n48dpmem::Phase::Qualified&&gDpMemory.phase!=n48dpmem::Phase::Held))return false;
+ const auto before=smu_traffic_serial();
+ if(before!=gDpMemory.receipt)return false;
+ smu_tune_live_locked(dev,ticket,token,want,r);
+ const auto after=smu_traffic_serial();
+ if(after!=before){
+  if(r.outcome==n48tunelive::Outcome::Fault||after<before||after-before!=r.messages||!dal_dp_thermal_owned(dev,token))return dp_clock_health_fault(n48dpclock::Ownership);
+  gDpMemory.receipt=after;
+ }
+ return true;
 }
 bool dal_dp_thermal_channels(const DeviceContext&dev,uint32_t token,uint32_t*out,uint64_t end){
  if(!out||!smu_dp_thermal_channel_query_owned(dev,token))return false;

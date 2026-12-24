@@ -34,6 +34,8 @@ final class Model: ObservableObject {
     @Published var editTune = Tune()
     @Published var message: String? = nil
     @Published var busy = false
+    @Published var live = false              // the driver can take settings while the system runs (0.1.199)
+    private var waiting: (number: Int, what: String)? = nil      // a change the driver holds until the card is free
 
     private var timer: Timer?
     private var tick = 0
@@ -63,6 +65,7 @@ final class Model: ObservableObject {
         }
         tick += 1
         if tick % 5 == 0 { refreshState() }
+        if let w = waiting, let a = Driver.liveAnswer(), a.number > w.number { waiting = nil; refreshState(); tell(a, what: w.what) }
     }
 
     func refreshState() {
@@ -81,6 +84,7 @@ final class Model: ObservableObject {
         let boost = Driver.bringupProperty("Navi48,BusyBoost") ?? ""
         boostInForce = boost.hasPrefix("on, smart") ? .smart : boost.hasPrefix("on") ? .always : .off
         tune = TuneState(Driver.bringupProperty("Navi48,Tune"))
+        live = Driver.liveAnswer() != nil
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
         idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "off (the card stays at full clock on the desktop too)" : "on (the card rests when idle)"
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
@@ -107,18 +111,44 @@ final class Model: ObservableObject {
     }
 
     // ---- saving ----
-    private func save(_ commands: [String], what: String) {
-        busy = true; message = nil
-        let err = Driver.runAsAdmin(commands, prompt: "RDNA4 Control will save: \(what) (takes effect after a restart).")
+    /// `now`: the name the driver knows this setting by when it can take it at once (kernel 0.1.199 or newer); it is saved for every start as well.
+    private func save(_ commands: [String], what: String, now: String? = nil) {
+        busy = true; message = nil; waiting = nil
+        let name = live ? now : nil
+        let err = Driver.runAsAdmin(commands, prompt: name != nil ? "RDNA4 Control will apply and save: \(what)." : "RDNA4 Control will save: \(what) (takes effect after a restart).")
         busy = false
         refreshState()
         if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)" }
+        else if let name { applyNow(name, what: what) }
         else { message = "\(what) saved. It takes effect after a restart." }
+    }
+
+    private func applyNow(_ name: String, what: String) {
+        let before = Driver.liveAnswer()?.number ?? 0
+        guard Driver.applyLive(name) else { message = "\(what) saved. It takes effect after a restart."; return }
+        busy = true; message = "\(what): applying…"
+        Task { @MainActor in
+            for _ in 0..<50 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if let a = Driver.liveAnswer(), a.number > before { busy = false; refreshState(); tell(a, what: what); return }
+            }
+            busy = false; refreshState()
+            message = "\(what) saved. The driver did not answer yet; it takes effect after a restart at the latest."
+        }
+    }
+
+    private func tell(_ a: LiveAnswer, what: String) {
+        switch a.word {
+        case "applied": message = "\(what): in force now, and saved for every start."
+        case "waiting": waiting = (a.number, what); message = "\(what) saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free."
+        case "not now": message = "\(what) saved. The card stayed busy: it takes effect after a restart."
+        default: message = "\(what) was not applied: \(a.detail)."
+        }
     }
 
     func saveCurve() {
         guard editCurve.problem(limits) == nil else { return }
-        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan curve")
+        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan curve", now: "fan")
     }
     /// Safari's GPU path on / off (rc7l): at once, no restart; the installed guard helper makes or takes back the links.
     func setSafariGPU(_ on: Bool) {
@@ -132,14 +162,14 @@ final class Model: ObservableObject {
         else { message = on ? (video.safariMetal ? "Safari uses the card again. Quit Safari and open it again." : "Turned on, but the link could not be made: see RDNA4 Report (safari.txt).")
                             : "Safari draws and decodes video in software now. Quit Safari and open it again." }
     }
-    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan") }
+    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan", now: "fan") }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan stop setting") }
-    func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))") }
+    func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     func saveTune(_ t: Tune) {
         guard tune.known, (0...max(tune.maxUv, 0)).contains(t.uvMv), (0...max(tune.maxCut, 0)).contains(t.pptCut) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage and power" : "Undervolt (\(t.text))")
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage and power" : "Undervolt (\(t.text))", now: "tune")
     }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {

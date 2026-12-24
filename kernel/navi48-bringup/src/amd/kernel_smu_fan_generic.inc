@@ -15,6 +15,7 @@ static n48tune::Request gTuneRequest;
 static n48tune::Limits gTuneLimits;
 static n48tune::Start gTuneStart = n48tune::Start::None;
 static bool gTuneLatched, gTuneInForce, gTuneLimitsRead;
+static bool gFanLiveInForce;      // 0.1.199: the curve in gFanRequest was put in force by a live change of this SMU lifetime (kernel_smu_tune_live.inc)
 static uint32_t gTuneReason = uint32_t(n48tune::Reason::NoRequest);
 static void smu_tune_hold(n48tune::Reason why) {
     gTuneStart = n48tune::Start::Hold; gTuneInForce = false; gTuneReason = uint32_t(why);
@@ -148,14 +149,14 @@ void smu_fan_generic_describe(char *out, size_t cap) {
     if (!out || !cap) return;
     const auto *r = smu_fan_generic_record();
     char req[96];
-    if (!gFanRequest.any()) snprintf(req, sizeof req, "no generic request");
+    if (!gFanRequest.any()) snprintf(req, sizeof req, gFanLiveInForce ? "automatic curve" : "no generic request");
     else if (gFanRequest.curve)
         snprintf(req, sizeof req, "zero %d, curve %u:%u %u:%u %u:%u %u:%u %u:%u", gFanRequest.zero, gFanRequest.temp[0], gFanRequest.pwm[0],
                  gFanRequest.temp[1], gFanRequest.pwm[1], gFanRequest.temp[2], gFanRequest.pwm[2], gFanRequest.temp[3], gFanRequest.pwm[3],
                  gFanRequest.temp[4], gFanRequest.pwm[4]);
     else snprintf(req, sizeof req, "zero %d, automatic curve", gFanRequest.zero);
     snprintf(out, cap, "%s; %s; board limits %s (temp %u..%u C, fan %u..%u %%)", req,
-             !r ? "not attempted" : n48fan::confirmed(*r) ? "IN FORCE" : r->state == n48zero::State::Skipped ? "skipped" : "FAILED",
+             gFanLiveInForce ? "IN FORCE" : !r ? "not attempted" : n48fan::confirmed(*r) ? "IN FORCE" : r->state == n48zero::State::Skipped ? "skipped" : "FAILED",
              gFanLimits.valid ? "found" : "not found",
              gFanLimits.tempMin, gFanLimits.tempMax, gFanLimits.pwmMin, gFanLimits.pwmMax);
     if (gFanReason) {

@@ -1,0 +1,155 @@
+// 0.1.199: the undervolt / power limit and the fan curve changed while the system runs (n48_tune_live_pure.h). Included after
+// kernel_smu_dp_thermal.inc: under the kept DisplayPort owner it runs exactly like the temperature reading (the same capture object, the same
+// pinned table address, the same few 1 ms messages), without one it runs like the RX 9060 XT's sensor reading (kernel_live_telemetry.inc).
+// Values are never taken from a caller: they come from NVRAM, which only an administrator can write.
+#include "n48_tune_live_pure.h"
+static n48tunelive::Report gTuneLive;
+struct SmuTuneLiveIO {
+    const DeviceContext &dev; const n48captureboot::ReadTicket &ticket;
+    DpThermalCapture *dp;                    // the DisplayPort owner's guard, or nullptr = the shared path (idle or video DAL owner, taken by the caller)
+    uint64_t generation, offset, end;
+    static constexpr uint64_t kAnswerUs = 1000000;      // one message; the known answers take about 1 ms
+    bool slot() const {
+        const auto &a = gDriverTableBootAddress;
+        return a.acknowledged && a.dev == &dev && a.bar0 == dev.bar0 && a.offset == offset && a.serial && a.serial <= smu_traffic_serial() &&
+            a.generation == generation && dev.vramMcBase && dev.vramMcBase <= UINT64_MAX - offset && a.mc == dev.vramMcBase + offset && dev.bar0 &&
+            navi48_bar0_write_combined() && !(offset & 0xffffu) && offset <= dev.bar0Size && kSMUDriverTableSize <= dev.bar0Size - offset &&
+            offset <= dev.vramLimit && kSMUDriverTableSize <= dev.vramLimit - offset && offset <= dev.vramSizeBytes && kSMUDriverTableSize <= dev.vramSizeBytes - offset;
+    }
+    bool owns() const {
+        if (probe_now_us() >= end || !ticket.current(&dev) || __atomic_load_n(&gSmuOwner, __ATOMIC_ACQUIRE) != current_thread() || !gSmuDepth ||
+            !dev.smuOnline || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE) || __atomic_load_n(&dev.smuMetrics.generation, __ATOMIC_ACQUIRE) != generation ||
+            dev.smuMetrics.activeGeneration != generation || !slot()) return false;
+        if (dp) return dp->owns();
+        return !smu_dp_policy_owned() && !vcnrtOtherSmuOwner() &&
+            (!n48vcnrt::powerReserved() || (!n48vcnrt::keptOwnerReservation() && vcnrtOwnerHeld()));
+    }
+    bool poison(uint8_t pattern) {
+        if (!owns() || !smu_table_hdp_available(dev)) return false;
+        bar0_memset_vram(dev, offset, uint32_t(pattern) * 0x01010101u, n48tunelive::WindowBytes);
+        if (!smu_table_publish_cpu_writes(dev, [&] { return owns(); })) return false;
+        const volatile uint8_t *p = dev.bar0 + offset;
+        for (uint32_t i = 0; i < n48tunelive::WindowBytes; ++i) if (p[i] != pattern) return false;
+        return owns();
+    }
+    // One message, no retry. The boot's DPM snapshot (UCLK / FCLK / display clock levels) stays valid: an OverDrive table with only the voltage,
+    // power and fan bits does not change any of them, so smu_boot_dpm_before_ppsmc is not asked (it would end the 160 Hz hold).
+    void send(uint32_t msg, uint32_t param, n48tunelive::Reply &out) {
+        out = {};
+        uint32_t dal[3]{}, after[3]{};
+        probe_mailbox_snapshot(dev, dal, n48dal::kRegMsg, n48dal::kRegArg, n48dal::kRegResp);
+        const bool dalIdle = dal[2] == SMUResp::OK || (!dal[0] && !dal[1] && !dal[2]);
+        if (!owns() || !dalIdle || __atomic_load_n(&gPpsmcEarlyPending, __ATOMIC_ACQUIRE) || smu_traffic_serial() == UINT64_MAX) return;
+        const uint64_t start = probe_now_us();
+        smu_note_traffic(); out.sent = true;
+        WREG32(dev, n48dal::kPpsmcResp, 0); WREG32(dev, n48dal::kPpsmcArg, param); WREG32(dev, n48dal::kPpsmcMsg, msg);
+        uint32_t resp = 0;
+        for (uint32_t i = 0; i < 1100u; ++i) { resp = RREG32(dev, n48dal::kPpsmcResp); if (resp || probe_now_us() - start >= kAnswerUs) break; IOSleep(1); }
+        probe_mailbox_snapshot(dev, after, n48dal::kRegMsg, n48dal::kRegArg, n48dal::kRegResp);
+        const bool ours = RREG32(dev, n48dal::kPpsmcMsg) == msg && dal[0] == after[0] && dal[1] == after[1] && dal[2] == after[2];
+        out.response = resp == 0xFFFFFFFFu || !ours ? 0u : resp;
+        SMU_LOG("tune live: message %#x %u: answer %#x in %llu us%s", msg, param, resp, (unsigned long long)(probe_now_us() - start), ours ? "" : " (another writer)");
+        if (!out.response) {      // uncertain: nobody writes to this mailbox again in this session
+            __atomic_store_n(&gPpsmcEarlyPending, 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&gLiveMetricsFault, 1u, __ATOMIC_RELEASE);
+            smu_boot_dpm_invalidate();
+        }
+    }
+    bool answered() const { return RREG32(dev, n48dal::kPpsmcResp) == SMUResp::OK; }
+    void exportTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableSmu2Dram, 8, o); }
+    void importTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableDram2Smu, 8, o); }
+    void settle(n48tunelive::Reply &o) { send(PPSMC::GetSmuVersion, 0, o); }      // after a "no": a harmless query, its OK replaces the "no" in the answer register
+    bool copy(uint8_t *dst, uint32_t bytes) {
+        if (bytes != n48tunelive::WindowBytes || !owns()) return false;
+        const volatile uint8_t *p = dev.bar0 + offset;
+        __asm__ __volatile__("mfence" ::: "memory");
+        for (uint32_t i = 0; i < bytes; ++i) dst[i] = p[i];
+        __asm__ __volatile__("mfence" ::: "memory");
+        for (uint32_t i = 0; i < bytes; ++i) if (dst[i] != p[i]) return false;
+        return owns();
+    }
+    bool stage(const uint8_t *src) {
+        if (!owns()) return false;
+        bar0_memcpy_to_vram(dev, offset, src, n48fan::OdBytes);
+        if (!smu_table_publish_cpu_writes(dev, [&] { return owns(); })) return false;
+        const volatile uint8_t *p = dev.bar0 + offset;
+        for (uint32_t i = 0; i < n48fan::OdBytes; ++i) if (p[i] != src[i]) return false;
+        return owns();
+    }
+};
+// The caller holds the mailbox lock and the owner of its path (token != 0: the DisplayPort owner). r->messages is what the caller's receipt moves by.
+void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket, uint32_t token, const n48tunelive::Want &want, n48tunelive::Report &r) {
+    r = n48tunelive::Report{};
+    r.outcome = n48tunelive::Outcome::Busy; r.why = n48tunelive::Why::Owner;
+    const auto &probe = gZeroRpmProbe;
+    if (n48fan::qualifyGeneric(probe) != n48zero::Reason::None) { r.outcome = n48tunelive::Outcome::Refused; r.why = n48tunelive::Why::NoCapture; return; }
+    const auto &a = gDriverTableBootAddress;
+    if (!ticket.current(&dev) || !dev.rmmio || uint64_t(n48dal::kPpsmcResp) * 4 + 4 > dev.rmmioSize || !dev.ip.isResolved(IPBlock::MP1, 1) ||
+        SOC15_REG_OFFSET_BIDX(dev, IPBlock::MP1, 1, MP1Regs::C2PMSG_66) != n48dal::kPpsmcMsg ||
+        SOC15_REG_OFFSET_BIDX(dev, IPBlock::MP1, 1, MP1Regs::C2PMSG_82) != n48dal::kPpsmcArg ||
+        SOC15_REG_OFFSET_BIDX(dev, IPBlock::MP1, 1, MP1Regs::C2PMSG_90) != n48dal::kPpsmcResp ||
+        dev.vramBase > UINT64_MAX - kSMUDriverTableVRAMOffset || gLiveMetricsActive || gDpThermalActive) return;
+    const uint64_t start = probe_now_us(), offset = dev.vramBase + kSMUDriverTableVRAMOffset, end = start + 4 * SmuTuneLiveIO::kAnswerUs;
+    const auto fan = n48fan::locateLimits(probe.samples[0].raw, probe.samples[0].changedEnd);
+    const auto lim = n48tune::limits(fan, probe.samples[0].raw);
+    gFanLimits = fan; gTuneLimits = lim; gTuneLimitsRead = true;
+    N48LogQuiet quiet;      // as the temperature reading: a verbose console must not stretch the hold
+    if (token) {
+        n48dpmem::BootTables tables{};
+        if (!smu_boot_dpm_copy(dev, &tables)) return;
+        DpThermalCapture guard{dev, token, tables.epoch, a.generation, offset, end};
+        SmuTuneLiveIO io{dev, ticket, &guard, a.generation, offset, end};
+        n48tunelive::run(io, want, lim, fan, probe.samples[2].raw, r);
+    } else {
+        SmuTuneLiveIO io{dev, ticket, nullptr, a.generation, offset, end};
+        n48tunelive::run(io, want, lim, fan, probe.samples[2].raw, r);
+    }
+}
+// One attempt (the driver's own thread call, no lock held). `tune` / `fan`: which saved setting is asked for. Returns true when the card's
+// mailbox was busy and the caller should come back; *text = one line for the registry and the log.
+bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket &ticket, bool tune, bool fan, bool last, char *text, size_t cap) {
+    using namespace n48tunelive;
+    Want w; const bool before = gTuneInForce;
+    if (tune) {
+        char t[12] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
+        const auto why = tl ? n48tune::parse(t, tl, w.request) : n48tune::Reason::NoRequest;
+        if (why != n48tune::Reason::None && why != n48tune::Reason::NoRequest) { snprintf(text, cap, "refused: undervolt: %s", n48tune::reasonName(why)); return false; }
+        w.tune = true;
+    }
+    if (fan) {
+        char c[64] = {}; const size_t cl = navi48_nvram_text("navi48-fan-curve", c, sizeof c - 1);
+        w.fan = true;
+        if (cl) {
+            const auto why = n48fan::parseCurve(c, cl, w.points);
+            if (why != n48fan::Reason::None) { snprintf(text, cap, "refused: fan curve: %s", n48fan::reasonName(why)); return false; }
+            w.curve = true;
+        }
+    }
+    const bool tuned = w.tune && w.request.any();
+    if (__atomic_load_n(&gLiveMetricsFault, __ATOMIC_ACQUIRE)) { snprintf(text, cap, "refused: the power firmware did not answer earlier in this session"); return false; }
+    // looked at before the marker is written, so that waiting for a long video does not write NVRAM: under the DisplayPort owner a powered video engine excludes this path
+    if (!last && (smu_dp_policy_owned() ? smu_query_probe_owned() : vcnrtOtherSmuOwner())) { snprintf(text, cap, "waiting: the video engine is in use"); return true; }
+    if (tuned && navi48_tune_marked() != '1' && !navi48_tune_mark('1')) { snprintf(text, cap, "refused: %s", whyName(Why::Marker)); return false; }      // no marker, no tuning
+    Report r;
+    if (smu_dp_policy_owned()) n48dcn::tuneLive(ticket, w, r); else n48vcnrt::tuneLive(dev, ticket, w, r);
+    if (r.outcome == Outcome::Busy && !last) { snprintf(text, cap, "waiting: %s", whyName(r.why)); return true; }
+    gTuneLive = r;
+    if (const char m = markAfter(r, w.tune, tuned, before)) if (navi48_tune_marked() != m) (void)navi48_tune_mark(m);
+    const bool ok = r.outcome == Outcome::Applied || r.outcome == Outcome::Same;
+    if (ok) {      // from here on this is what a wake from sleep sends again
+        if (w.tune) { gTuneLatched = true; gTuneRequest = w.request; gTuneInForce = tuned; gTuneStart = tuned ? n48tune::Start::Apply : n48tune::Start::None;
+                      gTuneReason = uint32_t(tuned ? n48tune::Reason::None : n48tune::Reason::NoRequest); }
+        if (w.fan) { const int zero = gFanRequest.zero; gFanRequest = w.points; gFanRequest.zero = zero; gFanRequest.curve = w.curve; gFanLiveInForce = true; gFanReason = 0; }
+    } else if (w.tune && (r.outcome == Outcome::Unconfirmed || r.outcome == Outcome::Fault)) {
+        gTuneRequest = w.request; gTuneInForce = false; gTuneStart = n48tune::Start::Hold; gTuneReason = uint32_t(n48tune::Reason::Firmware);
+    }
+    snprintf(text, cap, "%s: %s%s%s%s", ok ? "applied" : r.outcome == Outcome::Busy ? "not now" : r.outcome == Outcome::Rejected ? "rejected" : r.outcome == Outcome::Refused ? "refused" : "failed",
+             w.tune ? "undervolt" : "", w.tune && w.fan ? " and " : "", w.fan ? "fan curve" : "", ok ? r.outcome == Outcome::Same ? " (already in force)" : " (read back)" : "");
+    if (!ok) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, ": %s", whyName(r.why)); }
+    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x; asked: voltage -%u mV, power -%u %%", text, r.mask, r.messages, r.uploads, r.response,
+            w.tune ? w.request.uvMv : gTuneRequest.uvMv, w.tune ? w.request.pptCut : gTuneRequest.pptCut);
+    if (r.outcome == Outcome::Unconfirmed && r.after[n48fan::OdMaxOp])      // which bytes the firmware shows differently
+        for (uint32_t i = 4, n = 0; i < n48fan::OdBytes && n < 12; ++i)
+            if (!n48fan::dynamicField(i) && r.after[i] != r.payload[i]) { ++n; SMU_LOG("tune live: byte %u: was %#x, sent %#x, reads %#x", i, r.before[i], r.payload[i], r.after[i]); }
+    return false;
+}

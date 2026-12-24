@@ -296,6 +296,20 @@ private:
 	void startSensors();
 	void refreshSensors(IOService *accelerator);
 	static void sensorTick(thread_call_param_t, thread_call_param_t);
+	// 0.1.199: settings changed while the system runs (Navi48BringupLive.inc). Kept last.
+	thread_call_t liveCall { nullptr };
+	volatile UInt32 liveWant { 0 };        // bit 0 the undervolt / power limit, bit 1 the fan curve
+	volatile UInt32 liveHeld { 0 };        // sleep, restart, stop: no attempt starts
+	uint32_t liveTries { 0 }, liveSeq { 0 };
+	void liveStart();
+	void liveStop();
+	void liveHold(bool on);
+	void liveQueue(uint32_t ms);
+	void liveSay(const char *text);
+	void boostSet(uint32_t nvram, bool on, bool smart);
+	static void liveTick(thread_call_param_t, thread_call_param_t);
+public:
+	IOReturn setProperties(OSObject *properties) override;
 };
 
 
