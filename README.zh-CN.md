@@ -71,11 +71,13 @@ macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](ht
 
 ## 功能与验证记录
 
-下列记录对应特定版本和硬件配置。0.10.0 的验证范围见上文。
+下列记录对应特定版本和硬件配置；各版本测试了哪些内容见[更新日志](CHANGELOG.md)。
 
 | 项目 | 已记录的行为 |
 |---|---|
-| 桌面与 Metal | WindowServer 和应用使用 Metal；OpenGL 通过 Apple 的 GL-on-Metal 渲染器运行 |
+| 桌面与 Metal | WindowServer 和应用使用 Metal |
+| OpenGL | 通过 Apple 的 GL-on-Metal 渲染器运行；在每帧 4,000 次绘制的测试程序中，0.10.9 从约 70 fps 提高到 128 fps（RX 9070 XT） |
+| Vulkan 游戏 | 在 **RDNA4 Vulkan Games** 中切换过的游戏使用 RDNA4 自带的 Vulkan 驱动；Euro Truck Simulator 2 在 2560×1440 下达到 110–120 fps（0.10.8，RX 9070 XT） |
 | 显示器 | 参考 4K DP 显示器 160 Hz，副屏 165 Hz；根据 EDID 列出模式，HDMI 模式取决于显示布局 |
 | 热插拔 | 副屏插拔与换接口测试，包括视频播放时；主屏换接口需要选择启用 |
 | 网页图形 | WebGL、Safari WebGPU 计算和 PNG 回读；各版本检查见版本说明 |
@@ -90,10 +92,11 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 
 | 显卡 | 板卡 | 使用记录 | 对应版本 |
 |---|---|---|---|
-| RX 9070 XT | PowerColor（PCI 子系统 148c:2435） | 开发者日常使用，DP 4K 160 Hz + 1080p 165 Hz；上述 0.10.0 GPU 检查 | 0.1.9、0.10.0 |
-| RX 9070 XT | XFX，包括 Swift | 用户报告 Metal 桌面和 DP 2560×1440 144 Hz | rc6c–rc6v，[#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2)、[#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
+| RX 9070 XT | PowerColor（PCI 子系统 148c:2435） | 开发者日常使用，DP 4K 160 Hz + 1080p 165 Hz；0.10.0 的 GPU 检查和 0.10.9 的 OpenGL 画面测试 | 0.1.9–0.10.9 |
+| RX 9070 XT | XFX，包括 Swift | 用户报告 Metal 桌面、DP 2560×1440 144 Hz 和 2560×1080 200 Hz。到 0.10.8 为止，同时连接的 HDMI 显示器不亮；0.10.9 应能点亮，但尚未在这款显卡上确认 | rc6c–rc6v、0.10.8，[#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2)、[#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE（1da2:a493） | 测试者报告桌面/Metal、DP + HDMI、仅 HDMI 与硬件视频；Geekbench Metal 89,469 和 97,573；16 GB 板卡配 DP 2560×1440 显示器报告 0.1.9 正常 | rc4r–rc6x、0.1.9 |
-| RX 9060 XT | Sapphire Nitro+ 16 GB | 用户报告 DP 启用时 HDMI 黑屏，以及 310 Hz 显示器最高仅列出 240 Hz；正在检查独立试验 | 0.1.9，[#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+| RX 9060 XT | Sapphire Nitro+ 16 GB | 用户报告 DP 启用时 HDMI 黑屏，以及 310 Hz 显示器最高仅列出 240 Hz；测试者用 HDMI 试验版确认了 HDMI 副屏和 120/240 Hz 切换，310 Hz 未确认 | 0.1.9，[#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
+| RX 9070 XT | Sapphire PURE 16 GB | 测试者确认 HDMI 副屏可用，并在连接 1080p HDMI 显示器时于 DP 上运行 2560×1440 165 Hz（#27） | 0.10.2-hdmi7 |
 
 ## 文档
 
@@ -118,7 +121,7 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 
 AV1/VP9 解析器、插件结构和 YouTube 用户脚本使用了 DrogaBox 与 Izzy 的工作。[vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT 声明](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-感谢 **Zephyr-Lyu** 的 #17–#23 与恢复依赖，以及 **moka12579** 的 #16 和此前 ETS2/传感器工作。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
+感谢 **Zephyr-Lyu** 的 #17–#23 与恢复依赖，以及 **moka12579** 的 #16、#36（OpenGL）以及 ETS2 和传感器方面的工作。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
 
 ## 许可证
 

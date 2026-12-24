@@ -77,11 +77,13 @@ When macOS starts, open **Applications -> RDNA4 -> RDNA4 Uninstall** to remove t
 
 ## Features and recorded validation
 
-These results cover specific releases and hardware layouts. The 0.10.0 validation scope is described above.
+These results cover specific releases and hardware layouts; the [changelog](CHANGELOG.md) says what was tested in each release.
 
 | Area | Recorded behavior |
 |---|---|
-| Desktop and Metal | WindowServer and applications use Metal; OpenGL uses Apple's GL-on-Metal renderer |
+| Desktop and Metal | WindowServer and applications use Metal |
+| OpenGL | Runs through Apple's GL-on-Metal renderer; with 4,000 draws per frame 0.10.9 went from about 70 to 128 fps in our test program (RX 9070 XT) |
+| Vulkan games | Games switched in **RDNA4 Vulkan Games** use RDNA4's own Vulkan driver; Euro Truck Simulator 2 at 2560×1440 ran at 110–120 fps (0.10.8, RX 9070 XT) |
 | Displays | A reference 4K DisplayPort monitor at 160 Hz with a second display at 165 Hz; EDID-based mode lists and layout-dependent HDMI modes |
 | Hot-plug | Second-display plug, unplug and move tests, including video playback; main-display moves are opt-in |
 | Web graphics | WebGL, Safari WebGPU compute and PNG readback; see release notes for version-specific checks |
@@ -96,11 +98,10 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 
 | Card | Board | Recorded use | Reported with |
 |---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | Developer's daily system; 4K 160 Hz + 1080p 165 Hz on DisplayPort; 0.10.0 GPU checks described above | 0.1.9, 0.10.0 |
-| RX 9070 XT | XFX, including a Swift | User reports of desktop with Metal and 2560×1440 at 144 Hz on DisplayPort | rc6c–rc6v, issues [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) and [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | Developer's daily system; 4K 160 Hz + 1080p 165 Hz on DisplayPort; GPU checks of 0.10.0 and the OpenGL picture test of 0.10.9 | 0.1.9–0.10.9 |
+| RX 9070 XT | XFX, including a Swift | User reports of desktop with Metal, 2560×1440 at 144 Hz and 2560×1080 at 200 Hz on DisplayPort. An HDMI monitor beside it stayed dark up to 0.10.8; 0.10.9 is meant to light it, not confirmed on this card yet | rc6c–rc6v, 0.10.8, issues [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) and [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | Tester reports of desktop/Metal, DisplayPort + HDMI, HDMI alone and hardware video; Geekbench Metal results 89,469 and 97,573; a 16 GB card with a 2560×1440 DP display reported fine on 0.1.9 | rc4r–rc6x, 0.1.9 |
 | RX 9060 XT | Sapphire Nitro+ 16 GB | A user reported HDMI dark when DisplayPort was on, plus a 240 Hz ceiling on a 310 Hz monitor. HDMI second display and 120/240 Hz switching confirmed by tester with hdmi trials; 310 Hz was not confirmed | 0.1.9, issue [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
-
 | RX 9070 XT | Sapphire PURE 16 GB | Tester confirmed HDMI second display and 2560×1440 at 165 Hz on DisplayPort with a 1080p HDMI display connected (#27) | 0.10.2-hdmi7 |
 
 ## Documentation
@@ -126,7 +127,7 @@ This work builds on the Navi48 / Cobalt64 bases, RDNA4FB (Sunneva N. Mariu), Mes
 
 AV1/VP9 parser and plug-in structure, and the YouTube userscript, use work from DrogaBox and Izzy's project. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT notice](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, and **moka12579** for #16 and earlier ETS2/sensor work. Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
+Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, and **moka12579** for #16, #36 (OpenGL) and the ETS2 and sensor work. Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
 
 ## License
 

@@ -71,11 +71,13 @@ macOS açılıyorsa **Applications -> RDNA4 -> RDNA4 Uninstall** sürücüyü ka
 
 ## Özellikler ve kayıtlı doğrulamalar
 
-Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir. 0.10.0'ın doğrulama kapsamı yukarıda açıklanmıştır.
+Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir; her sürümde neyin denendiği [değişiklik günlüğünde](CHANGELOG.md) yazar.
 
 | Alan | Kayıtlı davranış |
 |---|---|
-| Masaüstü ve Metal | WindowServer ve uygulamalar Metal kullanır; OpenGL, Apple'ın GL-on-Metal katmanıyla çalışır |
+| Masaüstü ve Metal | WindowServer ve uygulamalar Metal kullanır |
+| OpenGL | Apple'ın GL-on-Metal katmanıyla çalışır; karede 4.000 çizim yapan test programımızda 0.10.9 ile yaklaşık 70 FPS'ten 128 FPS'e çıktı (RX 9070 XT) |
+| Vulkan oyunları | **RDNA4 Vulkan Games** ile çevrilen oyunlar RDNA4'ün kendi Vulkan sürücüsünü kullanır; Euro Truck Simulator 2, 2560×1440'ta 110–120 FPS ile çalıştı (0.10.8, RX 9070 XT) |
 | Ekranlar | Referans 4K DisplayPort monitörde 160 Hz, ikinci ekranda 165 Hz; EDID'ye göre modlar ve ekran düzenine bağlı HDMI modları |
 | Çalışırken bağlantı | Video oynatımı sırasında da ikinci ekranı takma, çıkarma ve taşıma testleri; ana ekranı taşıma isteğe bağlıdır |
 | Web grafikleri | WebGL, Safari WebGPU hesaplaması ve PNG okuması; sürüme özel kontroller sürüm notlarında |
@@ -94,11 +96,10 @@ RDNA4 Control -> Performance bölümünde normal kullanım için **Busy boost** 
 
 | Kart | Model | Kayıtlı kullanım | Bildirilen sürüm |
 |---|---|---|---|
-| RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; yukarıdaki 0.10.0 GPU kontrolleri | 0.1.9, 0.10.0 |
-| RX 9070 XT | Swift dahil XFX | Metal masaüstü ve DisplayPort'ta 2560×1440 144 Hz kullanıcı bildirimleri | rc6c–rc6v, [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) ve [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
+| RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; 0.10.0'ın GPU kontrolleri ve 0.10.9'un OpenGL görüntü testi | 0.1.9–0.10.9 |
+| RX 9070 XT | Swift dahil XFX | Metal masaüstü, DisplayPort'ta 2560×1440 144 Hz ve 2560×1080 200 Hz kullanıcı bildirimleri. Yanındaki HDMI monitör 0.10.8'e kadar karanlık kalıyordu; 0.10.9'un açması bekleniyor, bu kartta henüz doğrulanmadı | rc6c–rc6v, 0.10.8, [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) ve [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | Masaüstü/Metal, DP + HDMI, yalnız HDMI ve donanımla video bildirimleri; Geekbench Metal sonuçları 89.469 ve 97.573; 16 GB kart ve 2560×1440 DP ekranla 0.1.9 sorunsuz bildirildi | rc4r–rc6x, 0.1.9 |
 | RX 9060 XT | Sapphire Nitro+ 16 GB | DP açıkken HDMI karanlık ve 310 Hz monitörde 240 Hz sınırı bildirildi; HDMI ikinci ekran ve 120/240 Hz geçişleri tester tarafından doğrulandı; 310 Hz doğrulanmadı | 0.1.9, [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
-
 | RX 9070 XT | Sapphire PURE 16 GB | Tester, HDMI ikinci ekran bağlıyken DisplayPort üzerinde 2560×1440 165 Hz çalışmasını doğruladı (#27) | 0.10.2-hdmi7 |
 
 ## Belgeler
@@ -124,7 +125,7 @@ Bu çalışma Navi48 / Cobalt64 temelleri, RDNA4FB (Sunneva N. Mariu), Mesa RADV
 
 AV1/VP9 ayrıştırıcısı, eklenti yapısı ve YouTube betiği DrogaBox ile Izzy'nin çalışmasından yararlanır. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT bildirimi](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16 ve önceki ETS2/sensör katkıları için **moka12579**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
+#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16, #36 (OpenGL) ile ETS2 ve sensör katkıları için **moka12579**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
 
 ## Lisans
 
