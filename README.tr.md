@@ -29,20 +29,20 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.8
+## Güncel sürüm — 0.10.9
 
-Sürüm sayfasından **RDNA4-macOS-0.10.8.dmg** ve **SHA256SUMS-0.10.8.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
+Sürüm sayfasından **RDNA4-macOS-0.10.9.dmg** ve **SHA256SUMS-0.10.9.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.9)
 
-- **Akıcı pencereler ve masaüstü geçişi** — Pencereleri büyütüp küçültürken ve masaüstleri arasında geçerken takılma oluyordu, en çok da HDR açıkken. Sürücü yeni pencere görüntülerini sistem belleğinde tutuyor, macOS'un bütün masaüstünden oluşturduğu görüntüyü de saniyede yaklaşık 55 kez oraya kopyalıyordu. İkisi de artık kartta kalıyor. RX 9070 XT ve 4K 160 Hz monitörle denendi: masaüstü geçişinde bir kare kartı en fazla 32 ms bekliyor, önceden 176 ms'ye kadar çıkıyordu.
-- **Tek DisplayPort monitörde donanımla video (RX 9070 / 9070 XT)** — Denenen 4K model dışındaki tek bir monitörde kartın video motoru hiçbir yenileme hızında açılmıyor, videoları işlemci çözüyordu. Artık 144 Hz'de 2560x1440'a kadar ayar gerektirmeden kendiliğinden açılıyor. Bir testçi 60 Hz'de Chrome'da 4K VP9 ile doğruladı; 144 Hz henüz bir raporda görülmedi. Orada video oynarken görüntü bozulursa boot-arg `navi48-vcnpix=533` ekleyin.
-- **Minecraft ekran kartını kendiliğinden kullanıyor** — Minecraft, launcher'ının indirdiği bir Java ile çalışıyor. Sürücü bu programı tanımadığı için oyunu işlemci çiziyor ve oyun donuyordu. Mojang'ın launcher'ının ve Legacy Launcher'ın Java'sı artık tanınıyor. Minecraft 26.4.1 (Vulkan), RX 9070 XT'de 5120x2880 çözünürlükte yaklaşık 107 FPS ile çalıştı.
-- **Vulkan oyunları** — RDNA4'ün kendi Vulkan sürücüsünde artık moka12579'un iki düzeltmesi var: Euro Truck Simulator 2 büyük yansıma görüntüsü yüzünden döngüye girip durmadan bellek istemiyor, RX 9060 XT de doğru tanınıyor. Hazır kareler ekrana giderken artık kartta kalıyor; 11 Aralık'tan beri sistem belleğinden geçiyordu. Euro Truck Simulator 2, RX 9070 XT'de 2560x1440 çözünürlükte 80-85 FPS'ten 110-120 FPS'e çıktı. Bu sürücüyü yalnızca RDNA4 Vulkan Games ile çevrilen oyunlar kullanır.
-- **RX 9060 XT** — Bir oyun kartı meşgul ederken masaüstü artık RX 9070 ailesindeki gibi öncelikli. O kartta henüz ölçülmedi.
-- **Bilinen sorunlar** — Bu sürüm RX 9060 XT üzerinde denenmedi. Eski Minecraft sürümleri (1.21 ve öncesi) OpenGL ile çiziyor ve Vulkan kullanan 26.2 ve sonrasına göre işlemciyi çok daha fazla yoruyor. HDR açılırken ekran kısa süre kararabilir.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.8.txt` ile doğrulayın, `RDNA4-macOS-0.10.8.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+- **OpenGL programları (Minecraft Java 1.21 ve öncesi)** — Sürücü çizdiği her nesne için artık çok daha az iş yapıyor. 1.000 çizimde 1.990 yeni kaynak listesi hazırlıyordu, şimdi yaklaşık 50 hazırlıyor. Değişikliği yazan moka12579 bunu RX 9060 XT'de Minecraft 1.21.11 ile ölçtü (#36). Kaç FPS kazandıracağı sahneye ve işlemciye bağlı.
+- **XFX RX 9070 XT kartlarda HDMI monitör** — DisplayPort yuvalarını farklı sırayla bağlayan kartlarda (örneğin XFX Swift), DisplayPort monitörün yanındaki HDMI monitör karanlık kalıyordu. Artık 1920x1080, 60 Hz'de açılıyor. Böyle bir kartta henüz kimse denemedi. Kapatmak için: `sudo nvram navi48-noforeignhdmi=1`, sonra yeniden başlatın. Bu kartlarda ikinci DisplayPort monitör hâlâ desteklenmiyor.
+- **Küçük görüntüyle açılış** — Bilgisayar 1280x1024 ya da 1024x768 ile açıldığında sürücü başlamayı reddediyor, her şeyi işlemci çiziyordu. Bir kullanıcının raporunda bulundu ve düzeltildi; bu boyutta bir açılış henüz doğrulanmadı.
+- **Vulkan oyunları** — RDNA4'ün kendi Vulkan sürücüsü kartın belleğine artık daha büyük parçalar hâlinde yazıyor, oyun da her karede kartı beklemiyor. Kazanç ölçülmedi. Bu sürücüyü yalnızca RDNA4 Vulkan Games ile çevrilen oyunlar kullanır.
+- **RX 9060 XT** — Metal sürücüsü bu kartı artık doğru tanıyor. moka12579 yazdı (#16).
+- **Bilinen sorunlar** — Paketin tamamı tek bir RX 9070 XT'de denendi. OpenGL değişikliği RX 9060 XT'de de çalıştırıldı, kalanı o kartta denenmedi. HDR açılırken ekran kısa süre kararabilir.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.9.txt` ile doğrulayın, `RDNA4-macOS-0.10.9.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
 
-0.10.7 (akıcı HDR, DisplayPort üzerinden ses) ve 0.10.6 (10 bit renk, üç ekranda uyku, temiz kapanış) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
+0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ve 0.10.7 (akıcı HDR, DisplayPort üzerinden ses) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
 
 ## Gereksinimler
 

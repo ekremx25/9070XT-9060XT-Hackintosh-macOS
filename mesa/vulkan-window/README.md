@@ -24,7 +24,7 @@ Switches: `MESA_WSI_METAL_ZC=0` (no zero copy), `MESA_WSI_METAL_SYNC=1` (the ori
 ```
 meson setup build mesa --cross-file mesa/cross-x86_64.ini -Dvulkan-drivers=amd -Dgallium-drivers= -Dplatforms=macos \
   -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dllvm=disabled -Dvideo-codecs= \
-  -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dbuild-tests=false -Dbuildtype=debugoptimized
+  -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dbuild-tests=false -Dbuildtype=release
 ninja -C build src/amd/vulkan/libvulkan_radeon.dylib
 strip -S build/src/amd/vulkan/libvulkan_radeon.dylib
 ```

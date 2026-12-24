@@ -3,6 +3,38 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.9
+
+### English
+
+- **OpenGL programs (Minecraft Java 1.21 and older)** — The driver does much less work for every object it draws. For 1,000 draws it used to prepare 1,990 new resource lists; now it prepares about 50. Measured in Minecraft 1.21.11 on an RX 9060 XT by moka12579, who wrote this change (#36). How many more fps this gives depends on the scene and the processor.
+- **HDMI monitor on XFX RX 9070 XT cards** — On cards that connect their DisplayPort sockets in a different order, such as the XFX Swift, a monitor on HDMI stayed dark beside a DisplayPort monitor. It is now switched on, at 1920x1080 and 60 Hz. No one has run this on such a card yet. To turn it off: `sudo nvram navi48-noforeignhdmi=1`, then restart. A second DisplayPort monitor is still not supported on these cards.
+- **Starting with a small picture** — When the PC started in 1280x1024 or 1024x768, the driver refused to start and macOS drew everything with the processor. This was found in a user's report and is fixed; a start in that size has not been confirmed yet.
+- **Vulkan games** — RDNA4's own Vulkan driver writes to the card's memory in larger pieces, and a game no longer waits for the card at every frame. The gain was not measured. Only games switched in RDNA4 Vulkan Games use this driver.
+- **RX 9060 XT** — The Metal driver now identifies this card correctly. By moka12579 (#16).
+- **Known issues** — The whole package was tested on one RX 9070 XT. The OpenGL change also ran on an RX 9060 XT, the rest did not. The screen can go black for a moment when HDR is turned on.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.9.txt`, open `RDNA4-macOS-0.10.9.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+
+### Türkçe
+
+- **OpenGL programları (Minecraft Java 1.21 ve öncesi)** — Sürücü çizdiği her nesne için artık çok daha az iş yapıyor. 1.000 çizimde 1.990 yeni kaynak listesi hazırlıyordu, şimdi yaklaşık 50 hazırlıyor. Değişikliği yazan moka12579 bunu RX 9060 XT'de Minecraft 1.21.11 ile ölçtü (#36). Kaç FPS kazandıracağı sahneye ve işlemciye bağlı.
+- **XFX RX 9070 XT kartlarda HDMI monitör** — DisplayPort yuvalarını farklı sırayla bağlayan kartlarda (örneğin XFX Swift), DisplayPort monitörün yanındaki HDMI monitör karanlık kalıyordu. Artık 1920x1080, 60 Hz'de açılıyor. Böyle bir kartta henüz kimse denemedi. Kapatmak için: `sudo nvram navi48-noforeignhdmi=1`, sonra yeniden başlatın. Bu kartlarda ikinci DisplayPort monitör hâlâ desteklenmiyor.
+- **Küçük görüntüyle açılış** — Bilgisayar 1280x1024 ya da 1024x768 ile açıldığında sürücü başlamayı reddediyor, her şeyi işlemci çiziyordu. Bir kullanıcının raporunda bulundu ve düzeltildi; bu boyutta bir açılış henüz doğrulanmadı.
+- **Vulkan oyunları** — RDNA4'ün kendi Vulkan sürücüsü kartın belleğine artık daha büyük parçalar hâlinde yazıyor, oyun da her karede kartı beklemiyor. Kazanç ölçülmedi. Bu sürücüyü yalnızca RDNA4 Vulkan Games ile çevrilen oyunlar kullanır.
+- **RX 9060 XT** — Metal sürücüsü bu kartı artık doğru tanıyor. moka12579 yazdı (#16).
+- **Bilinen sorunlar** — Paketin tamamı tek bir RX 9070 XT'de denendi. OpenGL değişikliği RX 9060 XT'de de çalıştırıldı, kalanı o kartta denenmedi. HDR açılırken ekran kısa süre kararabilir.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.9.txt` ile doğrulayın, `RDNA4-macOS-0.10.9.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+
+### 简体中文
+
+- **OpenGL 程序（Minecraft Java 1.21 及更早版本）** — 驱动绘制每个物体时的工作量大幅减少。以前每 1,000 次绘制要准备 1,990 个新的资源列表，现在约为 50 个。这项改动由 moka12579 编写（#36），并由其在 RX 9060 XT 上用 Minecraft 1.21.11 测得。帧率能提高多少取决于场景和处理器。
+- **XFX RX 9070 XT 上的 HDMI 显示器** — 有些显卡的 DisplayPort 接口连接顺序不同（例如 XFX Swift），在这些显卡上，与 DisplayPort 显示器同时使用的 HDMI 显示器一直不亮。现在它会以 1920x1080、60 Hz 点亮。尚未有人在这类显卡上实际运行过。关闭方法：执行 `sudo nvram navi48-noforeignhdmi=1` 后重启。这类显卡仍不支持第二台 DisplayPort 显示器。
+- **以小分辨率启动** — 电脑以 1280x1024 或 1024x768 启动时，驱动会拒绝启动，所有画面都由处理器绘制。该问题在一位用户的报告中发现，现已修复；尚未有人确认以该分辨率启动的结果。
+- **Vulkan 游戏** — RDNA4 自带的 Vulkan 驱动现在以更大的数据块写入显存，游戏也不再每帧都等待显卡。提升幅度没有测量。只有在 RDNA4 Vulkan Games 中切换过的游戏才使用此驱动。
+- **RX 9060 XT** — Metal 驱动现在能正确识别这款显卡。由 moka12579 编写（#16）。
+- **已知问题** — 完整安装包只在一台 RX 9070 XT 上测试过。OpenGL 改动也在 RX 9060 XT 上运行过，其余部分没有。开启 HDR 时屏幕可能短暂变黑。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.9.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.9.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+
 ## 0.10.8
 
 ### English

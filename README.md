@@ -29,24 +29,24 @@ An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 grap
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.8
+## Current release — 0.10.9
 
-Download **RDNA4-macOS-0.10.8.dmg** and **SHA256SUMS-0.10.8.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
+Download **RDNA4-macOS-0.10.9.dmg** and **SHA256SUMS-0.10.9.txt** from the release page.
+[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.9)
 
 > **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, turn off **Busy boost** and **GPU clock floor → Use a floor** in RDNA4 Control → Performance.
 
 <img src="docs/images/rdna4-control-performance-cropped.png" alt="RDNA4 Control Performance: Busy boost off; GPU clock floor is still enabled in this example, so uncheck Use a floor for normal use" width="760">
 
-- **Smooth windows and desktop switching** — Resizing windows and switching between desktops stuttered, most of all with HDR on. The driver kept new window pictures in system memory and copied the picture macOS makes of a whole desktop there about 55 times a second. Both now stay on the card. Tested on an RX 9070 XT with a 4K 160 Hz monitor: a frame of a desktop switch now waits at most 32 ms for the card; before, up to 176 ms.
-- **Hardware video with one DisplayPort monitor (RX 9070 / 9070 XT)** — With a single monitor that is not the tested 4K model, the card's video engine was refused at every refresh rate and videos were decoded by the processor. It now starts by itself up to 2560x1440 at 144 Hz, without a setting. Confirmed by a tester with 4K VP9 in Chrome at 60 Hz; 144 Hz has not been seen in a report yet. If the picture is disturbed there while a video plays, add the boot-arg `navi48-vcnpix=533`.
-- **Minecraft gets the graphics card by itself** — Minecraft runs in a Java that its launcher downloads. The driver did not know that program, so macOS drew the game with the processor and it froze. The Java of Mojang's launcher and of Legacy Launcher is now recognised. Minecraft 26.4.1 (Vulkan) ran at about 107 fps at 5120x2880 on an RX 9070 XT.
-- **Vulkan games** — RDNA4's own Vulkan driver now contains two fixes by moka12579: Euro Truck Simulator 2 no longer asks for memory in a loop because of its large reflection picture, and an RX 9060 XT is identified correctly. Finished frames now stay on the card on their way to the screen; since 11 December they went through system memory. Euro Truck Simulator 2 at 2560x1440 went from 80-85 to 110-120 fps on an RX 9070 XT. Only games switched in RDNA4 Vulkan Games use this driver.
-- **RX 9060 XT** — The desktop now goes first when a game keeps the card busy, as on the RX 9070 family. Not measured on that card yet.
-- **Known issues** — This release was not tested on an RX 9060 XT. Older Minecraft versions (1.21 and earlier) draw with OpenGL and need much more processor time than 26.2 and later with Vulkan. The screen can go black for a moment when HDR is turned on.
-- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.8.txt`, open `RDNA4-macOS-0.10.8.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
+- **OpenGL programs (Minecraft Java 1.21 and older)** — The driver does much less work for every object it draws. For 1,000 draws it used to prepare 1,990 new resource lists; now it prepares about 50. Measured in Minecraft 1.21.11 on an RX 9060 XT by moka12579, who wrote this change (#36). How many more fps this gives depends on the scene and the processor.
+- **HDMI monitor on XFX RX 9070 XT cards** — On cards that connect their DisplayPort sockets in a different order, such as the XFX Swift, a monitor on HDMI stayed dark beside a DisplayPort monitor. It is now switched on, at 1920x1080 and 60 Hz. No one has run this on such a card yet. To turn it off: `sudo nvram navi48-noforeignhdmi=1`, then restart. A second DisplayPort monitor is still not supported on these cards.
+- **Starting with a small picture** — When the PC started in 1280x1024 or 1024x768, the driver refused to start and macOS drew everything with the processor. This was found in a user's report and is fixed; a start in that size has not been confirmed yet.
+- **Vulkan games** — RDNA4's own Vulkan driver writes to the card's memory in larger pieces, and a game no longer waits for the card at every frame. The gain was not measured. Only games switched in RDNA4 Vulkan Games use this driver.
+- **RX 9060 XT** — The Metal driver now identifies this card correctly. By moka12579 (#16).
+- **Known issues** — The whole package was tested on one RX 9070 XT. The OpenGL change also ran on an RX 9060 XT, the rest did not. The screen can go black for a moment when HDR is turned on.
+- **Installation** — Keep a bootable EFI backup. Verify the download with `SHA256SUMS-0.10.9.txt`, open `RDNA4-macOS-0.10.9.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. RDNA4 Control 1.2.3 and Adobe AMD Fix 1.2 are optional and unchanged.
 
-What came with 0.10.7 (smooth HDR, sound over DisplayPort) and 0.10.6 (10-bit colour, three displays through sleep, clean shutdown) is in the [changelog](CHANGELOG.md).
+What came with 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) and 0.10.7 (smooth HDR, sound over DisplayPort) is in the [changelog](CHANGELOG.md).
 
 ## Requirements
 

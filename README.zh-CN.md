@@ -29,20 +29,20 @@
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.8
+## 当前版本 — 0.10.9
 
-从版本页面下载 **RDNA4-macOS-0.10.8.dmg** 和 **SHA256SUMS-0.10.8.txt**。
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.8)
+从版本页面下载 **RDNA4-macOS-0.10.9.dmg** 和 **SHA256SUMS-0.10.9.txt**。
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.9)
 
-- **窗口和桌面切换更流畅** — 调整窗口大小和切换桌面时会卡顿，开启 HDR 时最明显。驱动此前把新窗口的图像放在系统内存里，并且每秒约 55 次把 macOS 生成的整个桌面图像复制到系统内存。现在两者都保留在显卡上。已在 RX 9070 XT 和 4K 160 Hz 显示器上测试：切换桌面时，一帧等待显卡的时间最多 32 毫秒，此前最多 176 毫秒。
-- **只接一台 DisplayPort 显示器时的硬件视频（RX 9070 / 9070 XT）** — 如果唯一的显示器不是我们测试过的 4K 型号，显卡的视频引擎在任何刷新率下都无法启动，视频由处理器解码。现在最高到 2560x1440 的 144 Hz 都会自动启动，无需任何设置。一位测试者已在 60 Hz 下用 Chrome 播放 4K VP9 确认；144 Hz 尚未在报告中得到验证。如果在该刷新率下播放视频时画面异常，请添加 boot-arg `navi48-vcnpix=533`。
-- **Minecraft 自动使用显卡** — Minecraft 使用启动器自行下载的 Java 运行。驱动此前不认识这个程序，游戏只能由处理器绘制，因此会卡死。现在可以识别 Mojang 启动器和 Legacy Launcher 的 Java。Minecraft 26.4.1（Vulkan）在 RX 9070 XT 上以 5120x2880 运行，约 107 fps。
-- **Vulkan 游戏** — RDNA4 自带的 Vulkan 驱动现在包含 moka12579 的两项修复：Euro Truck Simulator 2 不再因为很大的反射图像而循环申请内存；RX 9060 XT 能被正确识别。完成的画面在送往屏幕时现在保留在显卡上；自 12 月 11 日以来，它们一直经过系统内存。在 RX 9070 XT 上以 2560x1440 运行 Euro Truck Simulator 2 时，帧率从 80-85 fps 提高到 110-120 fps。只有在 RDNA4 Vulkan Games 中切换过的游戏才使用此驱动。
-- **RX 9060 XT** — 游戏占满显卡时，桌面现在会优先处理，与 RX 9070 系列相同。尚未在该显卡上测量效果。
-- **已知问题** — 本版本未在 RX 9060 XT 上测试。旧版 Minecraft（1.21 及更早）使用 OpenGL 绘制，处理器负担比使用 Vulkan 的 26.2 及更新版本大得多。开启 HDR 时屏幕可能短暂变黑。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.8.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.8.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+- **OpenGL 程序（Minecraft Java 1.21 及更早版本）** — 驱动绘制每个物体时的工作量大幅减少。以前每 1,000 次绘制要准备 1,990 个新的资源列表，现在约为 50 个。这项改动由 moka12579 编写（#36），并由其在 RX 9060 XT 上用 Minecraft 1.21.11 测得。帧率能提高多少取决于场景和处理器。
+- **XFX RX 9070 XT 上的 HDMI 显示器** — 有些显卡的 DisplayPort 接口连接顺序不同（例如 XFX Swift），在这些显卡上，与 DisplayPort 显示器同时使用的 HDMI 显示器一直不亮。现在它会以 1920x1080、60 Hz 点亮。尚未有人在这类显卡上实际运行过。关闭方法：执行 `sudo nvram navi48-noforeignhdmi=1` 后重启。这类显卡仍不支持第二台 DisplayPort 显示器。
+- **以小分辨率启动** — 电脑以 1280x1024 或 1024x768 启动时，驱动会拒绝启动，所有画面都由处理器绘制。该问题在一位用户的报告中发现，现已修复；尚未有人确认以该分辨率启动的结果。
+- **Vulkan 游戏** — RDNA4 自带的 Vulkan 驱动现在以更大的数据块写入显存，游戏也不再每帧都等待显卡。提升幅度没有测量。只有在 RDNA4 Vulkan Games 中切换过的游戏才使用此驱动。
+- **RX 9060 XT** — Metal 驱动现在能正确识别这款显卡。由 moka12579 编写（#16）。
+- **已知问题** — 完整安装包只在一台 RX 9070 XT 上测试过。OpenGL 改动也在 RX 9060 XT 上运行过，其余部分没有。开启 HDR 时屏幕可能短暂变黑。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.9.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.9.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
 
-0.10.7（流畅的 HDR、DisplayPort 声音）和 0.10.6（10 位颜色、三屏睡眠、正常关机）带来的改进见[更新日志](CHANGELOG.md)。
+0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）和 0.10.7（流畅的 HDR、DisplayPort 声音）带来的改进见[更新日志](CHANGELOG.md)。
 
 ## 安装要求
 
