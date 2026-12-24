@@ -752,6 +752,7 @@ N48_ENCODER_NOOPS
         else if (!_sv.buf[need[i]].b) { b = n48_zero284(dev); off = 0; if (!b) { [_cb n48Fail:@"no zero buffer (284)"]; return NO; } [_cb n48Retain:b]; }   // borrowed layout only, checked above
         else { b = _sv.buf[need[i]].b; off = _sv.buf[need[i]].off; }
         VkBuffer vb = [b vkBuffer]; VkDeviceSize vo = off;
+        if (_ptq && _gl92Draw) _ptVB[[b n48PTDomain]] += _dvc;
         if (!dyc || n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
     }
     // Metal 52 BEGIN draw_heap: step E. A pipeline that reads the heap gets the device's heap set as set 2.
@@ -840,6 +841,7 @@ N48_ENCODER_NOOPS
     _dvc = c * (ic ? ic : 1);
     if (![self n48PrepareDraw:n48_topo(t)]) return;
     { VkBuffer ivb = [(N48Buffer *)ib vkBuffer];   // The same index buffer at the same offset is neither retained nor bound again in this pass
+      if (_ptq && _gl92Draw) _ptIB[[(N48Buffer *)ib n48PTDomain]] += _dvc;
       if (!(_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&_dc, (uint64_t)(uintptr_t)ivb, (uint64_t)off, (uint32_t)it)) {
           [_cb n48Retain:ib];
           vkCmdBindIndexBuffer([_cb vk], ivb, off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); } }
@@ -873,7 +875,12 @@ N48_ENCODER_NOOPS
         for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
             if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
     }
-    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h]);
+    if (_ptq) {
+        NSString *label = [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h];
+        if (_gl92Live) label = [label stringByAppendingFormat:@":vb=%llu/%llu/%llu:ib=%llu/%llu/%llu",
+                                _ptVB[1], _ptVB[2], _ptVB[0], _ptIB[1], _ptIB[2], _ptIB[0]];
+        n48pt_end(_cb, _ptq - 1u, label);
+    }
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
     [super endEncoding];

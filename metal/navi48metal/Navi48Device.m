@@ -525,7 +525,8 @@ static __thread int n48pc217_desc;   // Set while a descriptor entry point creat
         N48_ONCE("Metal 220: transient no-copy wraps of OpenCL / OpenGL (< 64 MiB) are refused; the renderer copies through its staging buffer");
         return nil;   // a refused buffer never owned the memory: the deallocator is not called
     }
-    if (n48tw220_want(o, len) && (uint64_t)len > N48_IMPORT_MAX_BO && access("/private/tmp/n48m-nopieces223", F_OK) != 0 && p
+    const BOOL twin = n48tw220_want(o, len, __builtin_return_address(0));
+    if (twin && (uint64_t)len > N48_IMPORT_MAX_BO && access("/private/tmp/n48m-nopieces223", F_OK) != 0 && p
         && !((uintptr_t)p & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095)) && !(len & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095))) {
         // larger than one import (Geekbench OpenCL Feature Matching's 547 MiB scale-space cube was refused, became host memory, and its
         // copy kernel ran over PCIe at ~41 GB/s): import the client's memory in pieces of <= N48_IMPORT_MAX_BO as the twin's CPU copy. The
@@ -546,7 +547,7 @@ static __thread int n48pc217_desc;   // Set while a descriptor entry point creat
         N48LOG("Metal 223: pieced twin of %lu bytes refused (%s): the renderer falls back", (unsigned long)len, e3.localizedDescription.UTF8String ?: "?");
         return nil;
     }
-    if (n48tw220_want(o, len)) {
+    if (twin) {
         NSError *e2 = nil; N48Buffer *cpu = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:p length:len options:o & ~(NSUInteger)0xF0 deallocator:d error:&e2];
         if (cpu) {
             N48Buffer *t = [[N48Buffer alloc] initN48TwinOfNoCopy:cpu device:self length:len options:o error:&e2];

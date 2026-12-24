@@ -117,6 +117,7 @@ uint64_t n48_m3_buffer_address(id resource) {
         if (r != VK_SUCCESS) { if (err) *err = n48_err(24, [NSString stringWithFormat:@"vkMapMemory = %d", r]); return nil; }
     }
     }
+    _ptDomain = (N48R.mp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 2;
     N48LOGR("N48Buffer %p: %lu bytes (alloc %llu, memtype %d) mapped at %p", (__bridge void *)self, (unsigned long)len,
            (unsigned long long)mr.size, mt, _ptr);
     // A new PRIVATE buffer reads as zeros too. Metal zero-fills every new buffer; here only the mapped storage modes
@@ -167,6 +168,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     VkMemoryRequirements mr; vkGetBufferMemoryRequirements(N48R.dev, _vkbuf, &mr);
     int mt = n48_find_mem(hp.memoryTypeBits & mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (mt < 0) NCFAIL(117, @"no host-visible coherent memory type common to the import (0x%x) and the buffer (0x%x)", hp.memoryTypeBits, mr.memoryTypeBits);
+    _ptDomain = (N48R.mp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 2;
     if (!n48hm_binding_fits(mr.size, len, mr.memoryTypeBits, (uint32_t)mt)) NCFAIL(117, @"buffer requirements %llu exceed the caller's %lu-byte allocation", (unsigned long long)mr.size, (unsigned long)len);
     if (len >= (1u << 20) && n48_asyncimp_on()) {   // The import itself goes to the background queue; -vkBuffer waits for it
         _ptr = p; _imported = YES; _asz = 0; _deallocator = [d copy];
@@ -204,6 +206,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     #undef NCFAIL
     return self;
 }
+- (unsigned)n48PTDomain { return _impFB ? [_impFB n48PTDomain] : _ptDomain; }   // after -vkBuffer
 - (BOOL)n48Imported { return _imported; }
 // A video-memory buffer whose CPU copy is a client's no-copy memory (see n48tw220_want).
 - (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {

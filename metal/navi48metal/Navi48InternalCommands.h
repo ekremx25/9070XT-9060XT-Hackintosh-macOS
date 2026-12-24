@@ -223,7 +223,9 @@ N48_SHARED void n48pb_bufdump(N48CommandBuffer *cb, N48Buffer *src, NSUInteger o
 // timestamp where their commands begin and one where they end (vkCmdWriteTimestamp, written by the GPU when the work before it has left the
 // pipeline). When the command buffer has completed, one line per pass goes to /private/var/tmp/n48m-frames/<pid>/passtime.txt:
 //   cb=<ptr> ns=<GPU time of the pass> ticks=<raw> start=<raw> <label>
-// label: R:<fragment fn>|<vertex fn>:draws=N:WxH, C:<kernel>, B (blit). Touching the file again arms it again. Nothing here runs without
+// label: R:<fragment fn>|<vertex fn>:draws=N:WxH, C:<kernel>, B (blit). GL adds vb/ib counts in local/host/unknown order:
+// requested elements (including instances) per binding, not cache misses, unique vertices or bytes. Indirect counts omitted.
+// Touching the file again arms it again. Nothing here runs without
 // the file; a device without timestamps logs that once and stays off.
 #define N48_PT_FLAG "/private/tmp/n48m-passtime"
 enum { N48PT_Q = 16384, N48PT_PASSES = 7000, N48PT_OFF = 0xffffffffu };
@@ -235,6 +237,7 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
+    uint64_t _ptVB[3], _ptIB[3];
     N48CommandBuffer *_cb; BOOL _ended, _inPass, _begun; uint32_t _w, _h, _na; NSString *_lbl;
     BOOL _n48Made;   // The init finished; a refused pass (init returned nil) leaves it NO
     VkRenderPass _rp1; BOOL _rp1c; VkFramebuffer _fb, _fbf; VkClearValue _cvs[9]; VkAttachmentDescription _ads[9];

@@ -38,7 +38,7 @@ N48_SHARED extern __thread int n48tw223_force;
 @interface N48DeallocBox223 : NSObject { @public void (^d)(void *, NSUInteger); void *p; NSUInteger len; BOOL armed; }
 @end
 // ---- defined in Navi48CoreResources.m
-N48_SHARED BOOL n48tw220_want(NSUInteger opts, NSUInteger len);
+N48_SHARED BOOL n48tw220_want(NSUInteger opts, NSUInteger len, void *caller);
 // ---- defined in Navi48EncoderShared.m
 N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 @class N48Buffer;
@@ -54,7 +54,9 @@ N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
     // Metal 52 BEGIN buffer_ivar: step B. This buffer and its memory were created for a device address.
     BOOL _m3bda;
     // Metal 52 END buffer_ivar
+    uint8_t _ptDomain;   // GPU backing after allocation/fallback: 0 unknown, 1 local, 2 host
 }
+- (unsigned)n48PTDomain;
 - (void)n48MarkBusy230:(uint64_t)s;
 - (uint64_t)uniqueIdentifier;
 // Metal 52 BEGIN buffer_api: step B. The Vulkan device address of the whole buffer, or 0.
