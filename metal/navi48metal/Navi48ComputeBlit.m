@@ -56,7 +56,37 @@ static BOOL n48ch_full_switch(void) {
 }
 // Why a dispatch takes the old path (full barrier before and after): bits of n48ch_scan.fallback.
 enum { N48CH_FB_SWITCH = 1u, N48CH_FB_HEAP = 2u, N48CH_FB_M3USES = 4u, N48CH_FB_FD = 8u, N48CH_FB_SIN = 16u, N48CH_FB_MISALIGNED = 32u, N48CH_FB_UNTRACKED = 64u };
-typedef struct { n48ch_access acc; uint64_t sig[N48CDC_MAXW]; uint32_t nsig; BOOL sigOver; unsigned fallback; } n48ch_scan;
+typedef struct {
+    n48ch_access acc; uint64_t sig[N48CDC_MAXW]; uint32_t nsig; BOOL sigOver; unsigned fallback;
+    VkDescriptorBufferInfo indexBuffers[3]; uint32_t indexCount;
+    NSUInteger indexLengths[3];
+} n48ch_scan;
+// Only after n48MakeIndexPushLayout verified a contiguous storage-only layout.
+// A miss must be side-effect free: an import or heap activation belongs to the
+// normal scan, which may also need a real set and a signature for the ring.
+static BOOL n48ch_index_scan(N48ComputePipelineState *pso, const N48StageState *st, n48ch_scan *sc, const N48IndexBatchPSO *plan) {
+    const N48PB *pb = plan ? plan->bindings : [pso pb];
+    sc->indexCount = plan ? 3 : [pso npb];
+    n48ch_acc_begin(&sc->acc, false);
+    for (uint32_t i = 0; i < sc->indexCount; ++i) {
+        const uint32_t slot = pb[i].binding;
+        const N48BufSlot sl = st->buf[slot];
+        if (!sl.b || n48_rt_special(&pb[i], st)) return NO;
+        VkBuffer b = plan ? [sl.b n48GLStableLength:&sc->indexLengths[i]] : [sl.b n48GLStableBuffer];
+        if (!plan) sc->indexLengths[i] = [sl.b length];
+        if (!b || !n48_index_span(sl.off, sc->indexLengths[i], N48R.lim.minStorageBufferOffsetAlignment,
+                                  N48R.lim.maxStorageBufferRange)) return NO;
+        sc->indexBuffers[i] = (VkDescriptorBufferInfo){ b, sl.off, VK_WHOLE_SIZE };
+        n48ch_acc_add(&sc->acc, (uint64_t)(uintptr_t)b, plan ? slot == 1 : [pso n48BufWritable:slot]);
+    }
+    return YES;
+}
+static inline void n48_push_index(VkCommandBuffer cmd, VkPipelineLayout layout, const n48ch_scan *sc) {
+    const VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstBinding = 3 - sc->indexCount, .descriptorCount = sc->indexCount,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = sc->indexBuffers };
+    N48DO.glPush(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &w);
+}
 static inline void n48ch_sig(n48ch_scan *sc, uint64_t v) { if (sc->nsig >= N48CDC_MAXW) { sc->sigOver = YES; return; } sc->sig[sc->nsig++] = v; }
 // The resource a texture's memory belongs to: every wrapper of one IOSurface is that surface, a texture over a buffer is that buffer
 // (so a dispatch that writes the buffer and one that reads the texture are ordered), any other texture (and its views) its VkImage.
@@ -71,6 +101,8 @@ static uint64_t n48ch_tex_key(N48Texture *t) {
 static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageState *st, N48Buffer *indirect, n48ch_scan *sc) {
     const N48PB *pb = [pso pb]; const uint32_t n = [pso npb];
     n48ch_acc_begin(&sc->acc, indirect != nil); sc->nsig = 0; sc->sigOver = NO; sc->fallback = 0;
+    sc->indexCount = 0;
+    const BOOL indexPush = !indirect && [pso n48IndexPushLayout] != VK_NULL_HANDLE;
     if (indirect) n48ch_acc_add(&sc->acc, (uint64_t)(uintptr_t)[indirect vkBuffer], false);   // read at DRAW_INDIRECT by vkCmdDispatchIndirect
     n48ch_sig(sc, (uint64_t)(uintptr_t)[pso layout]); n48ch_sig(sc, (uint64_t)(uintptr_t)[pso dsl]);
     if (n && pb[0].embedded_head) { sc->fallback |= N48CH_FB_UNTRACKED; sc->sigOver = YES; }   // argument-buffer resources (Metal 57)
@@ -90,7 +122,12 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
                 const uint64_t vb = (uint64_t)(uintptr_t)[sl.b vkBuffer];
                 if (align && sl.off % align) { sc->fallback |= N48CH_FB_MISALIGNED; sc->sigOver = YES; }   // n48FillSet records a GPU copy (+ write-back)
                 n48ch_acc_add(&sc->acc, vb, [pso n48BufWritable:slot]);
-                n48ch_sig(sc, vb); n48ch_sig(sc, (uint64_t)sl.off); n48ch_sig(sc, (uint64_t)[sl.b length]);
+                const NSUInteger len = [sl.b length];
+                n48ch_sig(sc, vb); n48ch_sig(sc, (uint64_t)sl.off); n48ch_sig(sc, (uint64_t)len);
+                // Use the very same handles as the hazard tracker. No dummy buffers,
+                // aligned copies or partial binding lists may reach the push path.
+                if (indexPush && vb && sl.off < len && len - sl.off <= N48R.lim.maxStorageBufferRange && sc->indexCount < 3)
+                    sc->indexBuffers[sc->indexCount++] = (VkDescriptorBufferInfo){ (VkBuffer)(uintptr_t)vb, sl.off, VK_WHOLE_SIZE };
             }
             break; }
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
@@ -138,6 +175,7 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
     (void)dummy;
     self = [super initWithCommandBuffer:cb]; if (!self) return nil;
     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,1); N48LOGR("N48ComputeEncoder %p", (__bridge void *)self);
+    _glBindings = N48DO.glBindings && atomic_load_explicit(&n48gl_live, memory_order_relaxed);
     _ptq = n48pt_begin(_cb) + 1u;
     n48ch_init(&_ch);   // every earlier encoder ended with n48_full_barrier: nothing is outstanding
     return self;
@@ -150,9 +188,11 @@ N48_DNR(N48ComputeEncoder)
         @"computeBarriers": @(_ch.computeBarriers),
         @"fullBarriers": @(_ch.fullBarriers),
         @"skipped": @(_ch.skipped),
+        @"indexPushed": @(_indexPushed), @"indexFallback": @(_indexFallback),
     };
 }
 - (void)n48CHFlush {
+    if (_batchN) [self n48FlushIndices];
     if (!n48ch_flush_needed(&_ch)) return;
     n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++;
 }
@@ -179,6 +219,7 @@ N48_DNR(N48ComputeEncoder)
 // A tracked dispatch, right before its vkCmdDispatch*: the compute barrier when it has a hazard with the work since the last barrier.
 - (void)n48CHPre:(const n48ch_scan *)sc cmd:(VkCommandBuffer)cmd {
     if (!n48ch_pre_dispatch(&_ch, &sc->acc)) return;
+    if (_batchN) [self n48FlushIndices]; // finish preceding writes BEFORE the dependency
     const n48ch_masks m = n48ch_barrier_masks(sc->acc.indirect);
     const VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = m.srcAccess, .dstAccessMask = m.dstAccess };
     vkCmdPipelineBarrier(cmd, m.srcStage, m.dstStage, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -194,14 +235,19 @@ N48_DNR(N48ComputeEncoder)
 - (NSUInteger)getType { return 2; }
 - (NSUInteger)dispatchType { return 0; }
 - (void)setComputePipelineState:(id)p {
+    if (_batchN && _pso != p) [self n48FlushIndices];
+    if (_indexBound && _pso == p && _tg195User == p && !_tg195Any && !_cl219 && !_sin) return;
     if (![p isKindOfClass:[N48ComputePipelineState class]]) { [_cb n48Fail:@"setComputePipelineState: not an N48ComputePipelineState"]; return; }
     _pso = p; [_cb n48Retain:p]; _tg195User = p;
     _sin = objc_getAssociatedObject(p, kN48SinKey);   // The stage input descriptor this pipeline was made with (nil = none)
     _cl219 = objc_getAssociatedObject(p, &n48cl219_key) ? 3u : 0u;
 }
-- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
+- (void)setBuffer:(__unsafe_unretained id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
+    __attribute__((objc_precise_lifetime)) id hold = _glBindings && N48DO.glBorrow && !_cl219 && !n48v_active() ? nil : b;
+    (void)hold;
     if (_cl219) { if (i < _cl219) return; i -= _cl219; }   // OpenCL-mode pipeline (setBytes comes through here too)
-    if(i<31)n48v_unbind(self,i,2);
+    if (i < 31 && n48v_active()) n48v_unbind(self,i,2);
+    if (_glBindings && i < 31 && _st.buf[i].b == b) { _st.buf[i].off = o; return; }
     if (i >= 31 || (b && ![b isKindOfClass:[N48Buffer class]])) { [_cb n48Fail:@"compute setBuffer: bad index or class"]; return; }
     _st.buf[i].b = b; _st.buf[i].off = o; [_cb n48Retain:b];
 }
@@ -209,8 +255,21 @@ N48_DNR(N48ComputeEncoder)
 - (void)setBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setBuffer:b[k] offset:o[k] atIndex:r.location + k]; }
 - (void)setBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i {
     if (i >= 31 || !p) { [_cb n48Fail:@"compute setBytes: bad index/bytes"]; return; }
+    if (_glBindings && N48DO.glBorrow && !_cl219 && !n48v_active()) {
+        if ([_cb n48RingBytes:p length:n slot:&_st.buf[i]] && N48DO.glIndexBatch && i == 2 && n >= sizeof _indexElements) {
+            _indexParam = _st.buf[2];
+            memcpy(&_indexElements, p, sizeof _indexElements);
+        }
+        return;
+    }
     N48Buffer *b = nil; NSUInteger off = 0;
-    if ([_cb n48Bytes:p length:n buffer:&b offset:&off]) [self setBuffer:b offset:off atIndex:i];
+    if ([_cb n48Bytes:p length:n buffer:&b offset:&off]) {
+        [self setBuffer:b offset:off atIndex:i];
+        if (N48DO.glIndexBatch && i == 2 && !_cl219 && n >= sizeof _indexElements) {
+            _indexParam = (N48BufSlot){b, off};
+            memcpy(&_indexElements, p, sizeof _indexElements);
+        }
+    }
 }
 - (void)setTexture:(id)t atIndex:(NSUInteger)i {
     if (i >= 128 || (t && ![t isKindOfClass:[N48Texture class]])) { [_cb n48Fail:@"compute setTexture: bad index or class"]; return; }
@@ -262,8 +321,8 @@ BOOL n48tg195_off(void) {
         _pso = p; [_cb n48Retain:p];
     }
 }
-- (void)memoryBarrierWithScope:(NSUInteger)s { (void)s; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
-- (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; (void)n; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
+- (void)memoryBarrierWithScope:(NSUInteger)s { (void)s; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
+- (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; (void)n; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
 - (void)updateFence:(id)f { (void)f; N48_ONCE("compute updateFence: ordered by submission order; ignored"); }
 - (void)waitForFence:(id)f { (void)f; N48_ONCE("compute waitForFence: ordered by submission order; ignored"); }
 N48_ENCODER_NOOPS
@@ -487,6 +546,29 @@ static void n48r303_log_locked(uint64_t now) {
     pthread_mutex_unlock(&n48r303_mu);
     oldcb = nil; if (put) n48sh_put(put);
 }
+// Keep the actual GLD output buffers: no aliases survive into a later encoder.
+// Hazards are still recorded for every logical dispatch, including repeated
+// destinations. A conflict drains the pending writes before emitting the barrier.
+- (void)n48FlushIndices {
+    if (!_batchN) return;
+    VkCommandBuffer cmd = [_cb vk];
+    const N48IndexBatchPSO *plan = _indexPlan;
+    uint32_t pc[10] = {0};
+    memcpy(pc, _batchUnits, _batchN * sizeof(uint32_t));
+    pc[8] = _batchLongest; pc[9] = plan->width;
+    // No partially-bound requirement. Zero units ensure the padding is never accessed.
+    for (uint32_t i = _batchN + 1; i <= 8; ++i) _batchInfo[i] = _batchInfo[1];
+    VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .descriptorCount = 9, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = _batchInfo };
+    if (_indexBound != plan->pipeline) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, plan->pipeline);
+    else _indexRebindsSkipped++;
+    _indexBound = plan->pipeline;
+    N48DO.glPush(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, plan->layout, 0, 1, &w);
+    vkCmdPushConstants(cmd, plan->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vkCmdDispatch(cmd, (_batchLongest + 63) / 64, 1, 1);
+    _indexBatched += _batchN; _indexSaved += _batchN - 1;
+    _batchN = _batchLongest = 0;
+}
 - (void)n48DispatchInner:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
     if (_ended) { [_cb n48Fail:@"dispatch after endEncoding"]; return; }
     if ([_cb n48Error]) return;
@@ -495,7 +577,7 @@ static void n48r303_log_locked(uint64_t now) {
       if (r) { _pso = r; [_cb n48Retain:r]; N48LOGR("HOT-SWAP: compute encoder now uses the real pipeline %p", (__bridge void *)r); } }
     if ([_pso noop]) { N48LOGR("COMPUTE FALLBACK: dispatch %lux%lux%lu (tpt %lux%lux%lu) skipped, placeholder pipeline encodes nothing", (unsigned long)grid.width, (unsigned long)grid.height, (unsigned long)grid.depth, (unsigned long)tpt.width, (unsigned long)tpt.height, (unsigned long)tpt.depth); return; }
     [_cb n48M77DidDispatch]; // M77 later CPU indirect grids cannot observe this GPU work
-    if(!n48v_prepare(self,_pso,_cb,&_st,2))return;
+    if (n48v_active() && !n48v_prepare(self,_pso,_cb,&_st,2)) return;
     uint32_t nom[3] = { [_pso nominalLocal][0], [_pso nominalLocal][1], [_pso nominalLocal][2] };
     if ([_pso mode] == 1) {
         // #12 R2: a ThreadsDynamic module declares its local size through spec ids 0..2 (checked: every kernel in spvcache), so the
@@ -514,12 +596,73 @@ static void n48r303_log_locked(uint64_t now) {
     uint32_t g[3] = { (uint32_t)grid.width, (uint32_t)grid.height, (uint32_t)grid.depth };
     if (!g[0] || !g[1] || !g[2]) return;
     if (!n48_rt_check(_pso,&_st,2,_cb)) return; // M72
-    if (![_cb n48ResolveEmbedded:[_pso pb] count:[_pso npb] state:&_st]) return;
+    // The two batch kernels have exactly three ordinary, contiguous storage
+    // bindings and _bufWr == 2. Still track each access and every dependency.
+    const N48IndexBatchPSO *prep = N48DO.glPreprocess && _glBindings && exact ? [_pso n48IndexBatch] : NULL;
+    if (prep) _st.embedded = nil;
+    else if (![_cb n48ResolveEmbedded:[_pso pb] count:[_pso npb] state:&_st]) return;
     n48tr_key k303; N48Texture *out303 = nil;
     const int r303 = n48_is_ws() ? [self n48Reuse303:&k303 out:&out303 groups:g local:nom exact:exact] : 0;   // Metal 303
     if (r303 == 2) return;
-    id dev = [_cb device];
-    n48ch_scan sc_; n48ch_scan_dispatch(_pso, &_st, nil, &sc_); sc_.fallback |= [self n48CHFallback];
+    n48ch_scan sc_;
+    const unsigned fallback = [self n48CHFallback];
+    // Only this kernel has an independently validated, bounds-checked 64x1x1
+    // variant and a zero-based 48-byte constants block. Empty, indirect and
+    // non-1D grids keep the regular plan, as do any linear texture aliases.
+    if (N48DO.glIndexFast && exact && !fallback && tpt.width <= 64 && tpt.height == 1 && tpt.depth == 1 &&
+        grid.height == 1 && grid.depth == 1) {
+        VkPipeline p = [_pso n48Index64];
+        const uint32_t groups = n48_index_groups(grid.width, N48R.lim.maxComputeWorkGroupCount[0]);
+        const N48IndexBatchPSO *batch = N48DO.glIndexBatch && _indexParam.b && _indexParam.b == _st.buf[2].b &&
+            _indexParam.off == _st.buf[2].off ? (prep ?: [_pso n48IndexBatch]) : NULL;
+        if (p && (tpt.width == 64 || batch) && groups && ![_cb n48LinAny] && n48ch_index_scan(_pso, &_st, &sc_, prep)) {
+            if (prep) _prepScans++;
+            VkCommandBuffer cmd = [_cb vk];
+            if (batch && sc_.acc.n == 3 && ![_cb n48WB210Count] && !((_st.buf[0].off | _st.buf[1].off) & 3)) {
+                uint32_t units = n48_index_units(_indexElements, g[0], batch->width,
+                    sc_.indexLengths[0] - _st.buf[0].off, sc_.indexLengths[1] - _st.buf[1].off);
+                if (units) {
+                    const VkDescriptorBufferInfo src = sc_.indexBuffers[0];
+                    if (_batchN && (_indexPlan != batch || _batchInfo[0].buffer != src.buffer || _batchInfo[0].offset != src.offset))
+                        [self n48FlushIndices];
+                    const uint64_t before = _ch.computeBarriers;
+                    [self n48CHPre:&sc_ cmd:cmd];
+                    if (!_batchN) { _indexPlan = batch; _batchInfo[0] = src; }
+                    _batchUnits[_batchN++] = units;
+                    _batchInfo[_batchN] = sc_.indexBuffers[1];
+                    if (units > _batchLongest) _batchLongest = units;
+                    _indexFast++; _indexPushed++; _indexBarriers += _ch.computeBarriers - before;
+                    _indexMerged += g[0] > tpt.width && g[0] % tpt.width != 0;
+                    if (_batchN == 8) [self n48FlushIndices];
+                    return;
+                }
+            }
+            if (_batchN) [self n48FlushIndices];
+            if (tpt.width == 64) {
+                VkPipelineLayout layout = [_pso n48IndexPushLayout];
+                // Other encoders start empty; a full flush (including Metal 4 work)
+                // resets dirty. Test it before n48CHPre records the new dispatch.
+                const BOOL same = _ch.dirty && _indexBound == p;
+                const uint64_t before = _ch.computeBarriers;
+                [self n48CHPre:&sc_ cmd:cmd];
+                n48_push_index(cmd, layout, &sc_);
+                if (!same) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+                else _indexRebindsSkipped++;
+                _indexBound = p;
+                const uint32_t words[12] = { g[0], 1, 1, 0, 0, 0, 0, 0, 0, groups, 1, 1 };
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof words, words);
+                vkCmdDispatch(cmd, groups, 1, 1);
+                _indexFast++; _indexPushed++;
+                _indexMerged += groups > 1 && (g[0] & 63u);
+                _indexBarriers += _ch.computeBarriers - before;
+                [self n48CHPost:YES cmd:cmd];
+                return;
+            }
+        }
+    }
+    if (_batchN) [self n48FlushIndices];
+    _indexBound = VK_NULL_HANDLE;
+    n48ch_scan_dispatch(_pso, &_st, nil, &sc_); sc_.fallback |= fallback;
     const BOOL tracked = sc_.fallback == 0;
     if (!tracked) [self n48CHFlush];   // the old path: the work before this dispatch is finished first (its trailing barrier, as before)
     if (n48_m3_status() == N48M3_ENABLED && ([_pso n48Heap] || _m3Uses.count)) {
@@ -532,13 +675,44 @@ static void n48r303_log_locked(uint64_t now) {
         }
         if ([_cb n48Error]) return;
     }
-    n48_each_tex([_pso pb], [_pso npb], &_st, dev, ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
+    // A validated index push layout contains only plain storage buffers.
+    VkPipelineLayout push = [_pso n48IndexPushLayout];
+    if (!push) n48_each_tex([_pso pb], [_pso npb], &_st, [_cb device], ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
     VkCommandBuffer cmd = [_cb vk];
     VkDescriptorSet s = VK_NULL_HANDLE;
     if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Buffers of this kernel that have a linear texture used in this command buffer
         for (uint32_t i213 = 0; i213 < [_pso npb]; i213++) if ((pb213[i213].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb213[i213].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb213[i213].binding < 31)
             for (uint32_t k213 = 0; k213 < pb213[i213].count && pb213[i213].binding + k213 < 31; k213++) [_cb n48LinBufUse:_st.buf[pb213[i213].binding + k213].b written:[_pso n48BufWritable:pb213[i213].binding + k213]]; }
-    if ([_pso npb]) { s = [self n48CHSet:&sc_]; if (!s) return; }   // Metal 293: one of the encoder's last 8 sets when the bindings are the same
+    // GLD allocates a different output buffer for every index fixup. Offsets alone
+    // cannot reuse the set. Preflight *all* variants, including a partial last group,
+    // before recording any push commands, so a failed compile can use the regular PSO.
+    N48Region reg[8]; uint32_t threads[3], tgpg[3]; int nr = 0;
+    if ([_pso mode] != 0) {
+        for (int d = 0; d < 3; d++) { threads[d] = exact ? g[d] : g[d] * nom[d]; tgpg[d] = (uint32_t)(((uint64_t)threads[d] + nom[d] - 1) / nom[d]); }
+        nr = n48_plan(threads, nom, reg);
+    }
+    VkPipeline pushed[2];
+    if (push) {
+        if (!tracked || !exact || !sc_.indexCount || sc_.indexCount != [_pso npb] ||
+            nr < 1 || nr > 2 || nom[0] > 64 || nom[1] != 1 || nom[2] != 1 || g[1] != 1 || g[2] != 1)
+            push = VK_NULL_HANDLE;
+        // The extra lanes in the last group must exit BEFORE the first buffer
+        // access. Never round a grid for an unmodified or non-1D kernel.
+        VkPipeline guarded = push && nr == 2 && nom[0] == 64 ? [_pso n48Index64] : VK_NULL_HANDLE;
+        if (guarded && tgpg[0] <= N48R.lim.maxComputeWorkGroupCount[0]) {
+            reg[0].groups[0] = tgpg[0]; // region 0 already has zero thread/group bases
+            pushed[0] = guarded;
+            nr = 1;
+            _indexMerged++;
+        } else {
+            for (int i = 0; push && i < nr; ++i) {
+                pushed[i] = [_pso pipelineForLocal:reg[i].local pushIndex:YES];
+                if (!pushed[i]) push = VK_NULL_HANDLE;
+            }
+        }
+        if (!push) _indexFallback++;
+    }
+    if (!push && [_pso npb]) { s = [self n48CHSet:&sc_]; if (!s) return; }
     // Metal 52 BEGIN dispatch_heap: step E
     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
     // Metal 52 END dispatch_heap
@@ -549,16 +723,21 @@ static void n48r303_log_locked(uint64_t now) {
         if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, 0, NULL);
         vkCmdDispatch(cmd, exact ? g[0] / nom[0] : g[0], exact ? g[1] / nom[1] : g[1], exact ? g[2] / nom[2] : g[2]);
     } else {                  // ThreadsDynamic: the metal2vulkan region plan, one dispatch per region
-        N48Region reg[8]; uint32_t threads[3], tgpg[3];
-        for (int d = 0; d < 3; d++) { threads[d] = exact ? g[d] : g[d] * nom[d]; tgpg[d] = (threads[d] + nom[d] - 1) / nom[d]; }
-        int nr = n48_plan(threads, nom, reg);
+        const uint64_t before = _ch.computeBarriers;
         if (tracked) [self n48CHPre:&sc_ cmd:cmd];   // Metal 293: once for the whole region plan (one logical dispatch)
-        if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, 0, NULL);
+        const VkPipelineLayout layout = push ? push : [_pso layout];
+        if (push) {
+            // Contiguous bindings of identical type and stage (checked at layout creation).
+            // setBuffer: already retains these resources through command-buffer completion.
+            n48_push_index(cmd, layout, &sc_);
+            _indexPushed++;
+            _indexBarriers += _ch.computeBarriers - before;
+        } else if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &s, 0, NULL);
         for (int i = 0; i < nr; i++) {
-            VkPipeline p = [_pso pipelineForLocal:reg[i].local]; if (!p) { [_cb n48Fail:@"cannot build a compute pipeline variant"]; return; }
+            VkPipeline p = push ? pushed[i] : [_pso pipelineForLocal:reg[i].local]; if (!p) { [_cb n48Fail:@"cannot build a compute pipeline variant"]; return; }
             uint32_t words[12] = { threads[0], threads[1], threads[2], reg[i].tbase[0], reg[i].tbase[1], reg[i].tbase[2], reg[i].gbase[0], reg[i].gbase[1], reg[i].gbase[2], tgpg[0], tgpg[1], tgpg[2] };
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p);
-            vkCmdPushConstants(cmd, [_pso layout], VK_SHADER_STAGE_COMPUTE_BIT, [_pso pcOffset], sizeof words, words);
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, [_pso pcOffset], sizeof words, words);
             vkCmdDispatch(cmd, reg[i].groups[0], reg[i].groups[1], reg[i].groups[2]);
         }
         N48LOGR("compute dispatch: threads %u,%u,%u local %u,%u,%u -> %d region(s)", threads[0], threads[1], threads[2], nom[0], nom[1], nom[2], nr);
@@ -567,6 +746,8 @@ static void n48r303_log_locked(uint64_t now) {
     if (r303 == 1) [self n48Store303:&k303 out:out303];
 }
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset threadsPerThreadgroup:(MTLSize)tpt {
+    if (_batchN) [self n48FlushIndices];
+    _indexBound = VK_NULL_HANDLE;
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,2)) return;
     if (!_pso) { [_cb n48Fail:@"indirect dispatch without a compute pipeline"]; return; }
@@ -650,6 +831,17 @@ static void n48r303_log_locked(uint64_t now) {
     if (_ended) return;
     _ended = YES;
     [self n48CHFlush];
+    if (_indexPushed || _indexFallback) {
+        atomic_fetch_add_explicit(&N48DO.indexPushed, _indexPushed, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexFallback, _indexFallback, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexBarriers, _indexBarriers, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexMerged, _indexMerged, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexFast, _indexFast, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexRebindsSkipped, _indexRebindsSkipped, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexBatched, _indexBatched, memory_order_relaxed);
+        atomic_fetch_add_explicit(&N48DO.indexSaved, _indexSaved, memory_order_relaxed);
+        if (_prepScans) atomic_fetch_add_explicit(&N48DO.prepScans, _prepScans, memory_order_relaxed);
+    }
     if (n48fd_on() && ![_cb n48Error]) {   // no-op unless the flag file exists
         NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
         for (int i = 0; i < 128; i++) if (_st.tex[i] && [_st.tex[i] textureType] != MTLTextureType3D) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);   // 3D textures: after every dispatch (n48Fd3D)

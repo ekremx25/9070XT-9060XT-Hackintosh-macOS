@@ -23,6 +23,7 @@ static BOOL n48_zero284_on(void) {
     if (!self) return nil;
     _cb = cb; _devU = [cb device]; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,d,0); _wind = MTLWindingClockwise;
     _gl92Live = atomic_load_explicit(&n48gl_live, memory_order_relaxed); _gl92Raster = N48GL_NORESTART; _gl92Width = 1;
+    _glBindings = N48DO.glBindings && _gl92Live;
     if (_gl92Live) {
         n48gl108_descriptor(d,"pass");
         if (n48gl92_uint(d,@"ditherEnabled")) N48_ONCE("GL dither has no Vulkan core equivalent; shader quantization/dither unimplemented");
@@ -454,24 +455,43 @@ N48_ENCODER_NOOPS
 - (void)insertDebugSignpost:(NSString *)s { (void)s; }
 
 - (N48StageState *)n48Stage:(BOOL)frag { return frag ? &_sf : &_sv; }
-- (void)n48SetBuffer:(id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f {
+- (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f {
+    // GLD owns the argument during this call. A new binding still enters _refs
+    // before returning. Preserve a strong local if unbinding a function table.
+    __attribute__((objc_precise_lifetime)) id hold = _glBindings && N48DO.glBorrow && !n48v_active() ? nil : buf;
+    (void)hold;
     if (i >= 31) { [_cb n48Fail:[NSString stringWithFormat:@"buffer index %lu >= 31", (unsigned long)i]]; return; }
+    N48BufSlot *slot = &(f ? &_sf : &_sv)->buf[i];
+    // GLD binds one interleaved VBO at successive attribute slots, and keeps
+    // rebinding the same UBO with a new offset. Both are already held by _cb.
+    if (_glBindings && (slot->b == buf || _glLastBuffer == buf)) {
+        if (n48v_active()) n48v_unbind(self,i,f?1:0);
+        *slot = (N48BufSlot){buf,off};
+        return;
+    }
     if (buf && ![buf isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"setBuffer: not an N48Buffer"]; return; }
-    n48v_unbind(self,i,f?1:0);
-    N48StageState *s = [self n48Stage:f]; s->buf[i].b = buf; s->buf[i].off = off; [_cb n48Retain:buf];
+    if (n48v_active()) n48v_unbind(self,i,f?1:0);
+    *slot = (N48BufSlot){buf,off}; [_cb n48Retain:buf];
+    if (_glBindings) _glLastBuffer = buf;
 }
 - (void)n48SetBytes:(const void *)p length:(NSUInteger)n index:(NSUInteger)i frag:(BOOL)f {
     if (i >= 31 || !p) { [_cb n48Fail:[NSString stringWithFormat:@"setBytes: index %lu / bytes %p", (unsigned long)i, p]]; return; }
+    if (_glBindings && N48DO.glBorrow && !n48v_active()) {
+        [_cb n48RingBytes:p length:n slot:&(f ? &_sf : &_sv)->buf[i]];
+        return;
+    }
     N48Buffer *b = nil; NSUInteger off = 0;
     if ([_cb n48Bytes:p length:n buffer:&b offset:&off]) [self n48SetBuffer:b offset:off index:i frag:f];
 }
 - (void)n48SetTexture:(id)t index:(NSUInteger)i frag:(BOOL)f {
     if (i >= 128) { [_cb n48Fail:@"texture index >= 128"]; return; }
+    if (_glBindings && (f ? &_sf : &_sv)->tex[i] == t) return;
     if (t && ![t isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"setTexture: not an N48Texture"]; return; }
     [self n48Stage:f]->tex[i] = t; [_cb n48Retain:t];
 }
 - (void)n48SetSampler:(id)s index:(NSUInteger)i frag:(BOOL)f {
     if (i >= 16) { [_cb n48Fail:@"sampler index >= 16"]; return; }
+    if (_glBindings && (f ? &_sf : &_sv)->smp[i] == s) return;
     if (s && ![s isKindOfClass:[N48SamplerState class]]) { [_cb n48Fail:@"setSamplerState: not an N48SamplerState"]; return; }
     [self n48Stage:f]->smp[i] = s; [_cb n48Retain:s];
 }
@@ -543,21 +563,105 @@ N48_ENCODER_NOOPS
 - (void)n48EachTex:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dev:(id)dev {   // n48_each_tex, with the callback inlined
     for (uint32_t i = 0; i < n; i++) {
         if (pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && pb[i].binding >= 32 && pb[i].binding < 160) {
-            for (uint32_t k = 0; k < pb[i].count; k++) { uint32_t ix = pb[i].binding - 32 + k; N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
+            for (uint32_t k = 0; k < pb[i].count; k++) {
+                uint32_t ix = pb[i].binding - 32 + k;
+                // A regular GL binding is held by the command buffer. Check the live
+                // layout even on a hit: an alias or attachment may have changed it.
+                if (_glBindings && _gl92Draw && !pb[i].embedded.kind && ix < 128 && st->tex[ix]) {
+                    __unsafe_unretained N48Texture *t = st->tex[ix];
+                    unsigned stage = st == &_sf;
+                    if (_glSample[stage] == t && [t layout] == _glSampleLayout[stage]) continue;
+                    [self n48NeedTex:t layout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL];
+                    VkImageLayout layout = [t n48GLCacheableLayout];
+                    if (layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+                        _glSample[stage] = t;
+                        _glSampleLayout[stage] = layout;
+                    }
+                    continue;
+                }
+                N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
                 if (!t) t = n48_dummy_texture(dev); if (t) [self n48NeedTex:t layout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL]; }
         } else if (pb[i].type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && pb[i].binding >= 480 && pb[i].binding < 608) {
             for (uint32_t k = 0; k < pb[i].count; k++) { uint32_t ix = pb[i].binding - 480 + k; N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil); if (t) [self n48NeedTex:t layout:VK_IMAGE_LAYOUT_GENERAL]; }
         }
     }
 }
-// One stage (idx 0 = vertex set, 1 = fragment set): signature of exactly the slots n48FillSet reads for these bindings; equal to the last bound one = no new set, no vkCmdBindDescriptorSets.
+// Draw-local only. The vertex stage precedes the fragment stage, so Vulkan's
+// dynamic offset order is the concatenation of the two reflected lists.
+typedef struct {
+    VkDescriptorSet sets[2];
+    uint32_t first, count, ndyn, offsets[2 * N48DC_MAX_DYNAMIC];
+} N48GLBinds;
+// A snapshot is usable only with the still-bound, immutable set. Compare the
+// real encoder slots (also covers indirect setters), not just calls to setBuffer:.
+// Texture preparation and layout checks have already run for this draw.
+static inline BOOL n48gl_try_stage(const N48GLDrawInfo *gl, unsigned s, const N48StageState *st,
+                                   N48GLStageSnapshot *snap, n48dc_stage *bound, N48GLBinds *out) {
+    const N48GLStagePlan *p = &gl->stage[s];
+    if (snap->plan != p || !bound->valid || snap->set != bound->set) return NO;
+    if (gl->sample[s] >= 0 && snap->texture != st->tex[gl->sample[s]]) return NO;
+    if (p->sampler >= 0 && snap->sampler != st->smp[p->sampler]) return NO;
+    uint32_t *offsets = out->offsets + out->ndyn;
+    unsigned n = 0;
+    BOOL changed = NO;
+    for (unsigned i = 0; i < p->count; i++) {
+        N48BufSlot sl = st->buf[p->slots[i]];
+        if (snap->buffers[i] != sl.b) return NO;
+        if (p->dynamic & (1u << i)) {
+            if (sl.off > snap->limits[i] || (sl.off & (N48R.lim.minStorageBufferOffsetAlignment - 1))) return NO;
+            changed |= bound->offsets[n] != sl.off;
+            offsets[n++] = (uint32_t)sl.off;
+        } else if (snap->limits[i] != sl.off) return NO;
+    }
+    if (changed) {
+        if (!out->count) out->first = s;
+        out->sets[out->count++] = (VkDescriptorSet)(uintptr_t)bound->set;
+        out->ndyn += n;
+        memcpy(bound->offsets, offsets, n * sizeof *offsets);
+        bound->offsetRebinds++;
+    }
+    return YES;
+}
+static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48StageState *st,
+                              N48GLStageSnapshot *snap, const n48dc_stage *bound) {
+    snap->plan = NULL;
+    const N48GLStagePlan *p = &gl->stage[s];
+    if (!bound->valid || !p->enabled || bound->ndyn != (unsigned)__builtin_popcount(p->dynamic)) return;
+    if (gl->sample[s] >= 0) {
+        snap->texture = st->tex[gl->sample[s]];
+        if (!snap->texture || [snap->texture n48GLCacheableLayout] == VK_IMAGE_LAYOUT_UNDEFINED) return;
+    }
+    if (p->sampler >= 0) snap->sampler = st->smp[p->sampler];
+    for (unsigned i = 0; i < p->count; i++) {
+        N48BufSlot sl = st->buf[p->slots[i]];
+        if (![sl.b n48GLStableBuffer]) return; // no heap activation or pending imports
+        snap->buffers[i] = sl.b;
+        if (p->dynamic & (1u << i)) {
+            NSUInteger length = [sl.b length];
+            if (length < p->ranges[i]) return;
+            snap->limits[i] = MIN(length - p->ranges[i], UINT32_MAX);
+        } else snap->limits[i] = sl.off;
+    }
+    snap->set = bound->set;
+    snap->plan = p;
+}
+// One stage (idx 0 = vertex set, 1 = fragment set): reuse equal descriptor contents.
+// A change to a dynamic offset only requires another vkCmdBindDescriptorSets.
 // Decision (RADV, radv_cmd_buffer.c): radv_mark_descriptors_dirty() only does `descriptors_state->dirty |= descriptors_state->valid`: bound sets stay valid across vkCmdBindPipeline and are
 // re-flushed by the next draw, so a skipped vkCmdBindDescriptorSets after a pipeline bind leaves RADV with valid state (and radv_bind_descriptor_sets itself skips an already-bound valid set).
-- (BOOL)n48DcStage:(int)idx pb:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dsl:(VkDescriptorSetLayout)dsl name:(const char *)nm cmd:(VkCommandBuffer)cmd {
+- (BOOL)n48DcStage:(int)idx pb:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dsl:(VkDescriptorSetLayout)dsl name:(const char *)nm cmd:(VkCommandBuffer)cmd pending:(N48GLBinds *)pending {
     n48dc_psig sig; n48dc_psig_begin(&sig, &_dc.st[idx], _dc.layout, (uint64_t)(uintptr_t)dsl);   // Built in the stage's spare buffer
     for (uint32_t i = 0; i < n; i++) {
         const N48PB *p = &pb[i];
+        // Even an uncached set needs every dynamic slot, all before the textures.
+        if (sig.over && p->binding >= N48DC_MAX_DYNAMIC) break;
         switch (p->type) {
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
+            N48BufSlot sl = st->buf[p->binding];  // GL reflection selects single bindings in 0..30
+            n48dc_psig_dynamic(&sig, (uint64_t)(uintptr_t)[sl.b vkBuffer], sl.off, [sl.b length],
+                               p->dynamicRange, N48R.lim.minStorageBufferOffsetAlignment);
+            break;
+        }
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
             // Metal 52 BEGIN sig_table: step E. A set with the address table depends on every bound buffer: it is never re-used.
             if (p->binding >= N48M3H_TABLE_FIRST) { sig.over = 1; break; }
@@ -585,20 +689,25 @@ N48_ENCODER_NOOPS
             break; }
         default: sig.over = 1; break;   // unsupported type: let n48FillSet refuse it as before
         }
-        if (sig.over) break;
     }
     uint64_t set; int alreadyBound = 0;
+    VkDescriptorSet s;
     if (n48dc_stage_lookup_p(&_dc.st[idx], &sig, &set, &alreadyBound)) {
-        if (!alreadyBound) {
-            VkDescriptorSet s = (VkDescriptorSet)(uintptr_t)set;
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, 0, NULL);
-        }
         _dc.setsReused++;
-        return YES;
+        if (alreadyBound) return YES;
+        s = (VkDescriptorSet)(uintptr_t)set;
+    } else {
+        s = [_cb n48AllocSet:dsl];
+        if (!s || ![_cb n48FillSet:s bindings:pb count:n state:st stage:nm]) { n48dc_stage_reset(&_dc.st[idx]); return NO; }
+        n48dc_stage_store_p(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s);
+        _dc.setsAllocated++;
     }
-    VkDescriptorSet s = [_cb n48AllocSet:dsl]; if (!s || ![_cb n48FillSet:s bindings:pb count:n state:st stage:nm]) { n48dc_stage_reset(&_dc.st[idx]); return NO; }
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, 0, NULL);
-    n48dc_stage_store_p(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s); _dc.setsAllocated++;
+    if (pending) {
+        if (!pending->count) pending->first = (uint32_t)idx;
+        pending->sets[pending->count++] = s;
+        if (sig.ndyn) memcpy(pending->offsets + pending->ndyn, sig.offsets, sig.ndyn * sizeof(uint32_t));
+        pending->ndyn += sig.ndyn;
+    } else vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, sig.ndyn, sig.offsets);
     return YES;
 }
 // ---- draws ----
@@ -612,9 +721,11 @@ N48_ENCODER_NOOPS
     if (!_pso) { [_cb n48Fail:@"draw without a render pipeline state"]; return NO; }
     { N48RenderPipelineState *r = [_pso n48Real];   // hot-swap: switch to the real pipeline BETWEEN draws; every accessor below then reads one coherent object
       if (r) { _pso = r; [_cb n48Retain:r]; N48LOGR("HOT-SWAP: render encoder now uses the real pipeline %p", (__bridge void *)r); } }
-    if(!n48v_prepare(self,_pso,_cb,&_sv,0)||!n48v_prepare(self,_pso,_cb,&_sf,1))return NO;
+    if (n48v_active() && (!n48v_prepare(self,_pso,_cb,&_sv,0) || !n48v_prepare(self,_pso,_cb,&_sf,1))) return NO;
     VkCullModeFlags cull = _vkCull;   // M92: mapped at state setters, no extra per-draw GL work
     VkFrontFace front = _wind == MTLWindingCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;   // both are window-space (y down) senses
+    const N48GLDrawInfo *gl = _dcOn && _glBindings && _gl92Draw ? [_pso n48GLDrawInfo] : NULL;
+    const BOOL plain = gl && N48DO.glBorrow;
     if ([_pso n48DSVk] != _dsVkFmt || [_pso n48SampleCount] != _encSamples) {   // bundle 10: the pipeline's attachments must be the pass's (Metal validation; a Vulkan render-pass compatibility rule)
         [_cb n48Fail:[NSString stringWithFormat:@"the render pipeline's depth/stencil format (vk %d) or sample count (%u) differs from the pass's (vk %d, %u)", (int)[_pso n48DSVk], [_pso n48SampleCount], (int)_dsVkFmt, _encSamples]]; return NO; }
     uint32_t dk = [_pso n48DSKey:&_dsi];   // bundle 10: 0 for a colour-only pipeline
@@ -627,7 +738,7 @@ N48_ENCODER_NOOPS
         else { vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk]; n48dc_enc_pc_put(&_dc, (uint32_t)topo, (uint32_t)cull, fkey, (__bridge const void *)_pso, (uint64_t)(uintptr_t)vkp); }
     } else vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk];
     if (!vkp) { [_cb n48Fail:@"cannot build a pipeline variant for this draw"]; return NO; }
-    const uint32_t *need = [_pso needBindings]; uint32_t nn = [_pso nNeed];
+    const uint32_t *need = gl ? gl->need : [_pso needBindings]; uint32_t nn = gl ? gl->nneed : [_pso nNeed];
     for (uint32_t i = 0; i < nn; i++) if (need[i] != 31 && !_sv.buf[need[i]].b) {
         // LoL draws with a borrowed-layout pipeline (282/283) without binding that layout's buffers; failing the
         // whole command buffer lost every draw of the frame. For a borrowed layout: log what IS bound (first 40) and read zeros instead.
@@ -643,10 +754,21 @@ N48_ENCODER_NOOPS
         [_cb n48Fail:[NSString stringWithFormat:@"vertex buffer at index %u is read by the vertex descriptor but never bound", need[i]]]; return NO; }
     if (!n48_rt_check(_pso,&_sv,0,_cb) || !n48_rt_check(_pso,&_sf,1,_cb)) return NO; // M72
     if (n48_rt_has_pipeline(_pso)) _dcOn=NO; // mutable table snapshots must be refreshed
-    if (![_cb n48ResolveEmbedded:[_pso pbV] count:[_pso npbV] state:&_sv] ||
-        ![_cb n48ResolveEmbedded:[_pso pbF] count:[_pso npbF] state:&_sf]) return NO;
+    if (gl) { // no embedded bindings in either stage of this PSO
+        _sv.embedded = _sf.embedded = nil;
+    } else if (![_cb n48ResolveEmbedded:[_pso pbV] count:[_pso npbV] state:&_sv] ||
+               ![_cb n48ResolveEmbedded:[_pso pbF] count:[_pso npbF] state:&_sf]) return NO;
     __unsafe_unretained id dev = _devU;   // No retain / release of the device per draw (see _devU)
-    if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
+    if (gl) {
+        for (unsigned s = 0; s < 2; ++s) {
+            const int slot = gl->sample[s];
+            if (slot == -1) continue;
+            const N48StageState *st = s ? &_sf : &_sv;
+            __unsafe_unretained N48Texture *t = slot >= 0 ? st->tex[slot] : nil;
+            if (t && t == _glSample[s] && [t layout] == _glSampleLayout[s]) continue;
+            [self n48EachTex:gl->pb[s] n:gl->n[s] state:st dev:dev];
+        }
+    } else if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
         [self n48EachTex:[_pso pbV] n:[_pso npbV] state:&_sv dev:dev];
         [self n48EachTex:[_pso pbF] n:[_pso npbF] state:&_sf dev:dev];
     } else {
@@ -723,6 +845,36 @@ N48_ENCODER_NOOPS
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, NULL, 0, NULL);
     }
+    VkBuffer packedVB = VK_NULL_HANDLE;
+    NSUInteger base = 0;
+    if (_dcOn && gl && gl->packed && !_n48spn) {
+        N48GLPacked *pack = gl->packed;
+        __unsafe_unretained N48Buffer *b = _sv.buf[need[0]].b;
+        base = _sv.buf[need[0]].off;
+        uint32_t i = 1;
+        for (; i < nn; i++) {
+            N48BufSlot sl = _sv.buf[need[i]];
+            if (sl.b != b) break;
+            base = MIN(base, sl.off);
+        }
+        if (i == nn && (packedVB = [b n48GLStableBuffer])) {
+            if (!atomic_load_explicit(&pack->ready, memory_order_acquire)) {
+                uint32_t delta[N48_GL_SLOTS];
+                for (i = 0; i < nn; i++) {
+                    NSUInteger d = _sv.buf[need[i]].off - base;
+                    if (d >= gl->packStride) break;
+                    delta[i] = (uint32_t)d;
+                }
+                if (i == nn) [_pso n48Pack:delta original:vkp topo:topo cull:cull front:front ds:dk];
+                else packedVB = VK_NULL_HANDLE;
+            }
+            if (packedVB && pack->original == vkp && pack->pipeline) {
+                for (i = 0; i < nn; i++) if (_sv.buf[need[i]].off - base != pack->delta[i]) break;
+                if (i == nn) vkp = pack->pipeline;
+                else packedVB = VK_NULL_HANDLE;
+            } else packedVB = VK_NULL_HANDLE;
+        }
+    }
     if (_dcOn) {   // P5b item 2: RADV's radv_CmdBindPipeline re-marks descriptors dirty and re-binds dynamic state even for the same pipeline; viewport / scissor / blend are set below every draw anyway
         _dc.draws++;
         if (!n48dc_enc_pipe_same(&_dc, (uint64_t)(uintptr_t)vkp)) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkp);
@@ -737,30 +889,79 @@ N48_ENCODER_NOOPS
     const BOOL dyc = _dcOn && n48_dyncache_on();
     { const float vpf[6] = { vp.x, vp.y, vp.width, vp.height, vp.minDepth, vp.maxDepth }; const int32_t scv[4] = { sc.offset.x, sc.offset.y, (int32_t)sc.extent.width, (int32_t)sc.extent.height };
       if (!dyc || n48dc_dyn_changed(&_dc, vpf, scv, _blend)) { vkCmdSetViewport(cmd, 0, 1, &vp); vkCmdSetScissor(cmd, 0, 1, &sc); vkCmdSetBlendConstants(cmd, _blend); } }
-    if ([_pso n48HasDS]) {   // bundle 10: the dynamic depth/stencil state (masks and reference per face; the bias when the pipeline has depth)
+    if (plain ? gl->hasDS : [_pso n48HasDS]) {   // bundle 10: the dynamic depth/stencil state (masks and reference per face; the bias when the pipeline has depth)
         const uint32_t dsv[6] = { _dsi.fRead, _dsi.bRead, _dsi.fWrite, _dsi.bWrite, _sref[0], _sref[1] };
         if (!dyc || n48dc_ds_changed(&_dc, dsv)) {
         vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_BIT, _dsi.fRead); vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_BACK_BIT, _dsi.bRead);
         vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_BIT, _dsi.fWrite); vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_BACK_BIT, _dsi.bWrite);
         vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_BIT, _sref[0]); vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_BACK_BIT, _sref[1]);
         }
-        if ([_pso n48HasDepth] && (!dyc || n48dc_bias_changed(&_dc, _bias))) vkCmdSetDepthBias(cmd, _bias[0], _bias[1], _bias[2]);
+        if ((plain ? gl->hasDepth : [_pso n48HasDepth]) && (!dyc || n48dc_bias_changed(&_dc, _bias))) vkCmdSetDepthBias(cmd, _bias[0], _bias[1], _bias[2]);
     }
+    // GLD often uses four consecutive slots for attributes of one packed VBO.
+    // Coalesce only runs of changed bindings; never cover a hole or a cache hit.
+    if (packedVB) {
+        _glPackedDraws++; _glPackedSlots += nn - 1;
+        if (_ptq) _ptVB[[_sv.buf[need[0]].b n48PTDomain]] += _dvc * nn;
+        if (!dyc || n48dc_vb_changed(&_dc, need[0], (uint64_t)(uintptr_t)packedVB, base)) {
+            VkDeviceSize offset = base;
+            vkCmdBindVertexBuffers(cmd, need[0], 1, &packedVB, &offset);
+        }
+        nn = 0;
+    }
+    const BOOL batchVB = _glBindings && _gl92Draw && nn > 1;
+    VkBuffer buffers[32]; VkDeviceSize offsets[32]; uint32_t first = 0, count = 0;
+    __unsafe_unretained N48Buffer *last = nil;
+    VkBuffer stable = VK_NULL_HANDLE;
     for (uint32_t i = 0; i < nn; i++) {
-        N48Buffer *b; NSUInteger off;
+        __unsafe_unretained N48Buffer *b; NSUInteger off;
         if (need[i] == 31) { b = n48_dummy_buffer(dev); off = 0; if (!b) { [_cb n48Fail:@"no dummy buffer"]; return NO; } [_cb n48Retain:b]; }
         else if (!_sv.buf[need[i]].b) { b = n48_zero284(dev); off = 0; if (!b) { [_cb n48Fail:@"no zero buffer (284)"]; return NO; } [_cb n48Retain:b]; }   // borrowed layout only, checked above
         else { b = _sv.buf[need[i]].b; off = _sv.buf[need[i]].off; }
-        VkBuffer vb = [b vkBuffer]; VkDeviceSize vo = off;
-        if (!dyc || n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
+        if (batchVB && last != b) { last = b; stable = [b n48GLStableBuffer]; }
+        VkBuffer vb = stable ?: [b vkBuffer]; VkDeviceSize vo = off;
+        if (_ptq && _gl92Draw) _ptVB[[b n48PTDomain]] += _dvc;
+        if (dyc && !n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) continue;
+        if (!batchVB) { vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo); continue; }
+        if (count && (need[i] != first + count || count == 32)) {
+            vkCmdBindVertexBuffers(cmd, first, count, buffers, offsets); count = 0;
+        }
+        if (!count) first = need[i];
+        buffers[count] = vb; offsets[count++] = vo;
     }
+    if (count) vkCmdBindVertexBuffers(cmd, first, count, buffers, offsets);
     // Metal 52 BEGIN draw_heap: step E. A pipeline that reads the heap gets the device's heap set as set 2.
     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
     // Metal 52 END draw_heap
     if (_dcOn) {   // P5b item 1: re-use the stage's descriptor set while the slots its layout reads are unchanged
+        if (gl) {
+            n48dc_enc_layout(&_dc, (uint64_t)(uintptr_t)gl->layout);
+            N48GLBinds binds; binds.count = binds.ndyn = 0;
+            N48GLBinds *pending = N48DO.glRecord && gl->n[0] && gl->n[1] ? &binds : NULL;
+            for (unsigned s = 0; s < 2; s++) {
+                if (!gl->n[s]) continue;
+                const N48StageState *st = s ? &_sf : &_sv;
+                BOOL fast = pending && gl->stage[s].enabled && !n48v_active();
+                unsigned before = binds.count;
+                if (fast && n48gl_try_stage(gl, s, st, &_glStages[s], &_dc.st[s], pending)) {
+                    _dc.setsReused++;
+                    _glStageHits++;
+                    _glStageClean += before == binds.count;
+                    continue;
+                }
+                if (![self n48DcStage:s pb:gl->pb[s] n:gl->n[s] state:st dsl:gl->dsl[s]
+                                 name:s ? "fragment" : "vertex" cmd:cmd pending:pending]) return NO;
+                if (fast) n48gl_note_stage(gl, s, st, &_glStages[s], &_dc.st[s]);
+            }
+            if (binds.count) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gl->layout, binds.first, binds.count, binds.sets, binds.ndyn, binds.offsets);
+                _glCombined += binds.count == 2;
+            }
+            return YES;
+        }
         n48dc_enc_layout(&_dc, (uint64_t)(uintptr_t)[_pso layout]);
-        if ([_pso npbV] && ![self n48DcStage:0 pb:[_pso pbV] n:[_pso npbV] state:&_sv dsl:[_pso dsl:0] name:"vertex" cmd:cmd]) return NO;
-        if ([_pso npbF] && ![self n48DcStage:1 pb:[_pso pbF] n:[_pso npbF] state:&_sf dsl:[_pso dsl:1] name:"fragment" cmd:cmd]) return NO;
+        if ([_pso npbV] && ![self n48DcStage:0 pb:[_pso pbV] n:[_pso npbV] state:&_sv dsl:[_pso dsl:0] name:"vertex" cmd:cmd pending:NULL]) return NO;
+        if ([_pso npbF] && ![self n48DcStage:1 pb:[_pso pbF] n:[_pso npbF] state:&_sf dsl:[_pso dsl:1] name:"fragment" cmd:cmd pending:NULL]) return NO;
         return YES;
     }
     if ([_pso npbV]) {
@@ -840,6 +1041,7 @@ N48_ENCODER_NOOPS
     _dvc = c * (ic ? ic : 1);
     if (![self n48PrepareDraw:n48_topo(t)]) return;
     { VkBuffer ivb = [(N48Buffer *)ib vkBuffer];   // The same index buffer at the same offset is neither retained nor bound again in this pass
+      if (_ptq && _gl92Draw) _ptIB[[(N48Buffer *)ib n48PTDomain]] += _dvc;
       if (!(_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&_dc, (uint64_t)(uintptr_t)ivb, (uint64_t)off, (uint32_t)it)) {
           [_cb n48Retain:ib];
           vkCmdBindIndexBuffer([_cb vk], ivb, off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); } }
@@ -858,6 +1060,17 @@ N48_ENCODER_NOOPS
     _ended = YES;
     if (_dcOn) {   // P5b: fold this encoder's counters into the device totals
         atomic_fetch_add(&N48DO.draws, _dc.draws); atomic_fetch_add(&N48DO.setsReused, _dc.setsReused); atomic_fetch_add(&N48DO.setsAlloc, _dc.setsAllocated);
+        uint64_t rebinds = _dc.st[0].offsetRebinds + _dc.st[1].offsetRebinds;
+        if (rebinds) atomic_fetch_add(&N48DO.offsetRebinds, rebinds);
+        if (_glCombined) atomic_fetch_add_explicit(&N48DO.combinedBinds, _glCombined, memory_order_relaxed);
+        if (_glStageHits) {
+            atomic_fetch_add_explicit(&N48DO.stageHits, _glStageHits, memory_order_relaxed);
+            atomic_fetch_add_explicit(&N48DO.stageClean, _glStageClean, memory_order_relaxed);
+        }
+        if (_glPackedDraws) {
+            atomic_fetch_add_explicit(&N48DO.packedDraws, _glPackedDraws, memory_order_relaxed);
+            atomic_fetch_add_explicit(&N48DO.packedSlots, _glPackedSlots, memory_order_relaxed);
+        }
         atomic_fetch_add(&N48DO.pipesSkipped, _dc.pipesSkipped); atomic_fetch_add(&N48DO.pipesBound, _dc.pipesBound); atomic_fetch_add(&N48DO.pcHits, _dc.pcHits);
     }
     if (_inPass) { [self n48EndPass]; }
@@ -873,7 +1086,12 @@ N48_ENCODER_NOOPS
         for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
             if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
     }
-    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h]);
+    if (_ptq) {
+        NSString *label = [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h];
+        if (_gl92Live) label = [label stringByAppendingFormat:@":vb=%llu/%llu/%llu:ib=%llu/%llu/%llu",
+                                _ptVB[1], _ptVB[2], _ptVB[0], _ptIB[1], _ptIB[2], _ptIB[0]];
+        n48pt_end(_cb, _ptq - 1u, label);
+    }
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
     [super endEncoding];

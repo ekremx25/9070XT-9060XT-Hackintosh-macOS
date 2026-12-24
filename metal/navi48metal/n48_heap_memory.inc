@@ -24,6 +24,9 @@ N48_SHARED BOOL n48_heap_touch(N48Heap *heap, uint64_t bid);
 N48_SHARED void n48_heap_alias(id resource, N48Heap *heap);
 #else
 __thread N48HeapContext *n48_heap_context;
+// Monotonic: once a real heap can escape to a caller, keep the full lifetime
+// checks even if all heaps subsequently go away.
+static _Atomic int n48_heap_seen;
 // Query required (not preferred) dedicated allocation independently of the pool
 // switch. A dedicated-only resource cannot legally be placed in this heap.
 static BOOL n48_heap_requirements(VkBuffer b, VkImage i, VkMemoryRequirements *r) {
@@ -105,6 +108,7 @@ MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger option
     _hazard = d.hazardTrackingMode ? (unsigned)d.hazardTrackingMode : 1; _heapType = d.type; _purgeState = 2;
     _memory = memory; _mapping = mapping; _memoryType = (uint32_t)mt; _placements.size = bytes;
     atomic_fetch_add(&n48_alloc_total, bytes);
+    atomic_store_explicit(&n48_heap_seen, 1, memory_order_release);
     N48LOG("N48MemoryHeap %p: %llu real bytes, type %lu storage %u memoryType %u", (__bridge void *)self, (unsigned long long)bytes, (unsigned long)_heapType, _storage, _memoryType);
     return self;
 }
@@ -179,6 +183,7 @@ MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger option
 // unsafe. Exceptional retention is process-lifetime (no polling or GPU work).
 static char n48_heap_cb_key;
 void n48_heap_note_reference(id cb, id resource) {
+    if (N48DO.glBindings && !atomic_load_explicit(&n48_heap_seen, memory_order_acquire)) return;
     id heap = nil;
     if ([resource isKindOfClass:[N48MemoryHeap class]]) heap = resource;
     else if ([resource isKindOfClass:[N48Buffer class]]) heap = [resource heap];

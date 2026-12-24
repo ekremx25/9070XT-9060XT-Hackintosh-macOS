@@ -711,6 +711,13 @@ N48_DNR(N48Texture)
 - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
 - (uint32_t)n48DispPF { return (_disp && _ios) ? (uint32_t)IOSurfaceGetPixelFormat(_ios) : 0u; }
 - (BOOL)n48IsIOS { return _root ? [_root n48IsIOS] : ((_ios != NULL && !_iosNoBase) || _hostBuf != nil); }
+- (VkImageLayout)n48GLCacheableLayout {
+    // A view inherits its root's backing and sample layout. Imported, display
+    // and heap images must retain all their per-use checks and side effects.
+    if (_root) return [_root n48GLCacheableLayout];
+    if (!_img || _ios || _hostBuf || _disp || _hpHeap) return VK_IMAGE_LAYOUT_UNDEFINED;
+    return n48_m3_sample_layout(self);
+}
 - (N48Buffer *)n48HostBuf { return _root ? [_root n48HostBuf] : _hostBuf; }   // host-backed: IOSurface memory or a buffer's memory
 - (NSUInteger)n48IOSOffset { return _root ? [_root n48IOSOffset] : (_hostBuf ? _hoff : _ioff); }
 - (IOSurfaceRef)n48UCSurface { return _root ? [_root n48UCSurface] : _ios; }

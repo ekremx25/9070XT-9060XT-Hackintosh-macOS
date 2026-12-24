@@ -117,6 +117,7 @@ uint64_t n48_m3_buffer_address(id resource) {
         if (r != VK_SUCCESS) { if (err) *err = n48_err(24, [NSString stringWithFormat:@"vkMapMemory = %d", r]); return nil; }
     }
     }
+    _ptDomain = (N48R.mp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 2;
     N48LOGR("N48Buffer %p: %lu bytes (alloc %llu, memtype %d) mapped at %p", (__bridge void *)self, (unsigned long)len,
            (unsigned long long)mr.size, mt, _ptr);
     // A new PRIVATE buffer reads as zeros too. Metal zero-fills every new buffer; here only the mapped storage modes
@@ -167,6 +168,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     VkMemoryRequirements mr; vkGetBufferMemoryRequirements(N48R.dev, _vkbuf, &mr);
     int mt = n48_find_mem(hp.memoryTypeBits & mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (mt < 0) NCFAIL(117, @"no host-visible coherent memory type common to the import (0x%x) and the buffer (0x%x)", hp.memoryTypeBits, mr.memoryTypeBits);
+    _ptDomain = (N48R.mp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 2;
     if (!n48hm_binding_fits(mr.size, len, mr.memoryTypeBits, (uint32_t)mt)) NCFAIL(117, @"buffer requirements %llu exceed the caller's %lu-byte allocation", (unsigned long long)mr.size, (unsigned long)len);
     if (len >= (1u << 20) && n48_asyncimp_on()) {   // The import itself goes to the background queue; -vkBuffer waits for it
         _ptr = p; _imported = YES; _asz = 0; _deallocator = [d copy];
@@ -204,6 +206,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     #undef NCFAIL
     return self;
 }
+- (unsigned)n48PTDomain { return _impFB ? [_impFB n48PTDomain] : _ptDomain; }   // after -vkBuffer
 - (BOOL)n48Imported { return _imported; }
 // A video-memory buffer whose CPU copy is a client's no-copy memory (see n48tw220_want).
 - (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {
@@ -244,6 +247,13 @@ uint64_t n48_m3_buffer_address(id resource) {
     N48LOG("UNRECOGNIZED selector %s on N48Buffer", sel_getName(sel));
     [super doesNotRecognizeSelector:sel];
 }
+// Heap activation and a pending import (including its copy-on-use fallback)
+// must still run on every access. Other buffers keep one immutable handle.
+- (VkBuffer)n48GLStableBuffer { return _hpHeap || _impG ? VK_NULL_HANDLE : _vkbuf; }
+- (VkBuffer)n48GLStableLength:(NSUInteger *)length {
+    *length = _len;
+    return _hpHeap || _impG ? VK_NULL_HANDLE : _vkbuf;
+}
 - (VkBuffer)vkBuffer {
     if (_impG) {   // The background import must be done before the GPU is given this buffer
         if (dispatch_group_wait(_impG, DISPATCH_TIME_NOW) != 0) {
@@ -276,6 +286,15 @@ uint64_t n48_m3_buffer_address(id resource) {
 }
 - (void)didModifyRange:(NSRange)r {   // the application's call (Metal 214: it marks the process as one that keeps the Managed contract)
     if (((_opts >> 4) & 0xF) == 1) n48tw214_note();
+    // Only GLD's Managed imports, never construction, OpenCL, pieced or heap buffers.
+    if (_tw && !_twc && _ptr && _vkbuf && !_hpHeap && (_opts & (1ull << 20)) &&
+        r.length && r.length <= (32u << 10) && r.location < _len && r.length <= _len-r.location &&
+        atomic_load_explicit(&n48gl_live, memory_order_relaxed) && !n48cl220_process() &&
+        n48gld220_caller(__builtin_return_address(0)) && n48os_async()) {
+        if (N48DO.glUpload && !((r.location | r.length) & 3) &&
+            n48gl_upload_add(self, _vkbuf, r, (const uint8_t *)_ptr + r.location)) return;
+        atomic_fetch_add(&N48DO.uploadFallback, 1);
+    }
     [self n48DidModify:r];
 }
 - (void)n48DidModify:(NSRange)r {   // The bundle's own calls (no mark)

@@ -239,7 +239,24 @@ N48_SHARED VkDescriptorPool n48_dp_take(void);
 // ---------------------------------------------------------------------------------------------------------------
 #define N48_DRAWOPT_FILE "/private/tmp/n48m-drawopt"
 // ---- defined in Navi48CoreDevice.m
-struct N48DO_s { BOOL on; pthread_mutex_t mu; n48dc_rpcache *rp; _Atomic uint64_t draws, setsReused, setsAlloc, pipesSkipped, pipesBound, pcHits, rpHits, rpCreated, rpUncached; uint64_t lastSig; };
+struct N48DO_s {
+    BOOL on, glDynamic, glBlit, glCompute, glBindings, glIndexGuard, glIndexFast, glDrawFast;
+    BOOL glIndexBatch, glRefs, glRecord;
+    BOOL glStage, glPacked, glBorrow, glPreprocess;
+    PFN_vkCmdUpdateBuffer glUpload;
+    PFN_vkCmdPushDescriptorSetKHR glPush;
+    pthread_mutex_t mu; n48dc_rpcache *rp;
+    _Atomic uint64_t draws, setsReused, setsAlloc, offsetRebinds, pipesSkipped, pipesBound, pcHits, rpHits, rpCreated, rpUncached;
+    _Atomic uint64_t glBlitHits, glBlitMisses;
+    _Atomic uint64_t indexPushed, indexFallback, indexBarriers, indexMerged;
+    _Atomic uint64_t indexFast, indexRebindsSkipped;
+    _Atomic uint64_t indexBatched, indexSaved;
+    _Atomic uint64_t combinedBinds;
+    _Atomic uint64_t stageHits, stageClean, packedDraws, packedSlots, prepScans, busyBuffers;
+    _Atomic uint64_t uploadWrites, uploadRegions, uploadJoined, uploadAlone, uploadFallback;
+    _Atomic uint64_t glResourceWaits, glResourceWaitNS, glSubmitWaits, glSubmitWaitNS;
+    uint64_t lastSig;
+};
 N48_SHARED extern struct N48DO_s N48DO;
 N48_SHARED extern _Atomic int n48_dw_logged;
 #define N48_IMPCACHE_KILL_FILE "/private/tmp/n48m-noimpcache"   // build 16 (F2): the cache is ON by default; this file switches it OFF (latched once per process). The old presence file n48m-impcache is no longer read.

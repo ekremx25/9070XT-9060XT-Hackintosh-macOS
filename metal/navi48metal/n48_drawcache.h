@@ -1,7 +1,7 @@
 // n48_drawcache.h: P5b "per-draw redundancy" decisions as plain C (no Vulkan, no Foundation; host test: test-drawcache.c). Navi48RenderEncoder.m does the Vulkan calls.
 //  (A) DESCRIPTOR-SET SIGNATURE.  A signature is the exact list of 64-bit words a stage's descriptor set is built from (set layout handle first, then per slot the
 //      object / handle / offset the slot holds). Two draws with equal signatures would fill byte-identical sets, so the second may re-use the first's VkDescriptorSet.
-//      The encoder keeps the last signature + set per stage; ANY difference (an offset-only change, another texture, another layout) means a new set.
+//      Dynamic offsets are bind arguments. Keep them out of the set key, but compare them before skipping a bind.
 //  (B) LAST-STATE CACHES per render encoder: last bound VkPipeline, and the last (topology, cull, front, pso) -> VkPipeline answer.
 //  (C) RENDER-PASS CACHE (device-wide): key = every field of every attachment description + attachment count + fetch shape; handles are never removed.
 #ifndef N48_DRAWCACHE_H
@@ -13,6 +13,7 @@
 #define N48DC_MAXW      256   // longest cacheable signature (words); a longer one is never cached (always a fresh set)
 #define N48DC_RING      16u   // per-stage LRU ring of recently allocated VkDescriptorSets in this encoder
 #define N48DC_RING_MAXW 32u   // max signature words stored in a ring slot (covers typical compositing/UI shaders)
+#define N48DC_MAX_DYNAMIC 31u   // one descriptor per Metal buffer slot, bindings 0..30
 
 typedef struct { uint32_t n; int over; uint64_t w[N48DC_MAXW]; } n48dc_sig;
 static inline void n48dc_sig_begin(n48dc_sig *s, uint64_t layout, uint64_t dsl) { s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
@@ -31,6 +32,8 @@ typedef struct { uint64_t hash, set, use; uint32_t n; uint64_t w[N48DC_RING_MAXW
 // Plus a 16-entry hashed LRU ring persisting across layout/pass resets within the same encoder so alternating pipelines/textures rebind an existing VkDescriptorSet without allocating/updating a new one.
 typedef struct {
     int valid; uint32_t n; int cur; uint64_t set;
+    uint32_t ndyn, offsets[N48DC_MAX_DYNAMIC];
+    uint64_t offsetRebinds;
     uint32_t ringN; uint64_t ringClk;
     uint64_t wb[2][N48DC_MAXW];
     n48dc_rent ring[N48DC_RING];
@@ -61,23 +64,50 @@ static inline int n48dc_stage_match(const n48dc_stage *t, const n48dc_sig *s, ui
 }
 static inline void n48dc_stage_store(n48dc_stage *t, const n48dc_sig *s, uint64_t set) {
     if (s->over) { n48dc_stage_reset(t); return; }
-    t->valid = 1; t->n = s->n; memcpy(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]); t->set = set;
+    t->valid = 1; t->n = s->n; t->ndyn = 0; memcpy(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]); t->set = set;
     n48dc_stage_ring_put(t, s->w, s->n, set);
 }
 // In-place variant: the signature lives in the stage's spare buffer.
-typedef struct { uint32_t n; int over; uint64_t *w; } n48dc_psig;
-static inline void n48dc_psig_begin(n48dc_psig *s, n48dc_stage *t, uint64_t layout, uint64_t dsl) { s->w = t->wb[t->cur ^ 1]; s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
+typedef struct {
+    uint32_t n; int over; uint64_t *w;
+    uint32_t ndyn, offsets[N48DC_MAX_DYNAMIC];
+} n48dc_psig;
+static inline void n48dc_psig_begin(n48dc_psig *s, n48dc_stage *t, uint64_t layout, uint64_t dsl) { s->w = t->wb[t->cur ^ 1]; s->n = 0; s->over = 0; s->ndyn = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
 static inline void n48dc_psig_push(n48dc_psig *s, uint64_t v) { if (s->n >= N48DC_MAXW) { s->over = 1; return; } s->w[s->n++] = v; }
+// Only the zero-base, full-range descriptor is reusable. Otherwise n48FillSet writes
+// the actual offset (or the aligned copy) and the bind must still supply a zero.
+static inline int n48dc_dynamic_fits(uint64_t off, uint64_t len, uint32_t range, uint64_t align) {
+    return off <= UINT32_MAX && off <= len && range <= len - off && !(off & (align - 1));
+}
+static inline void n48dc_psig_dynamic(n48dc_psig *s, uint64_t buffer, uint64_t off, uint64_t len, uint32_t range, uint64_t align) {
+    if (s->ndyn >= N48DC_MAX_DYNAMIC) { s->over = 1; return; }
+    if (!buffer || !n48dc_dynamic_fits(off, len, range, align)) {
+        s->over = 1;
+        s->offsets[s->ndyn++] = 0;
+        return;
+    }
+    n48dc_psig_push(s, buffer);
+    s->offsets[s->ndyn++] = (uint32_t)off;
+}
+static inline void n48dc_stage_offsets(n48dc_stage *t, const n48dc_psig *s) {
+    t->ndyn = s->ndyn;
+    if (s->ndyn) memcpy(t->offsets, s->offsets, s->ndyn * sizeof s->offsets[0]);
+}
 static inline int n48dc_stage_match_p(const n48dc_stage *t, const n48dc_psig *s, uint64_t *set) {
     if (s->over || !t->valid || t->n != s->n || memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
     *set = t->set; return 1;
 }
-// Full lookup: checks the currently bound set first (*alreadyBound = 1, skip alloc/fill/bind), then the 16-entry LRU ring
+// Full lookup: check current set and dynamic offsets first (*alreadyBound = 1 skips the bind), then the 16-entry LRU ring
 // (*alreadyBound = 0, skip alloc/fill, caller rebinds *set and the stage promotes it to currently bound).
 static inline int n48dc_stage_lookup_p(n48dc_stage *t, const n48dc_psig *s, uint64_t *set, int *alreadyBound) {
     if (s->over) return 0;
-    if (t->valid && t->n == s->n && memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) == 0) {
-        *set = t->set; *alreadyBound = 1; return 1;
+    if (n48dc_stage_match_p(t, s, set)) {
+        *alreadyBound = t->ndyn == s->ndyn && (!s->ndyn || !memcmp(t->offsets, s->offsets, s->ndyn * sizeof s->offsets[0]));
+        if (!*alreadyBound) {
+            n48dc_stage_offsets(t, s);
+            t->offsetRebinds++;
+        }
+        return 1;
     }
     if (t->ringN && s->n <= N48DC_RING_MAXW && s->w == t->wb[t->cur ^ 1]) {
         const uint64_t h = n48dc_hash_words(s->w, s->n);
@@ -85,6 +115,7 @@ static inline int n48dc_stage_lookup_p(n48dc_stage *t, const n48dc_psig *s, uint
             if (t->ring[i].hash == h && t->ring[i].n == s->n && memcmp(t->ring[i].w, s->w, (size_t)s->n * sizeof s->w[0]) == 0) {
                 t->ring[i].use = ++t->ringClk;
                 t->cur ^= 1; t->valid = 1; t->n = s->n; t->set = t->ring[i].set;
+                n48dc_stage_offsets(t, s);
                 *set = t->set; *alreadyBound = 0; return 1;
             }
         }
@@ -94,6 +125,7 @@ static inline int n48dc_stage_lookup_p(n48dc_stage *t, const n48dc_psig *s, uint
 static inline void n48dc_stage_store_p(n48dc_stage *t, const n48dc_psig *s, uint64_t set) {
     if (s->over || s->w != t->wb[t->cur ^ 1]) { n48dc_stage_reset(t); return; }
     t->cur ^= 1; t->valid = 1; t->n = s->n; t->set = set;
+    n48dc_stage_offsets(t, s);
     n48dc_stage_ring_put(t, t->wb[t->cur], s->n, set);
 }
 
@@ -113,7 +145,7 @@ typedef struct {
 } n48dc_enc;
 static inline void n48dc_enc_init(n48dc_enc *e) {
     memset(e, 0, offsetof(n48dc_enc, st));
-    for (int i = 0; i < 2; i++) { e->st[i].valid = 0; e->st[i].n = 0; e->st[i].cur = 0; e->st[i].set = 0; e->st[i].ringN = 0; e->st[i].ringClk = 0; }
+    for (int i = 0; i < 2; i++) memset(&e->st[i], 0, offsetof(n48dc_stage, wb));
 }
 // Encoder start, new render pass, any barrier / meta operation: forget what is bound.
 static inline void n48dc_enc_reset_bound(n48dc_enc *e) { e->lastPipe = 0; e->layout = 0; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]);

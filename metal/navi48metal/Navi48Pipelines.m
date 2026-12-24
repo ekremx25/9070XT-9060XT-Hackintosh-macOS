@@ -704,8 +704,11 @@ BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags stage,
         for (int b = 0; b < N48S_MAXBIND; b++) {
             const N48sBind *a = &r->bind[set][b]; if (!a->used) continue;
             if(a->type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR && (!n48rt_enabled || a->count!=1 || b>=31)) { free(bnd);free(pb);if(err)*err=n48_err(72,@"Metal 72: unavailable or unsupported AS descriptor");return NO; }
-            bnd[nb] = (VkDescriptorSetLayoutBinding){ (uint32_t)b, a->type, a->count, stage, NULL };
-            pb[nb] = (N48PB){ .binding = (uint32_t)b, .type = a->type, .count = a->count, .ms = a->ms, .wr = a->wr };
+            // Keep pb in ascending binding order, the order vkCmdBindDescriptorSets consumes dynamic offsets.
+            uint32_t range = b < 31 ? r->glRange[b] : 0;
+            VkDescriptorType type = range ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : a->type;
+            bnd[nb] = (VkDescriptorSetLayoutBinding){ (uint32_t)b, type, a->count, stage, NULL };
+            pb[nb] = (N48PB){ .binding = (uint32_t)b, .type = type, .count = a->count, .ms = a->ms, .wr = a->wr, .dynamicRange = range };
             nb++;
         }
     }

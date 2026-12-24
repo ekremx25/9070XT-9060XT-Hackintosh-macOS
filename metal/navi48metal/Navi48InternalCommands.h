@@ -32,6 +32,7 @@
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
+    uintptr_t _glRecent[32]; BOOL _glRefs; // non-owning; exact hits are already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
     BOOL _headBarrier;   // An outside-of-pass full barrier has already been recorded in this CB (covers prior CBs & prior encoders)
@@ -133,6 +134,7 @@
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
 - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo;
+- (BOOL)n48RingBytes:(const void *)p length:(NSUInteger)n slot:(N48BufSlot *)slot;
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
 - (void)n48WB210Flush;
@@ -223,7 +225,9 @@ N48_SHARED void n48pb_bufdump(N48CommandBuffer *cb, N48Buffer *src, NSUInteger o
 // timestamp where their commands begin and one where they end (vkCmdWriteTimestamp, written by the GPU when the work before it has left the
 // pipeline). When the command buffer has completed, one line per pass goes to /private/var/tmp/n48m-frames/<pid>/passtime.txt:
 //   cb=<ptr> ns=<GPU time of the pass> ticks=<raw> start=<raw> <label>
-// label: R:<fragment fn>|<vertex fn>:draws=N:WxH, C:<kernel>, B (blit). Touching the file again arms it again. Nothing here runs without
+// label: R:<fragment fn>|<vertex fn>:draws=N:WxH, C:<kernel>, B (blit). GL adds vb/ib counts in local/host/unknown order:
+// requested elements (including instances) per binding, not cache misses, unique vertices or bytes. Indirect counts omitted.
+// Touching the file again arms it again. Nothing here runs without
 // the file; a device without timestamps logs that once and stays off.
 #define N48_PT_FLAG "/private/tmp/n48m-passtime"
 enum { N48PT_Q = 16384, N48PT_PASSES = 7000, N48PT_OFF = 0xffffffffu };
@@ -232,9 +236,19 @@ N48_SHARED uint32_t n48pt_begin(N48CommandBuffer *cb);
 N48_SHARED void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label);
 // ---- defined in Navi48Features.m
 N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error);
+// Non-owning snapshots. A valid set and its resources belong to this command buffer.
+typedef struct {
+    const N48GLStagePlan *plan;
+    uint64_t set;
+    __unsafe_unretained N48Buffer *buffers[N48_GL_SLOTS];
+    NSUInteger limits[N48_GL_SLOTS]; // largest legal dynamic offset, or exact static offset
+    __unsafe_unretained N48Texture *texture;
+    __unsafe_unretained N48SamplerState *sampler;
+} N48GLStageSnapshot;
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
+    uint64_t _ptVB[3], _ptIB[3];
     N48CommandBuffer *_cb; BOOL _ended, _inPass, _begun; uint32_t _w, _h, _na; NSString *_lbl;
     BOOL _n48Made;   // The init finished; a refused pass (init returned nil) leaves it NO
     VkRenderPass _rp1; BOOL _rp1c; VkFramebuffer _fb, _fbf; VkClearValue _cvs[9]; VkAttachmentDescription _ads[9];
@@ -243,6 +257,13 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
     id _rtex[8]; uint32_t _slvl[8], _sslice[8], _rlvl[8], _rslice[8]; NSUInteger _sact[8];   // bundle 10: per colour attachment the resolve texture (+ level, slice), its source level / slice and the store action
     N48DSInfo _dsi; uint32_t _sref[2]; float _bias[3];   // bundle 10: the bound MTLDepthStencilState, the stencil reference values (front, back) and depth bias (constant, clamp, slope)
     BOOL _gl92Live, _gl92Draw; unsigned _gl92Raster; VkCullModeFlags _vkCull; float _gl92Width;
+    BOOL _glBindings;
+    uint64_t _glCombined;
+    N48GLStageSnapshot _glStages[2];
+    uint64_t _glStageHits, _glStageClean, _glPackedDraws, _glPackedSlots;
+    __unsafe_unretained N48Buffer *_glLastBuffer; // already retained by this command buffer
+    __unsafe_unretained N48Texture *_glSample[2]; // one hot sampled image per stage
+    VkImageLayout _glSampleLayout[2];
     unsigned _m145Raster;   // N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
     __unsafe_unretained id _devU;   // The device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
@@ -273,7 +294,7 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
 - (void)setDepthStencilState:(id)s;
 - (void)n48Barrier:(const char *)what;
 - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i;
-- (void)n48SetBuffer:(id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
 - (void)n48SetTexture:(id)t index:(NSUInteger)i frag:(BOOL)f;
 - (void)n48SetSampler:(id)s index:(NSUInteger)i frag:(BOOL)f;
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo;
@@ -299,9 +320,19 @@ N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, voi
     MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;
     uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219;   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
     N48ComputeHazardTracker _ch; BOOL _sinGpu;   // write-hazard tracking between dispatches (n48_computehazard.h); a stage-in GPU gather ran for this dispatch
+    uint64_t _indexPushed, _indexFallback, _indexBarriers, _indexMerged;
+    VkPipeline _indexBound;  // valid only between adjacent guarded index dispatches
+    uint64_t _indexFast, _indexRebindsSkipped;
+    const N48IndexBatchPSO *_indexPlan; // PSO is held by the command buffer
+    N48BufSlot _indexParam;
+    uint32_t _indexElements, _batchN, _batchUnits[8], _batchLongest;
+    VkDescriptorBufferInfo _batchInfo[9]; // one common input followed by eight outputs
+    uint64_t _indexBatched, _indexSaved, _prepScans;
+    BOOL _glBindings;
     n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
 - (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
+- (void)n48FlushIndices;
 @end
 // ---- defined in Navi48ComputeBlit.m
 N48_SHARED extern const char n48_m101_descriptor_key;
@@ -319,6 +350,13 @@ struct N48B_s { pthread_mutex_t mu; uint64_t gen, t0; _Atomic int state; _Atomic
 N48_SHARED extern struct N48B_s N48B;
 N48_SHARED BOOL n48b_on(void);
 N48_SHARED void n48b_flush_locked(int why);
+// GL Managed writes precede the next submission. Hold N48R.qlock for the
+// submit; only a completed fence retires its prefix.
+typedef struct n48gl_upload n48gl_upload;
+N48_SHARED BOOL n48gl_upload_add(id buffer, VkBuffer dst, NSRange range, const void *bytes);
+N48_SHARED VkResult n48_submit_locked(const VkCommandBuffer *cmd, uint32_t count, VkFence fence, n48gl_upload **prefix);
+N48_SHARED void n48gl_upload_done(n48gl_upload *prefix, VkResult status);
+N48_SHARED VkResult n48gl_upload_drain_locked(void);
 N48_SHARED void n48_ios_writeback(VkCommandBuffer cmd, N48Texture *t);
 N48_SHARED void n48sh_writeback_rows(VkCommandBuffer cmd, N48Texture *t, int32_t y0, int32_t y1);
 N48_SHARED void n48sh_writeback(VkCommandBuffer cmd, N48Texture *t);

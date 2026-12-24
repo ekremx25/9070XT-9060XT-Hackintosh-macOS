@@ -837,10 +837,10 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     pthread_mutex_unlock(&n48os_mu);
     VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
     if (r == VK_SUCCESS) r = vkCreateFence(N48R.dev, &fc, NULL, &f);
+    n48gl_upload *prefix = NULL;
     if (r == VK_SUCCESS) {
-        VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &c };
         n48_qlock();
-        r = vkQueueSubmit(N48R.q, 1, &si, f);
+        r = n48_submit_locked(&c, 1, f, &prefix);
         pthread_mutex_unlock(&N48R.qlock);
     }
     if (r == VK_SUCCESS && async && atomic_load(&n48os_pending) < 256) {
@@ -851,6 +851,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
             int slices = 0; VkResult w = VK_TIMEOUT; VkFence ff = f; VkCommandBuffer cc = c;
             while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
             if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
+            n48gl_upload_done(prefix, w);
             vkDestroyFence(N48R.dev, ff, NULL);
             pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&n48os_mu);
             (void)keep;   // the staging buffer and the texture were alive until here
@@ -863,6 +864,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
         while (r == VK_TIMEOUT && slices++ < 30) r = vkWaitForFences(N48R.dev, 1, &f, VK_TRUE, 2000000000ULL);
     }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
+    n48gl_upload_done(prefix, r);
     vkDestroyFence(N48R.dev, f, NULL);
     pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&n48os_mu);
     return YES;

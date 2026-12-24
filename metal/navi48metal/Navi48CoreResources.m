@@ -159,12 +159,15 @@ BOOL n48res230_done(uint64_t s) {
 }
 void n48res230_wait(uint64_t s) {
     if (n48res230_done(s)) return;
+    const uint64_t begin = n48_now();
     n48b_flush(N48B_WAIT);   // Was 5: one past the end of n48b_why[5], so each such flush added 1 to n48b_q (Dubler2 crash)
     const uint64_t t0 = n48_now();
     while (!n48res230_done(s)) {
-        if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); return; }
+        if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); break; }
         usleep(50);
     }
+    atomic_fetch_add(&N48DO.glResourceWaits, 1);
+    atomic_fetch_add(&N48DO.glResourceWaitNS, n48_now() - begin);
 }
 // TWINS FOR EVERY APPLICATION THAT KEEPS THE MANAGED CONTRACT. A Managed buffer without a twin is host memory,
 // and every GPU access goes over PCIe: Geekbench 7's Fluid Simulation (2600 kernel dispatches a run on 1216x896 Managed buffers) spent
@@ -230,8 +233,20 @@ __thread int n48tw223_force;
 @implementation N48DeallocBox223
 - (void)dealloc { if (armed && d) d(p, len); }
 @end
-BOOL n48tw220_want(NSUInteger opts, NSUInteger len) {
-    static int off = -1; if (off < 0) off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
-    if (off || ((opts >> 4) & 0xF) != 1 || (uint64_t)len < N48TW_MIN_BYTES || n48tw214_rule() == 0) return NO;
-    return ((opts & (1ull << 20)) != 0 && n48cl220_process()) || n48tw_on();   // The renderer's buffers in OpenCL processes only (games through its OpenGL path keep host memory as before 220)
+BOOL n48tw220_want(NSUInteger opts, NSUInteger len, void *caller) {
+    if (((opts >> 4) & 0xF) != 1 || len < (64u << 10)) return NO;
+    static BOOL off, glOff;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
+        glOff = access("/private/tmp/n48m-nogltwin", F_OK) == 0;
+    });
+    if (off || n48tw214_rule() == 0) return NO;
+    const BOOL renderer = (opts & (1ull << 20)) != 0;
+    if (len >= N48TW_MIN_BYTES) return (renderer && n48cl220_process()) || n48tw_on();
+    // GLD wraps individual terrain meshes as Managed no-copy buffers. A 128 KiB wrap below the
+    // normal 1 MiB threshold otherwise streams over PCIe on every draw. Leave the 16/32 KiB
+    // scratch buffers alone and require the same didModifyRange contract as larger imports.
+    return !glOff && renderer && atomic_load_explicit(&n48gl_live, memory_order_relaxed) &&
+           !n48cl220_process() && n48tw_on() && n48gld220_caller(caller);
 }
