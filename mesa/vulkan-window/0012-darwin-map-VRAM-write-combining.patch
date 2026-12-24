@@ -1,0 +1,96 @@
+darwin: CPU mappings of VRAM are write-combining
+
+IOUserClient::mapClientMemory64 takes the cache mode of a mapping from the caller's flags only (the mode the kext asks for is dropped),
+and the default mode of device memory is uncached. So every CPU store into VRAM - descriptors, command buffers, the application's own
+uniform and vertex data - was a PCIe write of its own. Ask for write-combining, as amdgpu does on Linux and as the video bridge here
+already does (video/va-bridge/src/native_iokit.c). VRAM only: GTT is CPU-cached, GPU-snooped system memory and stays cached. If the
+kernel refuses, the old mapping is used. Every submit already runs an sfence before the kernel call.
+
+--- a/src/amd/common/darwin/ac_darwin_kext.h
++++ b/src/amd/common/darwin/ac_darwin_kext.h
+@@ -80,8 +80,9 @@
+    int (*call)(void *ctx, uint32_t sel, const uint64_t *scalar_in, uint32_t n_scalar_in,
+                const void *struct_in, size_t struct_in_size, uint64_t *scalar_out,
+                uint32_t *n_scalar_out, void *struct_out, size_t *struct_out_size);
+-   /* IOConnectMapMemory64(conn, handle, ...) / IOConnectUnmapMemory64; kern_return_t. */
+-   int (*map)(void *ctx, uint32_t handle, void **addr, size_t *size);
++   /* IOConnectMapMemory64(conn, handle, ...) / IOConnectUnmapMemory64; kern_return_t.
++    * write_combine: ask for a write-combining mapping (VRAM behind the BAR only). */
++   int (*map)(void *ctx, uint32_t handle, bool write_combine, void **addr, size_t *size);
+    int (*unmap)(void *ctx, uint32_t handle, void *addr);
+    /* IOServiceClose. */
+    void (*close)(void *ctx);
+@@ -146,7 +147,7 @@
+ /* ABI 1.9, selector 21: import [host, host + size) of THIS process (4 KiB aligned, at most 64 MiB; 256 MiB per client) as a system-memory
+  * BO with no GPU VA yet (GemVa MAP maps it). The BO is freed with acd_kext_bo_free. Needs hello.minor >= ACD_ABI_MINOR_IMPORT_HOST. */
+ int acd_kext_bo_import_host(struct acd_kext *k, void *host, uint64_t size, struct acd_bo_imported *out);
+-int acd_kext_bo_map(struct acd_kext *k, uint32_t handle, void **addr, size_t *size);
++int acd_kext_bo_map(struct acd_kext *k, uint32_t handle, bool write_combine, void **addr, size_t *size);
+ int acd_kext_bo_unmap(struct acd_kext *k, uint32_t handle, void *addr);
+ 
+ /* Marshals a drm_amdgpu_gem_va (timeline/syncobj fields are zeroed on the wire). */
+--- a/src/amd/common/darwin/ac_darwin_kext.c
++++ b/src/amd/common/darwin/ac_darwin_kext.c
+@@ -348,9 +348,9 @@
+ }
+ 
+ int
+-acd_kext_bo_map(struct acd_kext *k, uint32_t handle, void **addr, size_t *size)
++acd_kext_bo_map(struct acd_kext *k, uint32_t handle, bool write_combine, void **addr, size_t *size)
+ {
+-   int kr = k->ops.map(k->ctx, handle, addr, size);
++   int kr = k->ops.map(k->ctx, handle, write_combine, addr, size);
+    /* the map path is not a selector: use sel 0xffffffff in the unknown-code log line */
+    return acd_kr_to_errno(0xffffffffu, kr);
+ }
+--- a/src/amd/common/darwin/ac_darwin_iokit.c
++++ b/src/amd/common/darwin/ac_darwin_iokit.c
+@@ -37,12 +37,23 @@
+ }
+ 
+ static int
+-iokit_map(void *ctx, uint32_t handle, void **addr, size_t *size)
++iokit_map(void *ctx, uint32_t handle, bool write_combine, void **addr, size_t *size)
+ {
+    struct iokit_ctx *c = ctx;
+    mach_vm_address_t a = 0;
+    mach_vm_size_t s = 0;
+-   kern_return_t kr = IOConnectMapMemory64(c->conn, handle, mach_task_self(), &a, &s, kIOMapAnywhere);
++   kern_return_t kr = kIOReturnError;
++   /* XNU takes the cache mode of a client mapping from the caller's flags only (IOUserClient::mapClientMemory64
++    * drops the one the kext asks for), and the default mode of device memory is uncached: every CPU store into
++    * VRAM (descriptors, command buffers, the application's own buffers) was a PCIe write of its own. The submit
++    * path already fences (acd_sfence) before the kernel call. */
++   if (write_combine)
++      kr = IOConnectMapMemory64(c->conn, handle, mach_task_self(), &a, &s, kIOMapAnywhere | kIOMapWriteCombineCache);
++   if (kr != kIOReturnSuccess) {
++      a = 0;
++      s = 0;
++      kr = IOConnectMapMemory64(c->conn, handle, mach_task_self(), &a, &s, kIOMapAnywhere);
++   }
+    if (kr == kIOReturnSuccess) {
+       *addr = (void *)(uintptr_t)a;
+       *size = (size_t)s;
+--- a/src/amd/common/darwin/ac_darwin_mock.c
++++ b/src/amd/common/darwin/ac_darwin_mock.c
+@@ -739,7 +739,7 @@
+ }
+ 
+ static int
+-mock_map(void *ctx, uint32_t handle, void **addr, size_t *size)
++mock_map(void *ctx, uint32_t handle, bool write_combine, void **addr, size_t *size)
+ {
+    struct mock *m = ctx;
+    pthread_mutex_lock(&m->lock);
+--- a/src/amd/common/darwin/ac_darwin_drm.c
++++ b/src/amd/common/darwin/ac_darwin_drm.c
+@@ -945,7 +945,8 @@
+    if (!bo->cpu) {
+       void *addr = NULL;
+       size_t size = 0;
+-      r = acd_kext_bo_map(dev->core->kext, bo->handle, &addr, &size);
++      /* write-combining for VRAM only: a GTT BO is CPU-cached, GPU-snooped system memory and must stay cached */
++      r = acd_kext_bo_map(dev->core->kext, bo->handle, bo->placed_domain == AMDGPU_GEM_DOMAIN_VRAM, &addr, &size);
+       if (!r) {
+          bo->cpu = addr;
+          bo->cpu_size = size;
