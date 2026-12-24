@@ -1,6 +1,6 @@
 // issue #27 (PowerColor RX 9070 XT, SANC G6 2560x1440 on DisplayPort = a FOREIGN main display; a Samsung 1080p60 DVI monitor on the HDMI port through an
 // HDMI-to-DVI cable, hot-plug HIGH, EDID 1.3 read, never enumerated). Two rules, host-tested:
-//   1. n48role::hdmi_stage_allowed: the boot HDMI stage beside a foreign main display (879 had it off) with navi48-foreign2, RX 9070 / 9070 XT, regular AUX lines;
+//   1. n48role::hdmi_stage_allowed: the boot HDMI stage beside a foreign main display (879 had it off) with navi48-foreign2, RX 9070 / 9070 XT;
 //   2. n48fb::one_block_clear: a one-block EDID's block 1 is not part of it (fbpublish required its checksum: a DVI monitor's EDID would have been refused).
 #include <cstdio>
 #include <cstring>
@@ -18,13 +18,12 @@ static void sum(uint8_t *b) { unsigned s = 0; for (int i = 0; i < 127; ++i) s +=
 int main(int argc, char **argv) {
     using n48role::hdmi_stage_allowed;
     // ---- 1. the HDMI stage
-    CHECK(hdmi_stage_allowed(false, false, false, false, false));          // a qualified main display: as always
-    CHECK(hdmi_stage_allowed(false, false, true, false, true));
-    CHECK(hdmi_stage_allowed(true, true, false, true, false));             // the issue's boot: foreign, navi48-foreign2=1, RX 9070 XT, regular
-    CHECK(!hdmi_stage_allowed(true, false, false, true, false));           // navi48-foreign2=0: as before 879
-    CHECK(!hdmi_stage_allowed(true, true, true, true, false));             // irregular AUX lines
-    CHECK(!hdmi_stage_allowed(true, true, false, false, false));           // not the reference card's PHY D (RX 9060 XT: its own PHY B / C paths)
-    CHECK(!hdmi_stage_allowed(true, true, false, true, true));             // NVRAM navi48-noforeignhdmi=1
+    CHECK(hdmi_stage_allowed(false, false, false, false));          // a qualified main display: as always
+    CHECK(hdmi_stage_allowed(false, false, false, true));
+    CHECK(hdmi_stage_allowed(true, true, true, false));                    // the issue's boot: foreign, navi48-foreign2=1, RX 9070 XT
+    CHECK(!hdmi_stage_allowed(true, false, true, false));           // navi48-foreign2=0: as before 879
+    CHECK(!hdmi_stage_allowed(true, true, false, false));           // not the reference card's PHY D (RX 9060 XT: its own PHY B / C paths)
+    CHECK(!hdmi_stage_allowed(true, true, true, true));             // NVRAM navi48-noforeignhdmi=1
 
     // ---- 2. one-block EDIDs
     uint8_t e[256];

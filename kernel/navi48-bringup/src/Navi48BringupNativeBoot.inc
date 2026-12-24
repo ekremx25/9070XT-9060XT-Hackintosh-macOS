@@ -463,16 +463,16 @@ void Navi48Bringup::nativeBoot() {
 	bool hdmi = false;
 	// (issue #27) beside a FOREIGN main display the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60) was never run (879). The RX 9060 XT's PHY C stage
 	// runs beside a foreign display (tester reports, 28 Nov), and the RX 9070 XT's second DisplayPort display does with navi48-foreign2: the reference card's HDMI
-	// stage now does too, with the same switch (on unless 0), on the RX 9070 / 9070 XT only (its HDMI connector is PHY D), regular AUX lines, NVRAM
+	// stage now does too, with the same switch (on unless 0), on the RX 9070 / 9070 XT only (its HDMI connector is PHY D; since 0.1.193 whatever the DisplayPort AUX lines), NVRAM
 	// navi48-noforeignhdmi=1 = as before. The main display keeps its firmware mode and no rate list is armed beside it (that pair was never run).
 	// d33 (RX 9070, one 3840x2160 monitor on HDMI, 21 Dec 2026): the foreign main display may BE that HDMI monitor (0.1.130, its EDID is "EDID,DDC3"). The stage then took
 	// the main display for a second one, lit PHY D again and stopped at its first check ("failed:foreign-disp2-connect"): no acceleration. One monitor, one display.
 	const bool mainIsHdmiD = n48mainhdmi::is_main(amdgpu::gMainHdmiDdc, 3u);
-	const bool foreignHdmi = foreign && !mainIsHdmiD && n48role::hdmi_stage_allowed(foreign, foreignSecond, amdgpu::gPortsIrregular != 0u, amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(),
+	const bool foreignHdmi = foreign && !mainIsHdmiD && n48role::hdmi_stage_allowed(foreign, foreignSecond, amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(),
 	                                                                nb_nvram_u32("navi48-noforeignhdmi") == 1u);
 	for (unsigned i = 0; i < 80 && hdmiPlug && (!foreign || foreignHdmi); ++i) { if ((hdmi = nb_framebuffer_ready(pci, "EDID,DDC3"))) break; IOSleep(100); }      // 879: no HDMI stage beside a foreign display (issue #27: unless foreignHdmi)
 	if (foreign && hdmiPlug) N48LOG("native-boot: HDMI display beside the foreign main display: %s", mainIsHdmiD ? "none, the main display is the monitor on this connector" : foreignHdmi ? (hdmi ? "EDID read: the boot HDMI stage (1920x1080@60) runs (navi48-noforeignhdmi=1 = off)" : "no EDID,DDC3 within 8 s: not used") :
-	                              !foreignSecond ? "off (NVRAM navi48-foreign2=0)" : amdgpu::gPortsIrregular ? "off: this board's AUX lines differ from its transmitters" :
+	                              !foreignSecond ? "off (NVRAM navi48-foreign2=0)" :
 	                              amdgpu::card_profile_for_device(0x7550) != &amdgpu::card() ? "off: not an RX 9070 / 9070 XT (PHY D)" : "off (NVRAM navi48-noforeignhdmi=1)");
 // HDMI40-BEGIN
 	if (n48dcn::hdmiEdidOn()) n48dcn::hdmiEdidBoot(this, hdmiPlug);

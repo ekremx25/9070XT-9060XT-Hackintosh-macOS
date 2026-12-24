@@ -23,9 +23,11 @@
 #include "../vendor/rx4darwin/edid.hpp"
 namespace n48role {
 // (issue #27) the reference card's boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60) beside a FOREIGN main display: with the foreign-second switch
-// (navi48-foreign2, on unless 0), on the RX 9070 / 9070 XT only (refCard), regular AUX lines, and not NVRAM navi48-noforeignhdmi=1. A qualified main display: always.
-constexpr bool hdmi_stage_allowed(bool foreign, bool foreignSecond, bool irregular, bool refCard, bool offNvram) {
-    return !foreign || (foreignSecond && !irregular && refCard && !offNvram);
+// (navi48-foreign2, on unless 0), on the RX 9070 / 9070 XT only (refCard), and not NVRAM navi48-noforeignhdmi=1. A qualified main display: always.
+// 0.1.193: also on a board whose DisplayPort AUX lines differ from its transmitters (XFX RX 9070 XT). The stage has no AUX transfer: its registers, firmware commands and EDID line
+// (OTG2 / DIG3 / PHY D / DDC3) lie outside the exchanged blocks, so the exchange (port, AUX line) drives them exactly as on a regular board (tests/ports/irregular_hdmi_test.cpp).
+constexpr bool hdmi_stage_allowed(bool foreign, bool foreignSecond, bool refCard, bool offNvram) {
+    return !foreign || (foreignSecond && refCard && !offNvram);
 }
 constexpr uint32_t kMainW = 3840u, kMainH = 2160u, kMainHTotal = 4000u, kMainVTotal = 2222u, kMainKhz = 533250u;      // dcn/navi48_dp2_model.inc s[0]; the 60 Hz link every round returns to
 enum class Main : uint32_t { Unknown = 0, Typed = 1, Foreign = 2 };
