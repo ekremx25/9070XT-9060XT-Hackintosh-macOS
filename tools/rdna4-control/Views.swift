@@ -1,4 +1,4 @@
-// Views.swift - the window (Monitor / Fan / Performance / Video) and the menu bar item.
+// Views.swift - the window (Monitor / Fan / Performance / Undervolt / Video) and the menu bar item.
 import SwiftUI
 import Charts
 
@@ -24,7 +24,8 @@ struct MenuContent: View {
     var body: some View {
         Text("Hot spot: \(m.hotspot.map { "\($0) °C" } ?? "–")")
         Text("Fan: \(m.fan.map { "\($0) rpm" } ?? "–")")
-        Text("Busy boost: \(m.boostInForce ? "on" : "off")")
+        Text("Busy boost: \(m.boostInForce.name.lowercased())")
+        if !m.tune.inForce.isStock { Text("Undervolt: \(m.tune.inForce.text)") }
         if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))") }
         Divider()
         Button("Open window") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
@@ -40,6 +41,7 @@ struct MainView: View {
                 MonitorView().tabItem { Label("Monitor", systemImage: "thermometer.medium") }
                 FanView().tabItem { Label("Fan", systemImage: "fanblades") }
                 PerformanceView().tabItem { Label("Performance", systemImage: "speedometer") }
+                TuneView().tabItem { Label("Undervolt", systemImage: "bolt") }
                 VideoView().tabItem { Label("Video", systemImage: "play.rectangle") }
             }
             .padding()
@@ -77,7 +79,7 @@ struct MonitorView: View {
             HStack(spacing: 16) {
                 Gauge(title: "Hot spot", value: m.hotspot.map { "\($0) °C" } ?? "–", tint: tempColor(m.hotspot))
                 Gauge(title: "Fan", value: m.fan.map { "\($0) rpm" } ?? "–", tint: .blue)
-                Gauge(title: "Busy boost", value: m.boostInForce ? "On" : "Off", tint: m.boostInForce ? .green : .secondary)
+                Gauge(title: "Busy boost", value: m.boostInForce.name, tint: m.boostInForce == .off ? .secondary : .green)
             }
             Text("Last \(m.historySeconds / 60) minutes").font(.headline)
             Chart {
@@ -222,12 +224,13 @@ struct PerformanceView: View {
         VStack(alignment: .leading, spacing: 16) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(get: { m.boostSaved }, set: { m.saveBoost($0) })) {
-                        Text("Busy boost").font(.headline)
-                    }.toggleStyle(.switch).disabled(m.busy)
-                    Text("On: while apps use the GPU (at least 12 ms in every 100 ms) the card does not drop into its rest state and the clock stays at the top. Highest scores and FPS, but even browser video or window drawing takes the card to ~120-135 W and 64-68 °C. Off: the card slows down with the load, ~55 W / ~50-57 °C for the same work, fan quiet; heavy games may lose a little FPS. With the card truly idle both use ~50-60 W.")
+                    Text("Busy boost").font(.headline)
+                    Picker("Busy boost", selection: Binding(get: { m.boostSaved }, set: { if $0 != m.boostSaved { m.saveBoost($0) } })) {
+                        ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
+                    Text("While an app keeps the GPU busy the card does not drop into its rest state, so short jobs start at full clock. Smart (needs kernel driver 0.1.195 or newer): games and heavy apps only; browsers, video and windows leave the card to rest. Always: every app, highest clock, but even browser video takes the card to ~120-135 W and 64-68 °C. Off: coolest; scores and FPS are lower.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text("Now: \(m.boostInForce ? "on" : "off") · saved: \(m.boostSaved ? "on" : "off")").font(.caption)
+                    Text("Now: \(m.boostInForce.name.lowercased()) · saved: \(m.boostSaved.name.lowercased())").font(.caption)
                 }.padding(6)
             }
             GroupBox {
@@ -247,11 +250,72 @@ struct PerformanceView: View {
                     }
                 }.padding(6)
             }
-            Text("No overclock, undervolt or power limit: by design the kernel driver refuses to send settings to the power chip while it runs. Every setting here takes effect after a restart.")
+            Text("No overclocking: the driver sends settings to the power chip only while it starts, and never above the card's stock values. Every setting here takes effect after a restart.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
         }
         .onAppear { if let g = m.gfxMinSaved { gfxMin = Double(g); gfxMinOn = true } else { gfxMinOn = false } }
+    }
+}
+
+// ---------------- Undervolt ----------------
+// The idea of this page is LACT's (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT). None of its code is used here.
+struct TuneView: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        let t = m.tune
+        VStack(alignment: .leading, spacing: 16) {
+            if !t.known {
+                Label("This needs RDNA4 kernel driver 0.1.198 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+            } else {
+                if t.held {
+                    Label("The undervolt is switched off for safety: the Mac did not end its last undervolted session normally (freeze, forced power-off, power cut), or the card did not take the setting. Choose a smaller value and save it again.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else if !t.status.isEmpty {
+                    Label("The saved setting is not in force: \(t.status).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                HStack(spacing: 16) {
+                    Gauge(title: "In force now", value: t.inForce.short, tint: t.inForce.isStock ? .secondary : .green)
+                    Gauge(title: "Hot spot", value: m.hotspot.map { "\($0) °C" } ?? "–", tint: tempColor(m.hotspot))
+                    Gauge(title: "Fan", value: m.fan.map { "\($0) rpm" } ?? "–", tint: .blue)
+                }
+                HStack {
+                    Text("Presets:")
+                    ForEach(Tune.presets, id: \.name) { p in
+                        Button(p.name) { m.editTune = Tune(uvMv: min(p.tune.uvMv, t.maxUv), pptCut: min(p.tune.pptCut, t.maxCut)); m.message = p.note }.help(p.note)
+                    }
+                }
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        slider("Voltage", value: $m.editTune.uvMv, max: t.maxUv, unit: "mV")
+                        Text("Lower voltage: less heat at the same clock, often a little more speed. Too low: the picture breaks, a game closes or the Mac freezes. Every card is different; go down 10 mV at a time.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                        slider("Power limit", value: $m.editTune.pptCut, max: t.maxCut, unit: "%")
+                        Text("Lower power limit: a sure way to less heat and noise. It cannot make the card unstable; heavy games lose some FPS.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Text("Now: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption)
+                            Spacer()
+                            Button("Back to stock") { m.saveTune(Tune()) }.disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
+                            Button("Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction).disabled(m.busy || (m.editTune == m.tuneSaved && t.status.isEmpty))
+                        }
+                    }.padding(6)
+                }
+                Text("Takes effect after a restart. The driver sends it once while it starts, checks it against the card's own limits and reads it back; it never raises voltage, power or clocks. If the Mac freezes with it, hold the power button: the next start uses the stock values by itself.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+    }
+    @ViewBuilder private func slider(_ title: String, value: Binding<Int>, max: Int, unit: String) -> some View {
+        HStack {
+            Text(title).font(.headline).frame(width: 100, alignment: .leading)
+            if max >= 5 {
+                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }), in: 0...Double(max), step: 5)
+                Text(value.wrappedValue == 0 ? "stock" : "−\(value.wrappedValue) \(unit)").monospacedDigit().frame(width: 80, alignment: .trailing)
+            } else { Text("not supported by this card").foregroundStyle(.secondary) }
+        }
     }
 }
 

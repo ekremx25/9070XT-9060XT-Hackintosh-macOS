@@ -527,6 +527,7 @@ static void hang_log(uint64_t emitted, uint64_t retired) {
 // and it writes Navi48,Ready = 0 on the Metal nub (sticky: never back to 1 this boot). Called with no hang lock held.
 static void hang_announce(uint64_t emitted, uint64_t retired) {
     hang_log(emitted, retired);
+    ::navi48_tune_note_hang();      // 0.1.198: a flag only; the normal restart that follows then keeps the undervolt off
     Navi48MetalNub::hungLatched();
 }
 static bool stall_handle(uint64_t em, uint64_t re);   // (G2) below the ring

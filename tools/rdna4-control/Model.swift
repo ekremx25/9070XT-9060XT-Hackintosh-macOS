@@ -14,7 +14,8 @@ final class Model: ObservableObject {
     @Published var curveInForce: FanCurve? = nil
     @Published var zeroInForce: Bool? = nil  // true = fans may stop (Zero RPM on)
     @Published var limits = FanCurve.Limits()
-    @Published var boostInForce = false
+    @Published var boostInForce = BoostMode.off
+    @Published var tune = TuneState()
     @Published var idleFix = ""
     @Published var gfxMinInForce = ""
     @Published var kernelVersion = "?"
@@ -24,11 +25,13 @@ final class Model: ObservableObject {
     // saved for the next boot (NVRAM / guard file)
     @Published var curveSaved: FanCurve? = nil
     @Published var zeroSaved: Bool? = nil
-    @Published var boostSaved = false
+    @Published var boostSaved = BoostMode.off
+    @Published var tuneSaved = Tune()
     @Published var gfxMinSaved: Int? = nil
 
     // edited in the window
     @Published var editCurve = FanCurve("56:30,66:37,76:46,84:62,90:85")!
+    @Published var editTune = Tune()
     @Published var message: String? = nil
     @Published var busy = false
 
@@ -40,6 +43,7 @@ final class Model: ObservableObject {
         let v = Driver.versions(); kernelVersion = v.kernel; metalVersion = v.metal
         refreshState()
         if let c = curveSaved ?? curveInForce { editCurve = c }
+        editTune = tuneSaved
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sample() }
@@ -74,14 +78,17 @@ final class Model: ObservableObject {
             // "board limits not found (temp 0..0 C, fan 0..0 %)" (seen on an RX 9060 XT): keep the defaults instead of an empty range
             if nums.count == 4, nums[1] > nums[0], nums[3] > nums[2] { limits = FanCurve.Limits(tempMin: nums[0], tempMax: nums[1], pwmMin: nums[2], pwmMax: nums[3]) }
         }
-        boostInForce = (Driver.bringupProperty("Navi48,BusyBoost") ?? "").hasPrefix("on")
+        let boost = Driver.bringupProperty("Navi48,BusyBoost") ?? ""
+        boostInForce = boost.hasPrefix("on, smart") ? .smart : boost.hasPrefix("on") ? .always : .off
+        tune = TuneState(Driver.bringupProperty("Navi48,Tune"))
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
         idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "off (the card stays at full clock on the desktop too)" : "on (the card rests when idle)"
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
 
         curveSaved = Driver.nvram("navi48-fan-curve").flatMap { FanCurve($0) }
         zeroSaved = Driver.nvram("navi48-fan-zero").map { $0 != "0" }
-        boostSaved = Driver.nvram("navi48-boost") == "2"
+        boostSaved = Driver.nvram("navi48-boost").flatMap { Int($0) }.flatMap { BoostMode(rawValue: $0) } ?? .off
+        tuneSaved = Driver.nvram("navi48-tune").flatMap { Tune($0) } ?? Tune()
         gfxMinSaved = (try? String(contentsOfFile: "/usr/local/navi48/nb/always-gfxmin", encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
@@ -91,6 +98,8 @@ final class Model: ObservableObject {
         if curveSaved != curveInForce { out.append("Fan curve") }
         if let z = zeroSaved, z != zeroInForce { out.append("Fan stop") }
         if boostSaved != boostInForce { out.append("Busy boost") }
+        // a setting the driver looked at and did not take (held, refused) does not come with one more restart
+        if tune.known, tuneSaved != tune.inForce, tune.status.isEmpty || tuneCleared { out.append("Undervolt") }
         if let g = gfxMinSaved {
             if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU clock floor") }
         } else if gfxMinInForce.contains("MHz") { out.append("GPU clock floor") }
@@ -125,7 +134,14 @@ final class Model: ObservableObject {
     }
     func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan") }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan stop setting") }
-    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram navi48-boost=0"], what: on ? "Busy boost (on)" : "Busy boost (off)") }
+    func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))") }
+    /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
+    func saveTune(_ t: Tune) {
+        guard tune.known, (0...max(tune.maxUv, 0)).contains(t.uvMv), (0...max(tune.maxCut, 0)).contains(t.pptCut) else { return }
+        editTune = t
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage and power" : "Undervolt (\(t.text))")
+    }
+    private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {
         if let mhz {
             guard (300...2000).contains(mhz) else { return }

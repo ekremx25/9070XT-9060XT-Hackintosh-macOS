@@ -1,0 +1,119 @@
+// Host test for the undervolt / lower power limit (src/amd/n48_tune_pure.h, 0.1.198): the NVRAM text, the board's own limits, the driver's floor, the
+// payload (one table together with the fan fields), the full read / upload / readback protocol against a mock firmware, and the run marker.
+//   tests/run_tests.sh --only tune_test
+#include "../../src/amd/n48_fan_apply.h"
+#include "../../src/amd/n48_tune_pure.h"
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+
+static int checks = 0, fails = 0;
+#define CHECK(c, what) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, what); } } while (0)
+namespace f = n48fan;
+using namespace n48tune;
+
+struct Card {
+    uint8_t combo[n48zero::ComboBytes], od[f::OdBytes], window[n48odprobe::RawBytes], last[f::OdBytes]{};
+    uint64_t clock = 1000, serial = 1; int uploads = 0; uint32_t answer = 1; bool ignore = false, touchesOther = false;
+    Card() { std::memcpy(combo, n48zero::KnownCombo, sizeof combo); std::memcpy(od, n48zero::KnownOd, sizeof od); }
+};
+struct IO {
+    Card &c; uint64_t epoch = 7; bool staged = false; uint8_t pending[f::OdBytes]{};
+    uint64_t now() { return c.clock += 50; }
+    uint64_t serial() { return c.serial; }
+    bool owns(uint64_t e) { return e == epoch; }
+    bool pause(uint64_t us, uint64_t deadline) { c.clock += us; return c.clock < deadline; }
+    bool prepare(uint32_t byte, uint32_t bytes) { std::memset(c.window, int(byte), bytes); return true; }
+    bool transfer(uint32_t table, uint64_t end, n48board::Reply &out) {
+        out = {}; out.sent = 1; if (now() >= end) return false; ++c.serial; out.response = 1;
+        if (table == 1) std::memcpy(c.window, c.combo, sizeof c.combo); else std::memcpy(c.window, c.od, f::OdBytes);
+        return true;
+    }
+    bool copy(uint8_t *dst, uint32_t bytes) { std::memcpy(dst, c.window, bytes); return true; }
+    bool available() { return true; }
+    bool stage(const uint8_t *src, uint32_t bytes) { std::memcpy(pending, src, bytes); staged = true; return true; }
+    bool upload(uint64_t end, n48board::Reply &out) {
+        out = {}; if (!staged || now() >= end) return false;
+        staged = false; out.sent = 1; ++c.serial; ++c.uploads; out.response = c.answer; std::memcpy(c.last, pending, f::OdBytes);
+        if (c.ignore || c.answer != 1) return true;
+        const uint32_t m = f::u32(pending);
+        if (m & (1u << BitVf)) std::memcpy(c.od + OdVolt, pending + OdVolt, 12);
+        if (m & (1u << BitPpt)) std::memcpy(c.od + OdPpt, pending + OdPpt, 2);
+        if (m & (1u << f::BitFanCurve)) { c.od[f::OdFanMode] = pending[f::OdFanMode]; std::memcpy(c.od + f::OdPwm, pending + f::OdPwm, 12); }
+        if (m & (1u << f::BitZeroFan)) c.od[f::OdZero] = pending[f::OdZero];
+        c.od[84] = 0x10;                                  // GfxclkFmaxVmax moves by itself (dynamicField)
+        if (c.touchesOther) c.od[16] ^= 1;                // the firmware changed a field nobody asked for
+        return true;
+    }
+};
+static n48odprobe::Report capture(Card &c) { n48odprobe::Report r; IO io{c}; n48odprobe::capture(io, r, {0x685000, 0x33, 0x40000000, 1u << 29, 0, 0, 7}); return r; }
+static Reason text(const char *s, Request &r) { return parse(s, std::strlen(s), r); }
+
+int main() {
+    // --- the text ---
+    Request r;
+    CHECK(text("50:10", r) == Reason::None && r.uvMv == 50 && r.pptCut == 10, "50:10");
+    CHECK(text("0:0", r) == Reason::NoRequest && !r.any(), "0:0 = stock");
+    CHECK(text("0:15", r) == Reason::None && r.uvMv == 0 && r.pptCut == 15, "power only");
+    { const char s[] = "50:10"; CHECK(parse(s, sizeof s, r) == Reason::None && r.uvMv == 50, "trailing NUL"); }
+    for (const char *bad : {"", "50", ":", "50:", ":10", "-50:10", "50:-10", "+50:10", "50 :10", "50:10 ", "50:10:1", "0050:10", "50.5:10", "x", "50;10"})
+        CHECK(text(bad, r) == Reason::Format && !r.any(), "malformed: no request");
+    CHECK(parse(nullptr, 5, r) == Reason::Format, "null");
+
+    // --- the board's own limits (the real RX 9070 XT table) ---
+    const f::Limits fl = f::locateLimits(n48zero::KnownCombo, n48zero::ComboBytes);
+    const Limits L = limits(fl, n48zero::KnownCombo);
+    CHECK(L.valid && L.volt && L.ppt && L.voltMin == -200 && L.voltMax == 0 && L.pptMin == -30 && L.pptMax == 10, "9070 XT: -200..0 mV, -30..+10 %");
+    CHECK(maxUv(L) == 120 && maxCut(L) == 30, "this driver: at most 120 mV and 30 % lower");
+    CHECK(!limits(f::Limits{}, n48zero::KnownCombo).valid && maxUv(Limits{}) == 0 && maxCut(Limits{}) == 0, "no limits: nothing allowed");
+    { f::Limits a = fl; a.mask &= ~1u; CHECK(!limits(a, n48zero::KnownCombo).volt, "a board without the voltage feature"); a = fl; a.mask &= ~8u; CHECK(!limits(a, n48zero::KnownCombo).ppt, "a board without the power feature"); }
+    { uint8_t c[n48zero::ComboBytes]; std::memcpy(c, n48zero::KnownCombo, sizeof c); put16(c + fl.offset + LimVolt + 6, -40);
+      const Limits a = limits(fl, c); CHECK(a.voltMin == -40 && maxUv(a) == 40, "the tightest zone counts");
+      put16(c + fl.offset + LimVolt, 5); CHECK(!limits(fl, c).volt, "a minimum above zero is no undervolt range");
+      put16(c + fl.offset + LimPpt, -90); CHECK(!limits(fl, c).ppt, "an absurd power range is refused"); }
+
+    // --- validation ---
+    const uint8_t *od = n48zero::KnownOd;
+    auto v = [&](uint32_t mv, uint32_t cut, const Limits &l, const uint8_t *o) { Request q; q.uvMv = mv; q.pptCut = cut; return validate(q, l, o); };
+    CHECK(v(0, 0, L, od) == Reason::NoRequest && v(50, 10, L, od) == Reason::None && v(120, 30, L, od) == Reason::None, "inside");
+    CHECK(v(121, 0, L, od) == Reason::Range && v(0, 31, L, od) == Reason::Range && v(999, 0, L, od) == Reason::Range, "outside");
+    CHECK(v(50, 0, Limits{}, od) == Reason::Limits && v(50, 0, L, nullptr) == Reason::Od, "no limits / no table");
+    { uint8_t o[f::OdBytes]; std::memcpy(o, od, sizeof o); put16(o + OdVolt + 4, -10); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned voltage"); std::memcpy(o, od, sizeof o); put16(o + OdPpt, 5); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned power"); }
+
+    // --- the payload: only the asked fields and their bits, never above stock ---
+    for (uint32_t mv = 0; mv <= kMaxUvMv; mv += 5) for (uint32_t cut = 0; cut <= kMaxPptCut; cut += 5) {
+        Request q; q.uvMv = mv; q.pptCut = cut; uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p);
+        bool rest = true; for (uint32_t i = 4; i < f::OdBytes; ++i) if (!(i >= OdVolt && i < OdVolt + 12) && i != OdPpt && i != OdPpt + 1 && p[i] != od[i]) rest = false;
+        bool zones = true; for (uint32_t i = 0; i < Zones; ++i) if (s16(p + OdVolt + 2 * i) != -int(mv)) zones = false;
+        CHECK(rest && zones && s16(p + OdPpt) == -int(cut) && onlyLower(p) && f::u32(p) == ((mv ? 1u : 0u) | (cut ? 8u : 0u)), "payload");
+    }
+    { uint8_t p[f::OdBytes]; std::memcpy(p, od, sizeof p); put16(p + OdVolt + 10, 1); CHECK(!onlyLower(p), "a raised zone is caught"); std::memcpy(p, od, sizeof p); put16(p + OdPpt, 1); CHECK(!onlyLower(p), "a raised power limit is caught"); }
+
+    // --- the protocol: with a fan curve in the same single upload ---
+    auto run = [&](Card &c, bool fan, n48zero::Report &z) {
+        auto cap = capture(c); f::Request fr; if (fan) { const char s[] = "56:30,66:37,76:46,84:62,90:85"; (void)f::parseCurve(s, sizeof s - 1, fr); }
+        uint8_t p[f::OdBytes]; (void)f::build(fr, cap.samples[2].raw, p); Request q; q.uvMv = 50; q.pptCut = 10; add(q, p);
+        IO io{c}; return f::apply(io, z, cap, p);
+    };
+    { Card c; n48zero::Report z; CHECK(run(c, true, z) && f::confirmed(z) && c.uploads == 1 && s16(c.od + OdVolt + 10) == -50 && s16(c.od + OdPpt) == -10 && c.od[f::OdFanMode] == 1 && c.od[f::OdPwm + 4] == 85,
+        "undervolt + power + fan curve: one upload, read back twice"); CHECK(f::u32(c.last) == ((1u << BitVf) | (1u << BitPpt) | (1u << f::BitFanCurve)), "its mask"); }
+    { Card c; n48zero::Report z; CHECK(run(c, false, z) && f::confirmed(z) && c.uploads == 1 && c.od[f::OdFanMode] == n48zero::KnownOd[f::OdFanMode], "without a fan request the fan stays the firmware's"); }
+    { Card c; c.answer = 0xfe; n48zero::Report z; CHECK(run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "refused by the firmware: not in force, not repeated"); }
+    { Card c; c.ignore = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "accepted but not in the readback: a fault, not in force"); }
+    { Card c; c.touchesOther = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z), "another field moved: a fault, not in force"); }
+
+    // --- the run marker ---
+    CHECK(decide(false, "1", 1) == Start::None, "no request: the marker is not looked at");
+    CHECK(decide(true, "", 0) == Start::Apply && decide(true, "0", 1) == Start::Apply && decide(true, "0\0", 2) == Start::Apply, "first time / ended normally");
+    CHECK(decide(true, "1", 1) == Start::Hold && decide(true, "2", 1) == Start::Hold && decide(true, "00", 2) == Start::Hold && decide(true, "x", 1) == Start::Hold, "crashed / held / unknown");
+    CHECK(finishMark('1', true, false) == '0' && finishMark('1', true, true) == '2' && finishMark('1', false, true) == '0', "a normal end");
+    CHECK(finishMark('2', false, false) == '\0' && finishMark('\0', false, false) == '\0' && finishMark('2', true, true) == '\0', "held or never tuned: nothing is written");
+    {   // boots in a row: the marker as the driver writes it
+        char m = '0'; auto boot = [&](bool endsNormally, bool hang) { const Start s = decide(true, &m, 1); if (s == Start::Hold) { m = '2'; return false; } m = '1'; if (endsNormally) { const char e = finishMark(m, true, hang); if (e) m = e; } return true; };
+        CHECK(boot(true, false) && boot(true, false), "two normal sessions are both tuned");
+        CHECK(boot(false, false), "the third one freezes"); CHECK(!boot(true, false) && !boot(true, false), "after it the card stays at stock until the user saves again");
+        m = '0'; CHECK(boot(true, true) && !boot(true, false), "a GPU hang and a normal restart: held as well");
+    }
+    std::printf("tune: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

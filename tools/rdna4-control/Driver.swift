@@ -9,7 +9,7 @@
 //     the /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle symlinks that let Safari's GPU process load Metal and the
 //     video driver, `csrutil authenticated-root status`.
 // Writes (through macOS's own administrator dialog; this app never sees the password): only the driver's own NVRAM keys
-//   navi48-fan-curve, navi48-fan-zero, navi48-boost, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
+//   navi48-fan-curve, navi48-fan-zero, navi48-boost, navi48-tune + navi48-tune-run, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
 // Everything written takes effect at the next restart: the kernel driver applies fan and clock settings only at boot.
 import Foundation
 import IOKit
@@ -158,6 +158,59 @@ enum Driver {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+// ---- busy boost (kernel n48_boost_pure.h): the NVRAM value is the mode ----
+enum BoostMode: Int, CaseIterable, Identifiable {
+    case off = 0, smart = 3, always = 2
+    var id: Int { rawValue }
+    var name: String { self == .off ? "Off" : self == .smart ? "Smart" : "Always" }
+}
+
+// ---- undervolt / lower power limit (kernel n48_tune_pure.h). The kernel checks everything again at boot. ----
+struct Tune: Equatable {
+    var uvMv = 0          // mV below stock
+    var pptCut = 0        // % below the card's own power limit
+    var isStock: Bool { uvMv == 0 && pptCut == 0 }
+    var nvramValue: String { "\(uvMv):\(pptCut)" }
+    var text: String { isStock ? "stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "power −\(pptCut) %" : nil].compactMap { $0 }.joined(separator: ", ") }
+    var short: String { isStock ? "Stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "−\(pptCut) %" : nil].compactMap { $0 }.joined(separator: " · ") }
+
+    init(uvMv: Int = 0, pptCut: Int = 0) { self.uvMv = uvMv; self.pptCut = pptCut }
+    init?(_ s: String) {
+        let p = s.split(separator: ":", omittingEmptySubsequences: false)
+        guard p.count == 2, let a = Int(p[0]), let b = Int(p[1]), (0...999).contains(a), (0...999).contains(b) else { return nil }
+        uvMv = a; pptCut = b
+    }
+    static let presets: [(name: String, tune: Tune, note: String)] = [
+        ("Stock", Tune(), "The card's own voltage and power limit."),
+        ("Mild", Tune(uvMv: 30), "Start here: most cards should run it."),
+        ("Medium", Tune(uvMv: 50, pptCut: 5), "Cooler. Test it with your heaviest game for an hour."),
+        ("Cool", Tune(uvMv: 50, pptCut: 15), "Clearly less power and noise, a few FPS less in heavy games."),
+    ]
+}
+
+// "Navi48,Tune": "voltage -50 mV, power -10 %; IN FORCE; limits found (voltage 0..120 mV, power 0..30 %)"
+struct TuneState: Equatable {
+    var known = false            // the kernel driver has the feature (0.1.198 or newer)
+    var inForce = Tune()
+    var status = ""              // the driver's own words when a request is not in force
+    var held = false
+    var maxUv = 0, maxCut = 0
+    init() {}
+    init(_ line: String?) {
+        guard let line, !line.isEmpty else { return }
+        known = true
+        let parts = line.components(separatedBy: "; ")
+        guard parts.count == 3 else { status = line; return }
+        func numbers(_ s: String) -> [Int] { s.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
+        if parts[1] == "IN FORCE" { let n = numbers(parts[0]); if n.count == 2 { inForce = Tune(uvMv: n[0], pptCut: n[1]) } }
+        else if parts[1] != "no tuning" || parts[0] == "setting malformed" { status = parts[1] == "no tuning" ? parts[0] : parts[1] }
+        held = parts[1].hasPrefix("held")
+        let l = numbers(parts[2]); if l.count == 4 { maxUv = l[1]; maxCut = l[3] }
+        // The driver reads the card's limits only when a fan or undervolt setting is saved: offer its own floor, it checks the value at the next start.
+        if parts[2].hasPrefix("limits not read") { maxUv = 120; maxCut = 30 }
     }
 }
 

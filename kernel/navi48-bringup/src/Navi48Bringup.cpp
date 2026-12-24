@@ -30,6 +30,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "amd/vcn_stage.h"
 #include "amd/smu_dal.h"
 #include "amd/amdgpu_init.h"
+#include "amd/n48_tune_pure.h"
 #include "amd/n48_vmfault_pure.h"   // roadmap-4k160 0.0.817 (C3d)
 #include "amd/amdgpu_regs.h"
 #include "amd/n48_ports_pure.h"
@@ -1125,6 +1126,32 @@ bool Navi48Bringup::bootArgsLineHas(const char *name) {
 
 #include "Navi48BringupUsbQuiesce.inc"
 
+// 0.1.198: the run marker of the undervolt / power limit (n48_tune_pure.h). Written at most twice in a session that asked for it, never otherwise.
+static uint32_t gTuneHung;
+static char gTuneMark;      // the last state this session wrote
+void navi48_tune_note_hang() { __atomic_store_n(&gTuneHung, 1u, __ATOMIC_RELEASE); }
+bool navi48_tune_mark(char state) {
+	bool ok = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSData *d = OSData::withBytes(&state, 1)) {
+			ok = options->setProperty("navi48-tune-run", d);
+			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-tune-run");
+			d->release();
+		}
+		options->release();
+	}
+	char back[8] = {};
+	if (!ok || navi48_nvram_text("navi48-tune-run", back, sizeof back - 1) < 1 || back[0] != state) return false;
+	gTuneMark = state;
+	return true;
+}
+static void navi48_tune_finish() {
+	const char mark = n48tune::finishMark(gTuneMark, amdgpu::smu_tune_in_force(), __atomic_load_n(&gTuneHung, __ATOMIC_ACQUIRE) != 0u);
+	if (!mark) return;
+	const bool ok = navi48_tune_mark(mark);
+	N48LOG("tune: this session ends normally%s: navi48-tune-run=%c %s", mark == '2' ? " but the GPU hung in it" : "", mark, ok ? "written" : "NOT written");
+}
+
 IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 message, IOService *, void *, vm_size_t) {
 	auto *self = static_cast<Navi48Bringup *>(target);
 	// At POWER OFF the reset is not sent any more (unless navi48-final-reset=2). The card loses its power there, so the
@@ -1132,6 +1159,7 @@ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 messa
 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
 	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart) {
+		navi48_tune_finish();      // 0.1.198: the tuned session ends normally
 		amdgpu::n1c_note_system_shutdown();
 		self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart", message == kIOMessageSystemWillPowerOff);
 	}
@@ -1672,6 +1700,8 @@ void Navi48Bringup::runStages(uint32_t target) {
 		char fg[320];   // UNI: the generic fan settings (NVRAM navi48-fan-zero / navi48-fan-curve) and the board's own limits
 		amdgpu::smu_fan_generic_describe(fg, sizeof(fg));
 		setProperty("Navi48,FanSettings", fg);
+		amdgpu::smu_tune_describe(fg, sizeof(fg));      // 0.1.198: undervolt / lower power limit (NVRAM navi48-tune)
+		setProperty("Navi48,Tune", fg);
 		if (const auto *g = amdgpu::smu_fan_generic_record()) {
 			if (auto *data = OSData::withBytes(g, sizeof(*g))) { setProperty("Navi48,FanSettingsRecord", data); data->release(); }
 		}
@@ -2166,6 +2196,7 @@ IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 		N48LOG("probe: Navi 48 %s (0x%04x) — bring-up enabled", device == 0x7550 ? "RX 9070/XT" : "R9700", device);
 	else
 		N48LOG("probe: %s (0x%04x, %s) — profile not yet proven on a card: survey only unless boot-arg navi48-n44=<stage>", prof->chip, device, prof->gfx);
+	amdgpu::smu_tune_latch();      // 0.1.198: undervolt / lower power limit: read once, its run marker written before the card is touched
 	return this;
 }
 

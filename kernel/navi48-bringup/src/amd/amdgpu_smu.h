@@ -48,6 +48,8 @@
 #include "../Navi48UserClientABI.h"
 
 uint32_t navi48_nvram_u32(const char *name);   // roadmap-4k160 886: Navi48Bringup.cpp (a small decimal number from NVRAM; anything else = 0)
+void navi48_tune_note_hang();             // 0.1.198: Navi48Bringup.cpp: the GPU hung in this session (a flag; any thread)
+bool navi48_tune_mark(char state);      // 0.1.198: Navi48Bringup.cpp: NVRAM navi48-tune-run = state, synced and read back
 size_t navi48_nvram_text(const char *name, char *out, size_t cap);   // UNI: Navi48Bringup.cpp (raw NVRAM bytes, 0 = absent or too long)
 
 namespace amdgpu {
@@ -65,6 +67,10 @@ bool smu_zero_rpm_policy(bool *zeroOn, uint64_t *epoch);
 // smu_fan_generic_record(): the upload record (nullptr = not attempted); smu_fan_generic_describe(): one line for the registry.
 const n48zero::Report *smu_fan_generic_record();
 void smu_fan_generic_describe(char *out, size_t cap);
+// 0.1.198: undervolt / lower power limit (NVRAM navi48-tune, n48_tune_pure.h): the registry line, and whether this session runs with it
+void smu_tune_describe(char *out, size_t cap);
+bool smu_tune_in_force();
+void smu_tune_latch();      // once per boot, from probe(): reads the request, decides from the run marker, writes the marker
 // Private-start ticket required; never a live user-client operation.
 bool smu_capture_at_boot(const DeviceContext &,const n48captureboot::Ticket &);
 bool smu_copy_boot_capture(n48capture::Report *);
