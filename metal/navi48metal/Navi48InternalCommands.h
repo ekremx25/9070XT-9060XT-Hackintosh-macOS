@@ -320,9 +320,19 @@ N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, voi
     MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;
     uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219;   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
     N48ComputeHazardTracker _ch; BOOL _sinGpu;   // write-hazard tracking between dispatches (n48_computehazard.h); a stage-in GPU gather ran for this dispatch
+    uint64_t _indexPushed, _indexFallback, _indexBarriers, _indexMerged;
+    VkPipeline _indexBound;  // valid only between adjacent guarded index dispatches
+    uint64_t _indexFast, _indexRebindsSkipped;
+    const N48IndexBatchPSO *_indexPlan; // PSO is held by the command buffer
+    N48BufSlot _indexParam;
+    uint32_t _indexElements, _batchN, _batchUnits[8], _batchLongest;
+    VkDescriptorBufferInfo _batchInfo[9]; // one common input followed by eight outputs
+    uint64_t _indexBatched, _indexSaved, _prepScans;
+    BOOL _glBindings;
     n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
 - (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
+- (void)n48FlushIndices;
 @end
 // ---- defined in Navi48ComputeBlit.m
 N48_SHARED extern const char n48_m101_descriptor_key;

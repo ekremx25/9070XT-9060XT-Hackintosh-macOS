@@ -3,6 +3,8 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_indexguard.h"
+#include "n48_indexbatch_spv.h"
 
 @implementation N48RenderPipelineState
 - (BOOL)n48IndirectReady { return n48i_render_contract(_m59PushSize,_fallback); }
@@ -849,23 +851,6 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
         }
     }
 }
-// KernelDispatchPlan::new (metal2vulkan src/reflect/mod.rs): a dispatchThreads grid becomes <= 8 rectangular regions (full groups + boundary tails).
-int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
-    int n = 0;
-    for (int mask = 0; mask < 8; mask++) {
-        N48Region r = { { nom[0], nom[1], nom[2] }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } }; BOOL nonempty = YES;
-        for (int d = 0; d < 3; d++) {
-            uint32_t full = threads[d] / nom[d], tail = threads[d] % nom[d];
-            if (!(mask & (1 << d))) r.groups[d] = full;
-            else if (tail == 0) nonempty = NO;
-            else { r.local[d] = tail; r.groups[d] = 1; r.tbase[d] = full * nom[d]; r.gbase[d] = full; }
-            nonempty = nonempty && r.groups[d] != 0;
-        }
-        if (nonempty) out[n++] = r;
-    }
-    return n;
-}
-
 @implementation N48ComputePipelineState
 - (instancetype)initPlaceholderWithDevice:(id)dev function:(id)fn {
     self = [super init]; if (!self) return nil;
@@ -935,6 +920,14 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
     if (!r) { if (err) *err = n48_err(64, @"no memory for the SPIR-V reflection"); return nil; }
     if (n48s_parse(spv.bytes, spv.length / 4, &m, why, sizeof why) || !m.has_ep || m.ep_model != 5 || n48s_reflect(&m, 2, r)) {
         if (err) *err = n48_err(64, [NSString stringWithFormat:@"kernel SPIR-V reflection: %s", why[0] ? why : r->why[0] ? r->why : "no/wrong entry point"]); n48s_free(&m); free(r); return nil; }
+    const BOOL glIndex = N48DO.glCompute && _mode && atomic_load_explicit(&n48gl_live, memory_order_relaxed) &&
+                         [fname isEqualToString:@"fixIndexBuffer"];
+    NSData *guarded = nil;
+    if (glIndex && N48DO.glIndexGuard && _local[0] == 64 && _local[1] == 1 && _local[2] == 1) {
+        size_t words = 0;
+        uint32_t *code = n48_index_guard(spv.bytes, spv.length / 4, &m, &words);
+        if (code) guarded = [NSData dataWithBytesNoCopy:code length:words * 4 freeWhenDone:YES];
+    }
     strlcpy(_ep, m.ep_name, sizeof _ep); n48s_free(&m);
     _pcSize = r->pc_size;
     // Metal 52 BEGIN cpso_heap: step E (asked before the reflection is freed)
@@ -957,6 +950,20 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
     // Metal 52 END cpso_layout
     VkResult vr = vkCreatePipelineLayout(N48R.dev, &plc, NULL, &_pl);
     if (vr != VK_SUCCESS) { if (err) *err = n48_err(46, [NSString stringWithFormat:@"vkCreatePipelineLayout(compute) = %d", vr]); return nil; }
+    if (glIndex) {
+        _glLocalX = calloc(N48DO.glPush ? 128 : 64, sizeof *_glLocalX);
+        if (_glLocalX && N48DO.glPush && !_m3Heap && !_sinMask && _pcOff == 0 && _pcSize == 48)
+            [self n48MakeIndexPushLayout:&pcr];
+        if (_glPushLayout && guarded) {
+            VkShaderModule sm = n48_spv_module(guarded.bytes, guarded.length, "kernel", NULL);
+            if (sm) {
+                _glIndex64 = [self n48BuildKernel:sm local:_local layout:_glPushLayout];
+                vkDestroyShaderModule(N48R.dev, sm, NULL);
+                if (_glIndex64 && N48DO.glIndexBatch && _npb == 3 && _bufWrKnown && _bufWr == 2)
+                    [self n48MakeIndexBatch:spv];
+            }
+        }
+    }
     VkPipeline p = [self pipelineForLocal:_local];
     if (!p) { if (err) *err = n48_err(65, @"vkCreateComputePipelines failed"); return nil; }
     strlcpy(_fdn, fname.UTF8String ?: "", sizeof _fdn);   // The frame dump names a kernel by its Metal function, not by the SPIR-V entry point ("main")
@@ -964,26 +971,113 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
            _mode ? "ThreadsDynamic" : "Workgroups", _npb, _pcSize);
     return self;
 }
-- (VkPipeline)pipelineForLocal:(const uint32_t *)l {
+// GLD's indexed and generated variants have slots 0..2 or 1..2. At most three
+// descriptors (the KHR minimum limit is 32). Keep the ordinary layout on any miss.
+- (void)n48MakeIndexPushLayout:(const VkPushConstantRange *)pc {
+    if (_npb != 2 && _npb != 3) return;
+    VkDescriptorSetLayoutBinding bindings[3];
+    for (uint32_t i = 0; i < _npb; ++i) {
+        const N48PB *b = &_pb[i];
+        if (b->binding != 3 - _npb + i || b->type != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+            b->count != 1 || b->embedded.kind || b->embedded_head) return;
+        bindings[i] = (VkDescriptorSetLayoutBinding){b->binding, b->type, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
+    }
+    VkDescriptorSetLayoutCreateInfo dc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = _npb, .pBindings = bindings };
+    VkDescriptorSetLayout dsl;
+    if (vkCreateDescriptorSetLayout(N48R.dev, &dc, NULL, &dsl) != VK_SUCCESS) return;
+    VkPipelineLayoutCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = pc };
+    VkPipelineLayout layout;
+    if (vkCreatePipelineLayout(N48R.dev, &lc, NULL, &layout) != VK_SUCCESS) {
+        vkDestroyDescriptorSetLayout(N48R.dev, dsl, NULL);
+        return;
+    }
+    _glPushDSL = dsl;
+    _glPushLayout = layout;
+}
+- (VkPipeline)n48BuildKernel:(VkShaderModule)sm local:(const uint32_t *)l layout:(VkPipelineLayout)layout {
+    VkSpecializationMapEntry me[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 } }; uint32_t data[3] = { l[0], l[1], l[2] };
+    VkSpecializationInfo si = { 3, me, sizeof data, data };
+    VkComputePipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = layout,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = sm, .pName = _ep, .pSpecializationInfo = _mode ? &si : NULL } };
+    VkPipeline p = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateComputePipelines(N48R.dev, N48R.pc, 1, &ci, NULL, &p); n48t_add(&T1.cmp, n48_now() - t_); atomic_fetch_add(&n48_pipes_new, 1);
+    if (r != VK_SUCCESS) N48LOG("vkCreateComputePipelines(local %u,%u,%u) = %d", l[0], l[1], l[2], r);
+    return r == VK_SUCCESS ? p : VK_NULL_HANDLE;
+}
+- (VkPipelineLayout)n48IndexPushLayout { return _glPushLayout; }
+- (VkPipeline)n48Index64 { return _glIndex64; }
+- (const N48IndexBatchPSO *)n48IndexBatch { return _glBatch.pipeline ? &_glBatch : NULL; }
+// Exact translated modules only: these rotate independent triples, with source,
+// destination and a single uint count at 0,1,2. Other GLD variants with the same
+// entry name can generate a strip/fan, change index width, or have other inputs.
+- (void)n48MakeIndexBatch:(NSData *)spv {
+    NSString *key = n48_sha256hex(spv);
+    if ([key isEqualToString:@"b2c73ae858d0e8f29959daa8aed4d91c5848f8b84f18f36e3eef9081e88342c2"]) _glBatch.width = 2;
+    else if ([key isEqualToString:@"382362ccdb52b4bbd708ef74b405c3b0a25e8f266ea83224b8ffdea94687adfa"]) _glBatch.width = 4;
+    else return;
+    if (N48R.lim.maxPerStageDescriptorStorageBuffers < 9 || N48R.lim.maxDescriptorSetStorageBuffers < 9) return;
+    const VkDescriptorSetLayoutBinding slots[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8, VK_SHADER_STAGE_COMPUTE_BIT, NULL} };
+    VkDescriptorSetLayoutCreateInfo dc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 2, .pBindings = slots };
+    VkDescriptorSetLayout dsl;
+    if (vkCreateDescriptorSetLayout(N48R.dev, &dc, NULL, &dsl) != VK_SUCCESS) return;
+    _glBatch.dsl = dsl;
+    const VkPushConstantRange range = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 10 * sizeof(uint32_t) };
+    VkPipelineLayoutCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &range };
+    VkPipelineLayout layout;
+    if (vkCreatePipelineLayout(N48R.dev, &lc, NULL, &layout) != VK_SUCCESS) return;
+    _glBatch.layout = layout;
+    VkShaderModule sm = n48_spv_module(n48_index_batch_spv, sizeof n48_index_batch_spv, "kernel", NULL);
+    if (!sm) return;
+    VkComputePipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = layout,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = sm, .pName = "main" } };
+    VkPipeline pipeline;
+    if (vkCreateComputePipelines(N48R.dev, N48R.pc, 1, &ci, NULL, &pipeline) == VK_SUCCESS) {
+        _glBatch.bindings = _pb;
+        _glBatch.pipeline = pipeline;
+        atomic_fetch_add(&n48_pipes_new, 1);
+    }
+    vkDestroyShaderModule(N48R.dev, sm, NULL);
+}
+- (VkPipeline)pipelineForLocal:(const uint32_t *)l { return [self pipelineForLocal:l pushIndex:NO]; }
+- (VkPipeline)pipelineForLocal:(const uint32_t *)l pushIndex:(BOOL)push {
+    if (push && !_glPushLayout) return VK_NULL_HANDLE;
+    // The full group and its tail are both common. Each published handle is
+    // immutable and lives until this PSO is destroyed, even across encoders.
+    const BOOL fast = _glLocalX && l[0] >= 1 && l[0] <= 64 && l[1] == 1 && l[2] == 1;
+    const uint32_t slot = (push ? 64u : 0u) + l[0] - 1;
+    if (fast) {
+        VkPipeline p = atomic_load_explicit(&_glLocalX[slot], memory_order_acquire);
+        if (p) return p;
+    }
     uint64_t key = _mode ? ((uint64_t)l[0] | ((uint64_t)l[1] << 20) | ((uint64_t)l[2] << 40)) : 0;
+    if (push) key |= UINT64_C(1) << 63;
     NSNumber *k = @(key);
     [_lock lock];
     NSValue *v = _variants[k];
     if (!v) {
-        VkSpecializationMapEntry me[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 } }; uint32_t data[3] = { l[0], l[1], l[2] };
-        VkSpecializationInfo si = { 3, me, sizeof data, data };
-        VkComputePipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = _pl,
-            .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = _sm, .pName = _ep, .pSpecializationInfo = _mode ? &si : NULL } };
-        VkPipeline p = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateComputePipelines(N48R.dev, N48R.pc, 1, &ci, NULL, &p); n48t_add(&T1.cmp, n48_now() - t_); atomic_fetch_add(&n48_pipes_new, 1);
-        if (r != VK_SUCCESS) N48LOG("vkCreateComputePipelines(local %u,%u,%u) = %d", l[0], l[1], l[2], r);
-        else { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; }
+        VkPipeline p = [self n48BuildKernel:_sm local:l layout:push ? _glPushLayout : _pl];
+        if (p) { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; }
     }
+    VkPipeline result = v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+    if (fast && result) atomic_store_explicit(&_glLocalX[slot], result, memory_order_release);
     [_lock unlock];
-    return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+    return result;
 }
 - (void)dealloc {
+    free(_glLocalX);
     if (N48R.ok) {
         for (NSValue *v in _variants.allValues) vkDestroyPipeline(N48R.dev, (VkPipeline)v.pointerValue, NULL);
+        if (_glIndex64) vkDestroyPipeline(N48R.dev, _glIndex64, NULL);
+        if (_glBatch.pipeline) vkDestroyPipeline(N48R.dev, _glBatch.pipeline, NULL);
+        if (_glBatch.layout) vkDestroyPipelineLayout(N48R.dev, _glBatch.layout, NULL);
+        if (_glBatch.dsl) vkDestroyDescriptorSetLayout(N48R.dev, _glBatch.dsl, NULL);
+        if (_glPushLayout) vkDestroyPipelineLayout(N48R.dev, _glPushLayout, NULL);
+        if (_glPushDSL) vkDestroyDescriptorSetLayout(N48R.dev, _glPushDSL, NULL);
         if (_pl) vkDestroyPipelineLayout(N48R.dev, _pl, NULL);
         if (_dsl) vkDestroyDescriptorSetLayout(N48R.dev, _dsl, NULL);
         for (NSValue *v in _owned) vkDestroySampler(N48R.dev, (VkSampler)v.pointerValue, NULL);

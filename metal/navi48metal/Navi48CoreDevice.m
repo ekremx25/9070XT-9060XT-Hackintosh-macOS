@@ -306,6 +306,7 @@ static BOOL n48_radv_open_once(NSError **err) {
                        (fp0.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0, (fp0.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ? "" : ": depth textures / pipelines of this format are refused"); }
             N48LOG("radv: framebuffer sample counts color 0x%x depth 0x%x stencil 0x%x; depthBiasClamp %d", pp.limits.framebufferColorSampleCounts, pp.limits.framebufferDepthSampleCounts, pp.limits.framebufferStencilSampleCounts, pf.depthBiasClamp);
         }
+        BOOL pushOffered = NO;
         // 11e-2: measure what RADV offers for framebuffer fetch (logged once per process; the design choice is recorded in NATIVE-S4-M11.md).
         {
             uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &ne, NULL);
@@ -317,6 +318,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             BOOL hasRO = NO, hasLR = NO, hasFL = NO, hasDR = NO;
             for (uint32_t i = 0; i < ne; i++) {
                 if (!strcmp(ex[i].extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) N48R.hostExt = YES;
+                pushOffered |= !strcmp(ex[i].extensionName, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
                 hasRO |= !strcmp(ex[i].extensionName, "VK_EXT_rasterization_order_attachment_access") || !strcmp(ex[i].extensionName, "VK_ARM_rasterization_order_attachment_access");
                 hasLR |= !strcmp(ex[i].extensionName, "VK_KHR_dynamic_rendering_local_read");
                 hasFL |= !strcmp(ex[i].extensionName, "VK_EXT_attachment_feedback_loop_layout");
@@ -516,8 +518,18 @@ static BOOL n48_radv_open_once(NSError **err) {
         #include "n48_m4render103_device.inc"
         const void *rtNext0 = dci.pNext; const uint32_t rtExt0 = dci.enabledExtensionCount;   // reviewer: what the device was created with until Metal 74
         n48_rt_prepare(&dci,devExts); // M72: gated native ray-query features
+        // Device creation can precede GLD's first call. Append last so a retry restores
+        // the exact feature/extension chain the other optional paths negotiated.
+        BOOL pushEnabled = pushOffered && !n48_is_ws() && vkGetDeviceProcAddr &&
+            dci.enabledExtensionCount < sizeof devExts / sizeof *devExts && access("/private/tmp/n48m-noglpush", F_OK) != 0;
+        if (pushEnabled) devExts[dci.enabledExtensionCount++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
         n48gl109_chain(&dci,NO,VK_SUCCESS);
         r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        if (r != VK_SUCCESS && pushEnabled) {
+            pushEnabled = NO;
+            dci.enabledExtensionCount--;
+            r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
         if (r != VK_SUCCESS && n48rt_enabled) {   // reviewer: the ray-query request must never cost a Metal 3 application its device
             N48LOG("Metal 72: vkCreateDevice = %d with the ray-query extensions; retrying without them (ray tracing stays off in this process)", r);
             n48rt_enabled = NO; dci.pNext = rtNext0; dci.enabledExtensionCount = rtExt0;
@@ -574,6 +586,7 @@ static BOOL n48_radv_open_once(NSError **err) {
         if (atomic_load_explicit(&n48gl_live,memory_order_relaxed) && !n48_is_ws()) fprintf(stderr,"N48GL109 created result=%d borderEnabled=%d\n",r,n48gl108_border);
         #include "n48_m4render103_enabled.inc"
         vkGetDeviceQueue(N48R.dev, qfi, 0, &N48R.q);
+        if (pushEnabled) N48DO.glPush = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(N48R.dev, "vkCmdPushDescriptorSetKHR");
         if (gl92Attempt) {
             n48gl92_line = (PFN_vkCmdSetLineWidth)vkGetDeviceProcAddr(N48R.dev, "vkCmdSetLineWidth");
             N48LOG("Metal 92 GL features: provoking %d wideLines %u largePoints %u polygon %u depthClamp %u logicOp %u cubeArray %u alphaToOne %u", n48gl92_provoking, n48gl92_features.wideLines, n48gl92_features.largePoints, n48gl92_features.fillModeNonSolid, n48gl92_features.depthClamp, n48gl92_features.logicOp, n48gl92_features.imageCubeArray, n48gl92_features.alphaToOne);
@@ -975,14 +988,19 @@ static void n48_drawopt_latch(void) {
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
     N48DO.glDynamic = !n48_is_ws() && N48R.lim.maxDescriptorSetStorageBuffersDynamic && access("/private/tmp/n48m-nogldynamic", F_OK) != 0;
     N48DO.glBlit = !n48_is_ws() && access("/private/tmp/n48m-noglblit", F_OK) != 0;
+    N48DO.glCompute = !n48_is_ws() && access("/private/tmp/n48m-noglcompute", F_OK) != 0;
     N48DO.glBindings = !n48_is_ws() && access("/private/tmp/n48m-noglbindings", F_OK) != 0;
+    N48DO.glIndexGuard = N48DO.glCompute && N48DO.glPush && access("/private/tmp/n48m-noglindexguard", F_OK) != 0;
+    N48DO.glIndexFast = N48DO.glIndexGuard && access("/private/tmp/n48m-noglindexfast", F_OK) != 0;
     N48DO.glDrawFast = N48DO.glBindings && access("/private/tmp/n48m-nogldrawfast", F_OK) != 0;
+    N48DO.glIndexBatch = N48DO.glIndexFast && access("/private/tmp/n48m-noglindexbatch", F_OK) != 0;
     N48DO.glRefs = N48DO.glBindings && access("/private/tmp/n48m-noglrefs", F_OK) != 0;
     N48DO.glRecord = N48DO.glDrawFast && access("/private/tmp/n48m-noglrecord", F_OK) != 0;
     N48DO.glStage = N48DO.glRecord && access("/private/tmp/n48m-noglstage", F_OK) != 0;
     N48DO.glPacked = N48DO.glDrawFast && access("/private/tmp/n48m-noglpacked", F_OK) != 0;
     N48DO.glBorrow = N48DO.glBindings && access("/private/tmp/n48m-noglborrow", F_OK) != 0;
     N48DO.glPreprocess = N48DO.glBindings && access("/private/tmp/n48m-noglprep", F_OK) != 0;
+    N48LOG("T1 GL blit cache %s, GL compute variants %s, GL push descriptors %s", N48DO.glBlit ? "ON" : "OFF", N48DO.glCompute ? "ON" : "OFF", N48DO.glCompute && N48DO.glPush ? "ON" : "OFF");
     N48LOG("T1 drawopt: ON (latched at device creation): descriptor-set reuse, pipeline-bind skip, variant cache, render-pass cache (<= %d), GL dynamic offsets %s", N48DC_RP_CAP, N48DO.glDynamic ? "ON" : "OFF");
 }
 static void n48_drawopt_report(unsigned tick) {
@@ -996,6 +1014,15 @@ static void n48_drawopt_report(unsigned tick) {
                    (unsigned long long)atomic_load(&N48DO.stageHits), (unsigned long long)atomic_load(&N48DO.stageClean),
                    (unsigned long long)atomic_load(&N48DO.packedDraws), (unsigned long long)atomic_load(&N48DO.packedSlots),
                    (unsigned long long)atomic_load(&N48DO.prepScans), (unsigned long long)atomic_load(&N48DO.busyBuffers), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.indexPushed) || atomic_load(&N48DO.indexFallback))
+            N48LOG("T1 GL index: pushed %llu / fallback %llu, compute barriers on pushed dispatches %llu, merged tails %llu, fast %llu / skipped binds %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.indexPushed), (unsigned long long)atomic_load(&N48DO.indexFallback),
+                   (unsigned long long)atomic_load(&N48DO.indexBarriers), (unsigned long long)atomic_load(&N48DO.indexMerged),
+                   (unsigned long long)atomic_load(&N48DO.indexFast), (unsigned long long)atomic_load(&N48DO.indexRebindsSkipped), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.indexBatched))
+            N48LOG("T1 GL batch: fixups %llu, avoided dispatches %llu, combined binds %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.indexBatched), (unsigned long long)atomic_load(&N48DO.indexSaved),
+                   (unsigned long long)atomic_load(&N48DO.combinedBinds), getprogname(), (int)getpid());
         if (atomic_load(&N48DO.glBlitMisses))
             N48LOG("T1 GL blit: hits %llu / misses %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.glBlitHits), (unsigned long long)atomic_load(&N48DO.glBlitMisses), getprogname(), (int)getpid());

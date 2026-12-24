@@ -46,6 +46,8 @@ N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger inde
 @end
 @implementation N48ComputeEncoder (M100Range)
 - (void)n48M100Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact range:(N48Buffer *)range index:(NSUInteger)index count:(NSUInteger)count {
+    if (_batchN) [self n48FlushIndices];
+    _indexBound = VK_NULL_HANDLE;
     if (_ended) { [_cb n48Fail:@"dispatch after endEncoding"]; return; }
     if ([_cb n48Error]) return;
     if (!_pso) { [_cb n48Fail:@"dispatch without a compute pipeline state"]; return; }

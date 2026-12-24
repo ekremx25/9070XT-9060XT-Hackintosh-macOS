@@ -240,12 +240,16 @@ N48_SHARED VkDescriptorPool n48_dp_take(void);
 #define N48_DRAWOPT_FILE "/private/tmp/n48m-drawopt"
 // ---- defined in Navi48CoreDevice.m
 struct N48DO_s {
-    BOOL on, glDynamic, glBlit, glBindings, glDrawFast;
-    BOOL glRefs, glRecord;
+    BOOL on, glDynamic, glBlit, glCompute, glBindings, glIndexGuard, glIndexFast, glDrawFast;
+    BOOL glIndexBatch, glRefs, glRecord;
     BOOL glStage, glPacked, glBorrow, glPreprocess;
+    PFN_vkCmdPushDescriptorSetKHR glPush;
     pthread_mutex_t mu; n48dc_rpcache *rp;
     _Atomic uint64_t draws, setsReused, setsAlloc, offsetRebinds, pipesSkipped, pipesBound, pcHits, rpHits, rpCreated, rpUncached;
     _Atomic uint64_t glBlitHits, glBlitMisses;
+    _Atomic uint64_t indexPushed, indexFallback, indexBarriers, indexMerged;
+    _Atomic uint64_t indexFast, indexRebindsSkipped;
+    _Atomic uint64_t indexBatched, indexSaved;
     _Atomic uint64_t combinedBinds;
     _Atomic uint64_t stageHits, stageClean, packedDraws, packedSlots, prepScans, busyBuffers;
     uint64_t lastSig;

@@ -20,6 +20,7 @@ typedef enum { VK_VERTEX_INPUT_RATE_VERTEX = 0 } VkVertexInputRate;
 typedef struct { uint32_t location, binding; VkFormat format; uint32_t offset; } VkVertexInputAttributeDescription;
 typedef struct { uint32_t binding, stride; VkVertexInputRate inputRate; } VkVertexInputBindingDescription;
 #include "n48_spvrefl.h"
+#include "n48_indexguard.h"
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -74,10 +75,40 @@ static uint32_t gl_range(uint32_t slots, uint32_t limit) {
    return rc ? UINT32_MAX : R->glRange[19];
 }
 
+// Small compute entry with the translator's dispatch block. A group barrier
+// or an unrecognised layout must prevent rounding up the grid.
+static void check_index_guard(void) {
+    for (int k = 0; k < 4; k++) {
+        begin(16);
+        I(17, 1); I(14, 0, 1); I(15, 5, 14, MAIN, 0, 8, 11);
+        I(16, 14, 17, 64, 1, 1);
+        I(71, 8, 11, k == 1 ? 27 : 28); I(71, 9, 2);
+        for (int i = 0; i < 12; i++) I(72, 9, i, 35, i*4 + (k == 2 ? 4 : 0));
+        I(19, 1); I(20, 2); I(21, 3, 32, 0); I(43, 3, 4, 0); I(43, 3, 5, 2);
+        I(23, 6, 3, 3); I(32, 7, 1, 6); I(59, 7, 8, 1);
+        I(30, 9, 3,3,3,3,3,3,3,3,3,3,3,3); I(32, 10, 9, 9); I(59, 10, 11, 9);
+        I(32, 12, 9, 3); I(33, 13, 1); I(54, 1, 14, 0, 13); I(248, 15);
+        if (k == 3) I(224, 5, 5, 4);
+        ins(253, 0, NULL); ins(56, 0, NULL);
+        N48sMod m; char why[64]; size_t nw = 0;
+        CHECK(!n48s_parse(W, NW, &m, why, sizeof why), "compute fixture %d", k);
+        uint32_t *out = n48_index_guard(W, NW, &m, &nw);
+        CHECK((out != NULL) == (k == 0), "guard eligibility %d", k);
+        if (out) {
+            N48sMod copy;
+            CHECK(nw > NW && out[3] > W[3] && !memcmp(out + nw - 4, W + NW - 4, 16), "guard preserves original entry");
+            CHECK(!n48s_parse(out, nw, &copy, why, sizeof why) && copy.ep_id == m.ep_id, "guarded compute entry");
+            n48s_free(&copy); free(out);
+        }
+        n48s_free(&m);
+    }
+}
+
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 16); }
 
 int main(void) {
+   check_index_guard();
    char why[256]; R = calloc(1, sizeof *R); if (!R) return 2;
    // 1. valid modules: the answers
    valid_module(0);

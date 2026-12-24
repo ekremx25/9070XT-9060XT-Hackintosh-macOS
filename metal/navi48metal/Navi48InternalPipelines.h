@@ -211,9 +211,15 @@ N48_SHARED N48Buffer *n48_zero284(id dev);
 N48_SHARED uint64_t n48_m3_heap_publish(id obj, uint64_t handle, int sampler);
 N48_SHARED void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, void (^fn)(N48Texture *t, VkImageLayout l));
 
-typedef struct { uint32_t local[3], groups[3], tbase[3], gbase[3]; } N48Region;
-// ---- defined in Navi48PipelineStates.m
-N48_SHARED int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out);
+#include "n48_dispatch.h"
+
+typedef struct {
+    VkDescriptorSetLayout dsl;
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    uint32_t width;
+    const N48PB *bindings; // verified slots 0, 1 (only writer), 2; owned by this PSO
+} N48IndexBatchPSO;
 
 // ---------------------------------------------------------------------------------------------------------------
 // N48ComputePipelineState (11e R2): SPIR-V + meta sidecar from spvcache; ThreadsDynamic modules take the local size as spec ids 0..2.
@@ -224,6 +230,11 @@ N48_SHARED int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Reg
     BOOL _m3Heap;
     // Metal 52 END cpso_ivar
     uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; char _fdn[96]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
+    _Atomic(VkPipeline) *_glLocalX; // GLD index fixup; borrowed handles, owned by _variants.
+    VkDescriptorSetLayout _glPushDSL;
+    VkPipelineLayout _glPushLayout; // separate from _pl: ordinary and indirect binds remain valid
+    VkPipeline _glIndex64; // guarded one-dimensional fixup, push layout only
+    N48IndexBatchPSO _glBatch;
     uint32_t _sinMask; char _sinKind[31];   // Kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
     uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // The kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
@@ -239,6 +250,10 @@ N48_SHARED int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Reg
 - (BOOL)noop;
 - (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;
 - (VkPipeline)pipelineForLocal:(const uint32_t *)l;
+- (VkPipelineLayout)n48IndexPushLayout;
+- (VkPipeline)n48Index64;
+- (const N48IndexBatchPSO *)n48IndexBatch;
+- (VkPipeline)pipelineForLocal:(const uint32_t *)l pushIndex:(BOOL)push;
 - (VkPipelineLayout)layout; - (VkDescriptorSetLayout)dsl; - (const N48PB *)pb; - (uint32_t)npb;
 // Metal 52 BEGIN cpso_api: step E
 - (BOOL)n48Heap;

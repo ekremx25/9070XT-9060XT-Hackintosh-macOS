@@ -59,6 +59,8 @@ static id n48_m101_converter(id device,NSError **error) {
 @end
 @implementation N48ComputeEncoder (M101)
 - (void)n48M101Groups:(N48Buffer *)buffer offset:(NSUInteger)offset local:(MTLSize)tpt {
+    if (_batchN) [self n48FlushIndices];
+    _indexBound = VK_NULL_HANDLE;
 
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,2)) return;
@@ -108,6 +110,8 @@ static id n48_m101_converter(id device,NSError **error) {
     n48_full_barrier(cmd); n48ch_reset(&_ch);
 }
 - (void)n48M101Threads:(N48Buffer *)buffer offset:(NSUInteger)offset {
+    if (_batchN) [self n48FlushIndices];
+    _indexBound = VK_NULL_HANDLE;
     if(_ended || [_cb n48Error])return;
     if(!_pso || [_pso noop] || [_pso mode]!=1 || !n48_DispatchIndirect){[_cb n48Fail:@"M101 exact indirect requires a real ThreadsDynamic pipeline"];return;}
     NSArray *config=objc_getAssociatedObject(_pso,&n48_m101_limits_key);
