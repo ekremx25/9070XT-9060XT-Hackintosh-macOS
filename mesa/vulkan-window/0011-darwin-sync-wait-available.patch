@@ -1,0 +1,19 @@
+darwin sync provider: a WAIT_AVAILABLE wait ends when the point was submitted
+
+wait_generic() ignored DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE and waited for the GPU instead. vkQueuePresentKHR asks it about the
+frame's own semaphore, so the application waited for every frame to finish: 55 % of Euro Truck Simulator 2's Renderer thread.
+
+--- a/src/amd/common/darwin/ac_darwin_sync.c
++++ b/src/amd/common/darwin/ac_darwin_sync.c
+@@ -240,7 +240,10 @@
+          }
+          uint64_t seq;
+          enum pstate st = point_state(s, o, points ? points[i] : 0, &seq);
+-         if (st == P_DONE) {
++         /* WAIT_AVAILABLE asks only whether the point was submitted, not whether the GPU is done with it. The queue asks this about the
++          * frame's own semaphore inside every vkQueuePresentKHR (vk_queue_submit_move_binary_waits_to_temps): without this the application
++          * waited there for the GPU to finish the frame, so CPU and GPU never worked at the same time. */
++         if (st == P_DONE || (st == P_PENDING && (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE))) {
+             done++;
+             if (first < 0)
+                first = i;

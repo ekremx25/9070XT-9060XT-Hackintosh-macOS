@@ -15,6 +15,7 @@ loads it, and the bundle's own library is not touched.
 | 0008 | no compute queue (the kernel runs IBs on the GFX ring only and refuses compute IBs); `MESA_WSI_METAL_FPS=1` prints presents per second; a refused submit is logged |
 | 0009 | Euro Truck Simulator 2 allocates 512 MiB blocks in a loop when its 4096×4096 reflection cubemap needs 512 MiB plus 256 KiB on RADV. For this image in `eurotrucks2`, RADV allocates the full backing store at image creation and releases it at destruction. The game reserves one alignment unit in its own block. |
 | 0010 | zero copy again: since kernel 0.1.164 (11 Dec 2026) a bind needs the surface's shadow token, which 0007 does not send, so drawables >= 16 MiB went through the CPU path. The token is now read from the surface (or stored on it with a new shadow); the limit is 4 MiB, as in the kernel, so a 2560x1440 game stays in VRAM too; a surface without a shadow is written through its pages. The outcome is logged as `RDNA4 Vulkan: ...` |
+| 0011 | `WAIT_AVAILABLE` waits end when the point was submitted, not when the GPU is done with it. `vkQueuePresentKHR` asks this about the frame's own semaphore, so an application waited there for every frame to finish (55 % of Euro Truck Simulator 2's Renderer thread). Host test passed; not measured on a card yet. |
 
 Switches: `MESA_WSI_METAL_ZC=0` (no zero copy), `MESA_WSI_METAL_SYNC=1` (the original per-frame path), `RADV_DARWIN_COMPUTE_QUEUE=1`.
 
