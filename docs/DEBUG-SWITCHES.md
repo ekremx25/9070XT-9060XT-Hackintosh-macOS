@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-214 names.
+219 names.
 
 | Name | Read by |
 |---|---|
@@ -79,9 +79,14 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nofreshmsaa` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m`, `metal/navi48metal/n48_fresh.h` |
 | `/private/tmp/n48m-noglbindings` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-noglborrow` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nogldrawfast` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nogldynamic` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-noglmanaged223` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m`, `metal/navi48metal/Navi48Device.m` |
+| `/private/tmp/n48m-noglpacked` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-noglprep` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-noglrecord` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-noglrefs` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-noglstage` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nogltwin` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
 | `/private/tmp/n48m-nogpuwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
 | `/private/tmp/n48m-nohdr302` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |

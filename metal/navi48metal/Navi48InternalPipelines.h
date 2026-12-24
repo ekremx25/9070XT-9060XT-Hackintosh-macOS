@@ -81,9 +81,40 @@ N48_SHARED MTLRenderPipelineReflection *n48glrefl_make(NSArray *metas);
 N48_SHARED NSArray *n48air_fn_bindings(id fn);
 N48_SHARED MTLRenderPipelineReflection *n48refl_render(id dev, id vf, id ff, MTLVertexDescriptor *vd);
 N48_SHARED MTLComputePipelineReflection *n48refl_compute(id dev, id fn);
-typedef struct { uint32_t binding; VkDescriptorType type; uint32_t count; VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
+typedef struct {
+    uint32_t binding; VkDescriptorType type; uint32_t count;
+    uint32_t dynamicRange;  // GL storage buffer, byte range at descriptor base zero
+    VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
 } N48PB;   // ms: the shader declares texture2d_ms here
+#define N48_GL_SLOTS 8u
+// Restricted to ordinary single descriptors; retain Vulkan dynamic offset order.
+typedef struct {
+    BOOL enabled;
+    int sampler;
+    uint32_t count, dynamic, slots[N48_GL_SLOTS], ranges[N48_GL_SLOTS];
+} N48GLStagePlan;
+// One optional interleaved variant per PSO. Published once under the PSO lock.
+typedef struct {
+    _Atomic int ready;
+    VkPipeline original, pipeline;
+    uint32_t delta[N48_GL_SLOTS];
+} N48GLPacked;
+// Immutable view of a plain GL pipeline. All borrowed pointers live with the PSO;
+// never cache a bound resource, a dynamic offset or an image layout here.
+typedef struct {
+    VkPipelineLayout layout;
+    VkDescriptorSetLayout dsl[2];
+    const N48PB *pb[2];
+    uint32_t n[2];
+    int sample[2]; // -1: no image, -2: general image walk, otherwise the lone texture slot
+    const uint32_t *need;
+    uint32_t nneed;
+    N48GLStagePlan stage[2];
+    uint32_t packStride;
+    N48GLPacked *packed;
+    BOOL hasDS, hasDepth;
+} N48GLDrawInfo;
 // ---- defined in Navi48Pipelines.m
 N48_SHARED VkFormat n48_vkvfmt(MTLVertexFormat f);
 
@@ -103,6 +134,8 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 // N48RenderPipelineState (10d/11e): SPIR-V from Resources/spvcache/<sha256(bitcodeData)>.spv -> VkPipeline variants.
 // ---------------------------------------------------------------------------------------------------------------
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
+    N48GLDrawInfo _glDrawInfo;
+    N48GLPacked _glPacked;
     BOOL _gl92, _gl92LogicOn, _gl92WriteOff, _gl92AlphaOne; NSUInteger _gl92Logic; VkSampleMask _gl92Mask;
     id _dev; NSString *_lbl; VkShaderModule _vs, _fs; VkPipelineLayout _pl; VkRenderPass _rp; VkDescriptorSetLayout _dsl[2];
     N48PB *_pbV, *_pbF; uint32_t _npbV, _npbF; BOOL _fetch; uint32_t _fetchMax;   // 11e-2: fragment reads [[color(n)]] (input attachments 0.._fetchMax)
@@ -129,6 +162,8 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f ds:(uint32_t)dk sp:(uint64_t)sp n:(uint32_t)n;   // Metal 257   // bundle 10: dk = n48DSKey: (0 for a colour-only pipeline)
 - (uint32_t)n48DSKey:(const void *)dsinfo;   // N48DSInfo *, NULL = the default state (Always, no write, no stencil)
 - (BOOL)n48GL92;
+- (const N48GLDrawInfo *)n48GLDrawInfo;
+- (void)n48Pack:(const uint32_t *)delta original:(VkPipeline)pipe topo:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk;
 - (BOOL)n48HasDS; - (BOOL)n48HasDepth; - (BOOL)n48HasStencil; - (VkFormat)n48DSVk; - (unsigned)n48SampleCount;
 - (BOOL)n48NoRaster;
 - (VkPipeline)n48NoRasterPipeline:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f rp:(VkRenderPass)rp ads:(const VkAttachmentDescription *)ads na:(uint32_t)pna nd:(uint32_t)pnd samples:(unsigned)samples sp:(uint64_t)sp n:(uint32_t)spn;

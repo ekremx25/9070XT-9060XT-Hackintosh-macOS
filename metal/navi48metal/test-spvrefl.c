@@ -54,6 +54,26 @@ static void valid_module(uint32_t model) {
    I(32, 23, 3, 3); I(59, 23, 24, 3); I(59, 23, 25, 3);
 }
 
+// GLIR uniforms become a NonWritable StorageBuffer containing one runtime array.
+static void gl_block(void) {
+   begin(32);
+   I(15, 0, 1, MAIN, 0, 8);
+   I(71, 5, 6, 4); I(71, 6, 2); I(72, 6, 0, 35, 0);
+   I(71, 8, 34, 0); I(71, 8, 33, 19); I(71, 8, 24);
+   I(21, 2, 32, 0); I(43, 2, 3, 0); I(43, 2, 4, 15);
+   I(29, 5, 2); I(30, 6, 5); I(32, 7, 12, 6); I(59, 7, 8, 12);
+   I(32, 9, 12, 2); I(54, 2, 1, 0, 16);
+   I(65, 9, 10, 8, 3, 3); I(83, 9, 11, 10); I(61, 2, 12, 11);
+   I(66, 9, 13, 8, 3, 4); I(61, 2, 14, 13);
+}
+static uint32_t gl_range(uint32_t slots, uint32_t limit) {
+   char why[256]; N48sMod m;
+   int rc = n48s_parse(W, NW, &m, why, sizeof why) || n48s_reflect(&m, 0, R);
+   if (!rc) n48s_gl_ranges(&m, W, NW, 0, R, &slots, limit);
+   n48s_free(&m);
+   return rc ? UINT32_MAX : R->glRange[19];
+}
+
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 16); }
 
@@ -72,6 +92,22 @@ int main(void) {
      m.budget = N48S_BUDGET; CHECK(n48s_tsize(&m, 5, 0) == 80, "struct {mat4 stride 16 @0, vec4 @64} is 80 bytes (got %u)", n48s_tsize(&m, 5, 0)); n48s_free(&m); }
    valid_module(4);
    CHECK(run(1, why, sizeof why) == 0 && R->nout == 2 && R->outmask == 3 && R->nva == 0, "fragment: two outputs, mask 3, no vertex inputs (nout %d mask %u)", R->nout, R->outmask);
+
+   gl_block();
+   CHECK(gl_range(1, 64) == 64, "GL scalar accesses at indices 0 and 15 require 64 bytes");
+   CHECK(gl_range(0, 64) == 0 && gl_range(1, 63) == 0, "respect pipeline slot and storage range limits");
+   I(12, 2, 18, 17, 8, 12);
+   CHECK(gl_range(1, 64) == 64, "OpExtInst literal matching the buffer id is not a pointer use");
+   I(65, 9, 15, 8, 3, 12);
+   CHECK(gl_range(1, 128) == 0, "one data-dependent index makes the entire binding static");
+   gl_block(); I(68, 2, 15, 8, 0);
+   CHECK(gl_range(1, 128) == 0, "OpArrayLength observes the full original range");
+   gl_block(); I(57, 2, 15, 16, 11);
+   CHECK(gl_range(1, 128) == 0, "pointer passed to a function escapes the known accesses");
+   gl_block(); I(43, 2, 17, 0xffffffffu); I(65, 9, 15, 8, 3, 17);
+   CHECK(gl_range(1, UINT32_MAX) == 0, "a large index cannot wrap the range");
+   gl_block(); I(59, 7, 17, 12); I(71, 17, 33, 19); I(71, 17, 34, 0); I(71, 17, 24);
+   CHECK(gl_range(1, 128) == 0, "two variables sharing a binding keep the static descriptor");
 
    // 2a. too short, no magic, NULL
    { N48sMod m; CHECK(n48s_parse(NULL, 0, &m, why, sizeof why) == 1, "NULL module refused"); n48s_free(&m);

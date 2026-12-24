@@ -973,11 +973,16 @@ static void n48_drawopt_latch(void) {
     N48DO.on = access(N48_DRAWOPT_FILE, F_OK) == 0 || access(N48_DRAWOPT_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-drawopt-off disables
     if (N48DO.on) { N48DO.rp = (n48dc_rpcache *)calloc(1, sizeof *N48DO.rp); if (!N48DO.rp) N48DO.on = NO; }
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
+    N48DO.glDynamic = !n48_is_ws() && N48R.lim.maxDescriptorSetStorageBuffersDynamic && access("/private/tmp/n48m-nogldynamic", F_OK) != 0;
     N48DO.glBindings = !n48_is_ws() && access("/private/tmp/n48m-noglbindings", F_OK) != 0;
+    N48DO.glDrawFast = N48DO.glBindings && access("/private/tmp/n48m-nogldrawfast", F_OK) != 0;
     N48DO.glRefs = N48DO.glBindings && access("/private/tmp/n48m-noglrefs", F_OK) != 0;
+    N48DO.glRecord = N48DO.glDrawFast && access("/private/tmp/n48m-noglrecord", F_OK) != 0;
+    N48DO.glStage = N48DO.glRecord && access("/private/tmp/n48m-noglstage", F_OK) != 0;
+    N48DO.glPacked = N48DO.glDrawFast && access("/private/tmp/n48m-noglpacked", F_OK) != 0;
     N48DO.glBorrow = N48DO.glBindings && access("/private/tmp/n48m-noglborrow", F_OK) != 0;
     N48DO.glPreprocess = N48DO.glBindings && access("/private/tmp/n48m-noglprep", F_OK) != 0;
-    N48LOG("T1 drawopt: ON (%s present at device creation; latched for the life of this process): descriptor-set reuse, pipeline-bind skip, variant cache, render-pass cache (<= %d)", N48_DRAWOPT_FILE, N48DC_RP_CAP);
+    N48LOG("T1 drawopt: ON (latched at device creation): descriptor-set reuse, pipeline-bind skip, variant cache, render-pass cache (<= %d), GL dynamic offsets %s", N48DC_RP_CAP, N48DO.glDynamic ? "ON" : "OFF");
 }
 static void n48_drawopt_report(unsigned tick) {
     if (!N48DO.on) return;
@@ -985,7 +990,13 @@ static void n48_drawopt_report(unsigned tick) {
              pc = atomic_load(&N48DO.pcHits), rh = atomic_load(&N48DO.rpHits), rc = atomic_load(&N48DO.rpCreated), ru = atomic_load(&N48DO.rpUncached), sig = d + sr + sa + ps + pb + pc + rh + rc + ru;
     if (sig != N48DO.lastSig || tick % 6 == 5) {
         N48DO.lastSig = sig;
-        N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu [%s pid %d, cumulative]",
-               (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru, getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.stageHits) || atomic_load(&N48DO.packedDraws) || atomic_load(&N48DO.prepScans))
+            N48LOG("T1 GL draw: stage hits %llu (unchanged %llu), packed draws %llu (saved slots %llu), index scans %llu, busy buffers %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.stageHits), (unsigned long long)atomic_load(&N48DO.stageClean),
+                   (unsigned long long)atomic_load(&N48DO.packedDraws), (unsigned long long)atomic_load(&N48DO.packedSlots),
+                   (unsigned long long)atomic_load(&N48DO.prepScans), (unsigned long long)atomic_load(&N48DO.busyBuffers), getprogname(), (int)getpid());
+        N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
+               (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
+               (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());
     }
 }

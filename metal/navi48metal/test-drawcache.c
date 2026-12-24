@@ -27,7 +27,7 @@ int main(void) {
     mk(&b, 1, 10, 0xB0, 0, 0xE0, 0xF0, 0xA0);
     CHECK("identical bindings: same set re-used", n48dc_stage_match(&e.st[0], &b, &set) && set == 0x5E7, "set %#llx", (unsigned long long)set);
     mk(&b, 1, 10, 0xB0, 256, 0xE0, 0xF0, 0xA0);
-    CHECK("offset-only change: new set", !n48dc_stage_match(&e.st[0], &b, &set), "miss");
+    CHECK("static offset change: new set", !n48dc_stage_match(&e.st[0], &b, &set), "miss");
     mk(&b, 1, 11, 0xB0, 0, 0xE0, 0xF0, 0xA0);
     CHECK("set-layout (dsl) change: new set", !n48dc_stage_match(&e.st[0], &b, &set), "miss");
     mk(&b, 2, 10, 0xB0, 0, 0xE0, 0xF0, 0xA0);
@@ -137,6 +137,54 @@ int main(void) {
       n48dc_psig_begin(&ps, &r->st[0], 1, 20); n48dc_psig_push(&ps, 0x500);
       CHECK("ring: touched entry 0 survived eviction", n48dc_stage_lookup_p(&r->st[0], &ps, &got, &ab) && got == 0x2000, "got=%#llx", (unsigned long long)got);
       free(r); }
+
+    // A GL draw changes one of two offsets in each stage, then repeats it.
+    n48dc_enc_init(&e);
+    n48dc_enc_layout(&e, 1);
+    unsigned allocs = 0, binds = 0;
+    for (unsigned draw = 0; draw < 1600; draw++) {
+        for (unsigned stage = 0; stage < 2; stage++) {
+            n48dc_stage *t = &e.st[stage];
+            n48dc_psig sig;
+            n48dc_psig_begin(&sig, t, 1, 10 + stage);
+            n48dc_psig_dynamic(&sig, 0xB0, 128, 256, 64, 4);
+            n48dc_psig_dynamic(&sig, 0xB1, draw / 2 * 256, 204800, 80, 4);
+            int bound = 0;
+            if (!n48dc_stage_lookup_p(t, &sig, &set, &bound)) n48dc_stage_store_p(t, &sig, ++allocs);
+            if (!bound) binds++;
+            if (sig.ndyn != 2 || sig.offsets[0] != 128 || sig.offsets[1] != draw / 2 * 256) fails++;
+        }
+    }
+    CHECK("offset changes rebind the same two sets, identical draws skip binding",
+          allocs == 2 && binds == 1600 && e.st[0].offsetRebinds == 799 && e.st[1].offsetRebinds == 799,
+          "%u allocations, %u binds", allocs, binds);
+    {
+        n48dc_psig sig;
+        n48dc_stage *t = &e.st[0];
+        int bound;
+        n48dc_psig_begin(&sig, t, 1, 10);
+        n48dc_psig_dynamic(&sig, 0xB0, 128, 256, 64, 4);
+        n48dc_psig_dynamic(&sig, 0xB2, 256, 204800, 80, 4);
+        CHECK("different dynamic buffer needs a different set", !n48dc_stage_lookup_p(t, &sig, &set, &bound), "miss");
+        n48dc_stage_store_p(t, &sig, 3);
+        n48dc_enc_reset_bound(&e);
+        n48dc_psig_begin(&sig, t, 1, 10);
+        n48dc_psig_dynamic(&sig, 0xB0, 128, 256, 64, 4);
+        n48dc_psig_dynamic(&sig, 0xB1, 176, 256, 80, 4);
+        CHECK("ring promotion binds current offsets after a pass reset", n48dc_stage_lookup_p(t, &sig, &set, &bound) &&
+              set == 1 && !bound && t->offsets[1] == 176, "set %llu", (unsigned long long)set);
+        n48dc_psig_begin(&sig, t, 1, 10);
+        n48dc_psig_dynamic(&sig, 0xB0, 2, 256, 64, 4);
+        n48dc_psig_dynamic(&sig, 0xB1, 256, 512, 80, 4);
+        CHECK("aligned copy bypasses cache and keeps following dynamic slots", sig.over && sig.ndyn == 2 &&
+              sig.offsets[0] == 0 && sig.offsets[1] == 256, "count %u", sig.ndyn);
+        n48dc_psig_begin(&sig, t, 1, 10);
+        n48dc_psig_dynamic(&sig, 0xB0, 196, 256, 64, 4);
+        CHECK("short tail cannot reuse a larger range", sig.over && !sig.offsets[0], "uncached");
+        n48dc_psig_begin(&sig, t, 1, 10);
+        n48dc_psig_dynamic(&sig, 0xB0, 1ull << 32, 1ull << 33, 64, 4);
+        CHECK("large base offsets are never truncated", sig.over && !sig.offsets[0], "uncached");
+    }
 
     // ---- 7. 8-entry compute descriptor-set LRU ring (n48cdc_ring) ----
     { n48cdc_ring cr; memset(&cr, 0, sizeof cr);

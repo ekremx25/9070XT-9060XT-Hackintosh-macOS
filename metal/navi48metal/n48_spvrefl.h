@@ -134,7 +134,7 @@ static int n48s_parse(const uint32_t *w, size_t nw, N48sMod *m, char *why, size_
                  if (!t->mem) { snprintf(why, whyn, "no memory for a struct of %u members", wc - 2); return 1; }
                  t->op = op; t->n = wc - 2; for (uint32_t k = 0; k < t->n; k++) t->mem[k] = a[1 + k]; break; }
       case 32: { N48sId *t = ID(a[0]); t->op = op; t->sc = a[1]; t->elem = a[2]; break; }
-      case 43: /* OpConstant type id value */ { N48sId *t = ID(a[1]); t->op = op; t->cval = a[2]; break; }
+      case 43: /* OpConstant type id value */ { N48sId *t = ID(a[1]); t->op = op; t->elem = a[0]; t->cval = a[2]; break; }
       case 59: /* OpVariable type id sc */ { N48sId *t = ID(a[1]); t->op = op; t->elem = a[0]; t->sc = a[2]; break; }
       }
       p += wc;
@@ -185,6 +185,7 @@ static uint32_t n48s_tsize(N48sMod *m, uint32_t t, int depth)
 typedef struct { int used; VkDescriptorType type; uint32_t count; int ms; int wr; } N48sBind;   /* wr (Metal 280): a variable of this binding is not NonWritable (the shader may write it) */   /* ms: a sampled image declared multisampled (texture2d_ms), Metal 38 */
 typedef struct {
    N48sBind bind[N48S_MAXSET][N48S_MAXBIND]; int maxset;
+   uint32_t glRange[31];  /* byte range of a dynamic GL storage descriptor, zero for static */
    uint32_t pc_size;
    VkVertexInputAttributeDescription va[32]; VkVertexInputBindingDescription vb[32]; int nva;
    int nout; int frag_depth; uint32_t outmask;   /* outmask: bit n set = the fragment stage writes output Location n (11e-2: an unwritten attachment keeps its contents, Metal semantics) */
@@ -289,6 +290,85 @@ static int n48s_reflect(N48sMod *m, int stage /* 0 v, 1 f, 2 k */, N48sRefl *r)
    return 0;
 }
 
+
+/* GLIR lowers uniform blocks to { runtime_array<float or uint> }. The block type
+ * alone gives no length. Only use a fixed range for direct constant-index scalar
+ * loads, including the translator's OpCopyObject of the element pointer. */
+static int n48s_gl_block(N48sMod *m, const N48sId *v)
+{
+   N48sId *ptr = n48s_at(m, v->elem), *block = n48s_at(m, ptr->elem);
+   if (!v->nw || ptr->op != 32 || ptr->sc != 12 || block->op != 30 || !block->block ||
+       block->n != 1 || !block->moff || block->moff[0] != 0) return 0;
+   N48sId *array = n48s_at(m, block->mem[0]), *elem = n48s_at(m, array->elem);
+   return array->op == 29 && array->stride == 4 && (elem->op == 21 || elem->op == 22) && elem->width == 32;
+}
+
+static int n48s_gl_constant(N48sMod *m, const N48sId *c)
+{
+   N48sId *type = n48s_at(m, c->elem);
+   return c->op == 43 && type->op == 21 && type->width == 32;
+}
+
+/* Called after parse + reflect on the same words. The two graphics stages share
+ * maxDescriptorSetStorageBuffersDynamic. Unrecognised uses keep a binding static. */
+static inline void n48s_gl_ranges(N48sMod *m, const uint32_t *w, size_t nw, int set, N48sRefl *r,
+                                  uint32_t *remaining, uint32_t maxRange)
+{
+   if (!*remaining || !maxRange || (set != 0 && set != 1) || r->maxset != set) return;
+   uint8_t *slot = calloc((size_t)m->bound + 1, 1);  /* binding + 1 for each tracked pointer id */
+   if (!slot) return;
+   uint32_t seen = 0, rejected = 0, bytes[31] = {0};
+   for (uint32_t id = 1; id <= m->bound; id++) {
+      N48sId *v = &m->id[id];
+      if (v->op != 59 || v->sc != 12 || v->bind < 0 || v->bind >= 31 || v->set != set) continue;
+      uint32_t bit = 1u << v->bind;
+      if ((seen & bit) || !n48s_gl_block(m, v)) rejected |= bit;
+      seen |= bit;
+      slot[id] = (uint8_t)(v->bind + 1);
+   }
+   int function = 0;
+   for (size_t p = 5; p < nw && (seen & ~rejected); ) {
+      uint32_t wc = w[p] >> 16, op = w[p] & 0xffff;
+      if (!wc || wc > nw - p) { rejected = seen; break; }
+      const uint32_t *a = w + p + 1;
+      p += wc;
+      if (op == 54) function = 1;  /* OpFunction */
+      if (!function) continue;
+      /* OpPhi can reference a pointer before its definition. */
+      if (op == 245 && wc >= 2 && n48s_at(m, a[0])->op == 32) { rejected = seen; break; }
+      for (uint32_t j = 0; j < wc - 1; j++) {
+         if (op == 12 && j == 3) continue;  /* OpExtInst instruction number is a literal */
+         uint32_t id = a[j];
+         if (id > m->bound || !slot[id]) continue;
+         uint32_t b = slot[id] - 1, bit = 1u << b;
+         int root = m->id[id].op == 59;
+         if (root && j == 2 && (op == 65 || op == 66) && wc == 6 && a[1] && a[1] <= m->bound) {
+            N48sId *member = n48s_at(m, a[3]), *index = n48s_at(m, a[4]);
+            if (!n48s_gl_constant(m, member) || member->cval || !n48s_gl_constant(m, index) || index->cval >= maxRange / 4) {
+               rejected |= bit;
+               continue;
+            }
+            uint32_t end = (index->cval + 1) * 4;
+            if (end > bytes[b]) bytes[b] = end;
+            slot[a[1]] = slot[id];
+         } else if (!root && j == 2 && op == 83 && wc == 4 && a[1] && a[1] <= m->bound) {
+            slot[a[1]] = slot[id];  /* OpCopyObject */
+         } else if (!root && j == 2 && op == 61 && wc >= 4) {
+            continue;  /* OpLoad */
+         } else {
+            rejected |= bit;  /* includes OpArrayLength, pointer arithmetic and escapes */
+         }
+      }
+   }
+   free(slot);
+   for (unsigned b = 0; b < 31 && *remaining; b++) {
+      const N48sBind *binding = &r->bind[set][b];
+      if (!bytes[b] || (rejected & (1u << b)) || binding->type != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+          binding->wr || binding->count != 1) continue;
+      r->glRange[b] = bytes[b];
+      (*remaining)--;
+   }
+}
 
 static void n48s_free(N48sMod *m)
 {

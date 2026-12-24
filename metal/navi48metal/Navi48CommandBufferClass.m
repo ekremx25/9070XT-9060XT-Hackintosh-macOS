@@ -1020,10 +1020,12 @@ void n48_tq_drain(void) {
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (!_pool) {
-            VkDescriptorPoolSize sz[8] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
+            VkDescriptorPoolSize sz[9] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
                                            { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
             VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
             if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Texture buffers for every application
+            // Pools can be recycled across command buffers, including ones created before GL initialises.
+            if (N48DO.glDynamic) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,256};
             VkDescriptorPool reuse_ = n48_dp_take();   // P1: a fence-cleared, reset pool of an earlier command buffer (VK_NULL_HANDLE when OFF)
             if (reuse_) _pool = reuse_;
             else {
@@ -1106,6 +1108,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
         if (n48_rt_special(p,st)) { w[i]=(VkWriteDescriptorSet){0}; continue; } // M72
         w[i] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = p->binding, .descriptorCount = p->count, .descriptorType = p->type };
         switch (p->type) {
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: {
             // Metal 52 BEGIN fill_table: step E. The translator's address table (binding 640..671 of the stage's own set): the device
             // addresses of the buffers bound right now, written into the command buffer's upload ring for this one set.
@@ -1156,11 +1159,20 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                     }
                     if (!done) { [self n48Fail:[NSString stringWithFormat:@"%s buffer(%u) offset %lu is not a multiple of %lu", nm, ix, (unsigned long)off, (unsigned long)align]]; return NO; }
                     if (atomic_fetch_add(&told, 1) < 6) N48LOG("Metal 155: %s buffer(%u) offset %lu is not a multiple of %lu: bound through an aligned copy of %lu bytes (%s)", nm, ix, (unsigned long)off, (unsigned long)align, (unsigned long)(blen - off), !strcmp(nm, "compute") ? "GPU copy" : "CPU bytes at encode time");
-                    bi[nbi++] = (VkDescriptorBufferInfo){ [cb_ vkBuffer], co_, VK_WHOLE_SIZE };
+                    VkDeviceSize range = p->dynamicRange ? MIN(blen - off, p->dynamicRange) : VK_WHOLE_SIZE;
+                    bi[nbi++] = (VkDescriptorBufferInfo){ [cb_ vkBuffer], co_, range };
                     continue;
                 }
                 [self n48Retain:b];
-                bi[nbi++] = (VkDescriptorBufferInfo){ [b vkBuffer], off, VK_WHOLE_SIZE };
+                VkDeviceSize range = VK_WHOLE_SIZE;
+                if (p->dynamicRange) {
+                    // A nonzero dynamic offset requires an explicit range entirely inside the buffer.
+                    NSUInteger len = [b length];
+                    if (off >= len) { [self n48Fail:@"GL buffer offset outside the buffer"]; return NO; }
+                    range = MIN(len - off, p->dynamicRange);
+                    if (n48dc_dynamic_fits(off, len, p->dynamicRange, align)) off = 0;
+                }
+                bi[nbi++] = (VkDescriptorBufferInfo){ [b vkBuffer], off, range };
             }
             break; }
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:

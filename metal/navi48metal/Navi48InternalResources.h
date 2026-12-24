@@ -73,6 +73,8 @@ N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Video memory -> the CPU copy, recorded in cmd
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (VkBuffer)vkBuffer;
+- (VkBuffer)n48GLStableBuffer;
+- (VkBuffer)n48GLStableLength:(NSUInteger *)length;
 @end
 
 // Premiere registers every decoded 4K NV12 frame (12.5 MB of its own memory) as a no-copy buffer and releases it after the frame. The
@@ -183,6 +185,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (IOSurfaceRef)n48UCSurface;   // build 16 (F3): the retained surface (also for a GPU-only texture), NULL for a buffer-backed one
 - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off;   // build 16 (P1): the range this texture covers: (IOSurface id, plane offset), or (0, host address) for a buffer-backed texture
 - (BOOL)n48IsIOS;
+- (VkImageLayout)n48GLCacheableLayout;
 - (N48Buffer *)n48HostBuf;   // The buffer a linear texture lies over (nil = none); a view answers for its root
 - (BOOL)n48IsDisp;
 - (VkBuffer)n48DispBuf;

@@ -236,6 +236,15 @@ N48_SHARED uint32_t n48pt_begin(N48CommandBuffer *cb);
 N48_SHARED void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label);
 // ---- defined in Navi48Features.m
 N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error);
+// Non-owning snapshots. A valid set and its resources belong to this command buffer.
+typedef struct {
+    const N48GLStagePlan *plan;
+    uint64_t set;
+    __unsafe_unretained N48Buffer *buffers[N48_GL_SLOTS];
+    NSUInteger limits[N48_GL_SLOTS]; // largest legal dynamic offset, or exact static offset
+    __unsafe_unretained N48Texture *texture;
+    __unsafe_unretained N48SamplerState *sampler;
+} N48GLStageSnapshot;
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
@@ -248,6 +257,13 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
     id _rtex[8]; uint32_t _slvl[8], _sslice[8], _rlvl[8], _rslice[8]; NSUInteger _sact[8];   // bundle 10: per colour attachment the resolve texture (+ level, slice), its source level / slice and the store action
     N48DSInfo _dsi; uint32_t _sref[2]; float _bias[3];   // bundle 10: the bound MTLDepthStencilState, the stencil reference values (front, back) and depth bias (constant, clamp, slope)
     BOOL _gl92Live, _gl92Draw; unsigned _gl92Raster; VkCullModeFlags _vkCull; float _gl92Width;
+    BOOL _glBindings;
+    uint64_t _glCombined;
+    N48GLStageSnapshot _glStages[2];
+    uint64_t _glStageHits, _glStageClean, _glPackedDraws, _glPackedSlots;
+    __unsafe_unretained N48Buffer *_glLastBuffer; // already retained by this command buffer
+    __unsafe_unretained N48Texture *_glSample[2]; // one hot sampled image per stage
+    VkImageLayout _glSampleLayout[2];
     unsigned _m145Raster;   // N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
     __unsafe_unretained id _devU;   // The device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
@@ -278,7 +294,7 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
 - (void)setDepthStencilState:(id)s;
 - (void)n48Barrier:(const char *)what;
 - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i;
-- (void)n48SetBuffer:(id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
 - (void)n48SetTexture:(id)t index:(NSUInteger)i frag:(BOOL)f;
 - (void)n48SetSampler:(id)s index:(NSUInteger)i frag:(BOOL)f;
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo;

@@ -11,11 +11,13 @@ N48_SHARED void n48v_capture(id linked,id preload);
 N48_SHARED void n48v_clear(void);
 N48_SHARED BOOL n48v_hidden(Class cls,SEL sel);
 N48_SHARED BOOL n48v_has(id p);
+N48_SHARED extern _Atomic unsigned n48v_any;
+static inline BOOL n48v_active(void) { return atomic_load_explicit(&n48v_any, memory_order_relaxed) != 0; }
 #else
 static char n48v_pipeline_key,n48v_encoder_key;
 // Reviewer: nonzero once ANY pipeline with a table stage or any table binding exists in this process. Until then the per-draw / per-setBuffer
 // hooks return at once: they would otherwise cost every draw of every Metal 3 application three associated-object lookups and 31 boxed dictionary probes.
-static _Atomic unsigned n48v_any;
+_Atomic unsigned n48v_any;
 static __thread void *n48v_link;
 static __thread void *n48v_preload;
 void n48v_clear(void) { if(n48v_link)CFRelease(n48v_link);if(n48v_preload)CFRelease(n48v_preload);n48v_link=NULL;n48v_preload=NULL; }

@@ -247,6 +247,13 @@ uint64_t n48_m3_buffer_address(id resource) {
     N48LOG("UNRECOGNIZED selector %s on N48Buffer", sel_getName(sel));
     [super doesNotRecognizeSelector:sel];
 }
+// Heap activation and a pending import (including its copy-on-use fallback)
+// must still run on every access. Other buffers keep one immutable handle.
+- (VkBuffer)n48GLStableBuffer { return _hpHeap || _impG ? VK_NULL_HANDLE : _vkbuf; }
+- (VkBuffer)n48GLStableLength:(NSUInteger *)length {
+    *length = _len;
+    return _hpHeap || _impG ? VK_NULL_HANDLE : _vkbuf;
+}
 - (VkBuffer)vkBuffer {
     if (_impG) {   // The background import must be done before the GPU is given this buffer
         if (dispatch_group_wait(_impG, DISPATCH_TIME_NOW) != 0) {
