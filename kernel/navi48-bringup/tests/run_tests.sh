@@ -46,6 +46,7 @@ TESTS=(
   "tests/capnotice_test.cpp|"
   "tests/fairq_test.cpp|"
   "tests/fbwake_test.cpp|"
+  "tests/console_base_test.cpp|"
   "tests/copywait_test.cpp|"
   "tests/ext_slots_test.cpp|"
   "tests/hdr2_dsc_test.cpp|DP4K"

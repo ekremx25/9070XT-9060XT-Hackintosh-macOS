@@ -183,6 +183,14 @@ constexpr bool layout_ok(uint64_t consoleOff, uint64_t consoleLen, uint64_t vram
     return true;
 }
 
+// Where the bring-up region starts above a console inside BAR0: the first whole MiB after the console AND its 64 KiB cursor, which is what layout_ok asks for.
+// 0.1.194: the cursor was only counted for a reserved 4K console. A console that ends on a whole MiB (1280x1024 = 5 MiB, 1024x768 = 3 MiB, 32 bit) then put the region on
+// the cursor, layout_ok refused and the driver did not start. Every console layout_ok accepted before gets the same start as before.
+constexpr uint64_t base_above_console(uint64_t consoleOff, uint64_t consoleLen) {
+    constexpr uint64_t mib = 1ull << 20;
+    return (consoleOff + consoleLen + kCursorBytes + mib - 1ull) & ~(mib - 1ull);
+}
+
 // ---- the BAR latch (item 5) ----------------------------------------------------------------------------------------------------------------
 // ioLen 0 = IOPCIFamily published no BAR0. cfgLen 0 = the config-space size is unknown (no readable ReBAR capability). cfgBase 0 = config space has no BAR0 address.
 struct LatchOut { bool have; uint64_t base; uint64_t len; bool conflict; };

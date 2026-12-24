@@ -95,10 +95,13 @@ older workaround.
   the picture does not come back within 30 seconds: restart with the cable where it is. `sudo nvram navi48-mainmove=2` also writes a
   diagnostic record (`/Library/Logs/RDNA4/n48-mainmove-box.txt`, it grows at every boot): for bug reports only.
 - Role swap at start-up (NVRAM `navi48-roleswap=1`): written, never run on a card; leave it unset.
+- Start-up picture of 1280 x 1024 or 1024 x 768 (up to 0.10.8; fixed in 0.10.9, kernel 0.1.194): a console that fills whole MiB put the driver's memory region on the
+  firmware's cursor, the check of that layout refused, and the driver did not start (`Navi48,ApertureCheck` = mismatch, `overlaps the console` in the log). From one
+  report (XFX RX 9070 XT, one start of six). The new start of the region is computed and tested for 795,000 console sizes; a start in that size has not been seen yet.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Up to 0.10.8 the HDMI monitor stayed dark there unless the DisplayPort
-  monitor was the reference 4K one; kernel 0.1.193 lights it (1920 x 1080, 60 Hz; not run on such a board yet, off:
+  monitor was the reference 4K one; 0.10.9 lights it (kernel 0.1.194; 1920 x 1080, 60 Hz; not run on such a board yet, off:
   `sudo nvram navi48-noforeignhdmi=1`). Reports from other boards are welcome (RDNA4 Report).
 - RX 9060 XT (Navi 44; 0.1.9 reported without problems by a tester on 13 Dec 2026, Sapphire PULSE 16 GB): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
   every app on its own GPU queue. The monitor's own refresh rates and hardware video at them are automatic since rc6t (75 Hz was

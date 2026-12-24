@@ -471,13 +471,12 @@ bool Navi48Bringup::refreshResizedConsole() {
 bool Navi48Bringup::chooseVramBase() {
 	const uint64_t effFbLen = n48dp4k::effective_console_len(bootFbOff, bootFbLen, n48dcn::dp4kLevel(),
 	                                                         amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(), bar0Size);
-	const uint64_t reserveLen = effFbLen > bootFbLen ? effFbLen + n48dp4k::kCursorBytes : bootFbLen;
 	uint64_t base;
 	if (bootFbOff != ~0ULL) {
-		// First choice: just above the console FB (1 MiB aligned). If that does
+		// First choice: just above the console FB and its cursor (1 MiB aligned). If that does
 		// not fit in the aperture (FB parked at the top), fall back to offset 0
 		// provided the whole span ends below the FB.
-		base = (bootFbOff + reserveLen + kOneMiB - 1) & ~(kOneMiB - 1);
+		base = n48rebar::base_above_console(bootFbOff, effFbLen);
 		if (base + kBringupSpan > bar0Size) {
 			if (kBringupSpan <= bootFbOff) {
 				N48LOG("vram: no room above the console FB; using vram+0 (FB starts at 0x%llx)", bootFbOff);
