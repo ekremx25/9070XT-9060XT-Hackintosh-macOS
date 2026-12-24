@@ -1,4 +1,4 @@
-// Views.swift - the window (Monitor / Fan / Performance / Undervolt / Video) and the menu bar item.
+// Views.swift - the window (Monitor / Fan / Performance / OC / Video) and the menu bar item.
 import SwiftUI
 import Charts
 
@@ -25,7 +25,7 @@ struct MenuContent: View {
         Text("Hot spot: \(m.hotspot.map { "\($0) °C" } ?? "–")")
         Text("Fan: \(m.fan.map { "\($0) rpm" } ?? "–")")
         Text("Busy boost: \(m.boostInForce.name.lowercased())")
-        if !m.tune.inForce.isStock { Text("Undervolt: \(m.tune.inForce.text)") }
+        if !m.tune.inForce.isStock { Text("OC settings: \(m.tune.inForce.text)") }
         if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))") }
         Divider()
         Button("Open window") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
@@ -41,7 +41,7 @@ struct MainView: View {
                 MonitorView().tabItem { Label("Monitor", systemImage: "thermometer.medium") }
                 FanView().tabItem { Label("Fan", systemImage: "fanblades") }
                 PerformanceView().tabItem { Label("Performance", systemImage: "speedometer") }
-                TuneView().tabItem { Label("Undervolt", systemImage: "bolt") }
+                OCView().tabItem { Label("OC", systemImage: "slider.horizontal.3") }
                 VideoView().tabItem { Label("Video", systemImage: "play.rectangle") }
             }
             .padding()
@@ -252,7 +252,7 @@ struct PerformanceView: View {
                     }
                 }.padding(6)
             }
-            Text("No overclocking: the driver never asks the card for more than its stock values. The clock floor takes effect after a restart\(m.live ? "; the busy boost, the fan curve and the undervolt at once" : ", like every other setting here").")
+            Text("No overclocking: the driver never asks the card for more than its stock values. The clock floor takes effect after a restart\(m.live ? "; the busy boost, the fan curve and the OC page at once" : ", like every other setting here").")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
         }
@@ -260,66 +260,166 @@ struct PerformanceView: View {
     }
 }
 
-// ---------------- Undervolt ----------------
-// The idea of this page is LACT's (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT). None of its code is used here.
-struct TuneView: View {
+// ---------------- OC ----------------
+// The layout and the idea of this page are those of LACT's OC page (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT);
+// it is written anew for this driver, none of LACT's code is used. Here every setting only goes DOWN from the card's stock values.
+struct OCView: View {
     @EnvironmentObject var m: Model
+    @State private var charts = false
     var body: some View {
         let t = m.tune
-        VStack(alignment: .leading, spacing: 16) {
-            if !t.known {
-                Label("This needs RDNA4 kernel driver 0.1.199 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
-            } else {
-                if t.held {
-                    Label("The undervolt is switched off for safety: the Mac did not end its last undervolted session normally (freeze, forced power-off, power cut), or the card did not take the setting. Choose a smaller value and save it again.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                } else if !t.status.isEmpty {
-                    Label("The saved setting is not in force: \(t.status).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                statistics
+                if !t.known {
+                    Label("The settings need RDNA4 kernel driver 0.1.200 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+                } else {
+                    notices(t)
+                    powerSection(t)
+                    performanceSection(t)
+                    clockSection(t)
                 }
-                HStack(spacing: 16) {
-                    Gauge(title: "In force now", value: t.inForce.short, tint: t.inForce.isStock ? .secondary : .green)
-                    Gauge(title: "Hot spot", value: m.hotspot.map { "\($0) °C" } ?? "–", tint: tempColor(m.hotspot))
-                    Gauge(title: "Fan", value: m.fan.map { "\($0) rpm" } ?? "–", tint: .blue)
-                }
-                HStack {
-                    Text("Presets:")
-                    ForEach(Tune.presets, id: \.name) { p in
-                        Button(p.name) {
-                            m.editTune = Tune(uvMv: min(p.tune.uvMv, t.maxUv), pptCut: min(p.tune.pptCut, t.maxCut))
-                            if m.live { m.saveTune(m.editTune) } else { m.message = p.note }
-                        }.help(p.note).disabled(m.busy)
-                    }
-                }
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        slider("Voltage", value: $m.editTune.uvMv, max: t.maxUv, unit: "mV")
-                        Text("Lower voltage: less heat at the same clock, often a little more speed. Too low: the picture breaks, a game closes or the Mac freezes. Every card is different; go down 10 mV at a time.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Divider()
-                        slider("Power limit", value: $m.editTune.pptCut, max: t.maxCut, unit: "%")
-                        Text("Lower power limit: a sure way to less heat and noise. It cannot make the card unstable; heavy games lose some FPS.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Text("Now: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption)
-                            Spacer()
-                            Button("Back to stock") { m.saveTune(Tune()) }.disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
-                            Button(m.live ? "Apply" : "Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction).disabled(m.busy || (m.editTune == m.tuneSaved && t.status.isEmpty))
-                        }
-                    }.padding(6)
-                }
-                Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " The driver checks it against the card's own limits and reads it back; it never raises voltage, power or clocks. If the Mac freezes with it, hold the power button: the next start uses the card's stock values by itself.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
+            }.padding(.trailing, 10)
+        }
+        .onAppear { m.statsWanted = true }
+        .onDisappear { m.statsWanted = false }
+    }
+
+    @ViewBuilder private func powerSection(_ t: TuneState) -> some View {
+        title("Power usage limit")
+        HStack(spacing: 12) {
+            Text(powerText(t, m.editTune.pptCut)).monospacedDigit().frame(width: 110, alignment: .leading)
+            if t.maxCut > 0 {
+                Slider(value: Binding(get: { Double(100 - m.editTune.pptCut) }, set: { m.editTune.pptCut = 100 - Int($0.rounded()) }), in: Double(100 - t.maxCut)...100)
+                Button("Default") { m.editTune.pptCut = 0 }.disabled(m.editTune.pptCut == 0)
+            } else { Text("not supported by this card").foregroundStyle(.secondary); Spacer() }
         }
     }
-    @ViewBuilder private func slider(_ title: String, value: Binding<Int>, max: Int, unit: String) -> some View {
+    @ViewBuilder private func performanceSection(_ t: TuneState) -> some View {
+        title("Performance")
         HStack {
-            Text(title).font(.headline).frame(width: 100, alignment: .leading)
-            if max >= 5 {
-                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }), in: 0...Double(max), step: 5)
-                Text(value.wrappedValue == 0 ? "stock" : "−\(value.wrappedValue) \(unit)").monospacedDigit().frame(width: 80, alignment: .trailing)
-            } else { Text("not supported by this card").foregroundStyle(.secondary) }
+            Text("Mode:").frame(width: 110, alignment: .leading)
+            Picker("Mode", selection: Binding(get: { Tune.presets.firstIndex { fitted($0.tune, t) == t.inForce } ?? -1 }, set: { choose($0, t) })) {
+                ForEach(Tune.presets.indices, id: \.self) { Text(Tune.presets[$0].name).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
+        }
+        Text(modeNote(t)).font(.callout).foregroundStyle(.secondary)
+        HStack {
+            Text("Busy boost:").frame(width: 110, alignment: .leading)
+            Picker("Busy boost", selection: Binding(get: { m.boostSaved }, set: { if $0 != m.boostSaved { m.saveBoost($0) } })) {
+                ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
+        }
+    }
+    @ViewBuilder private func clockSection(_ t: TuneState) -> some View {
+        title("Clockspeed and Voltage")
+        Text("Too low a voltage breaks the picture, closes a game or freezes the Mac. Every card is different: go down 10 mV at a time.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        setting("Maximum GPU Clock Offset (MHz)", cut: $m.editTune.clkCut, limit: t.maxClk, step: 25)
+        setting("GPU voltage offset (mV)", cut: $m.editTune.uvMv, limit: t.maxUv, step: 5)
+        HStack {
+            Button("Reset", role: .destructive) { m.saveTune(Tune()) }.tint(.red).disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
+            Text("In force: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Revert") { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
+            Button(m.live ? "Apply" : "Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction)
+                .disabled(m.busy || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
+        }
+        Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " Nothing here goes above the card's stock values. The memory clock is not offered: the displays need it to stand still at high refresh rates. If the Mac freezes, hold the power button: the next start uses the stock values by itself.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    // ---- statistics ----
+    @ViewBuilder private var statistics: some View {
+        let s = m.stats
+        title("Statistics")
+        HStack {
+            Text("VRAM Usage:")
+            ProgressView(value: min(s?.vramUsed ?? 0, s?.vramTotal ?? 1), total: s?.vramTotal ?? 1).tint(.green)
+            Text(vramText(s)).monospacedDigit()
+        }
+        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
+            GridRow { stat("GPU Core Clock (Average):", ghz(s?.coreMHz)); stat("GPU Core Clock (Target):", ghz(s?.targetMHz)) }
+            GridRow { stat("GPU Voltage:", s?.millivolts.map { String(format: "%.3f V", Double($0) / 1000) } ?? "–"); stat("Temperature:", temperatures(s)) }
+            GridRow { stat("GPU Memory Clock:", ghz(s?.memMHz)); stat("GPU Usage:", s?.usage.map { "\($0) %" } ?? "–") }
+            GridRow { stat("Power Usage:", wattsText(s?.watts)); stat("Throttling:", throttling(s)) }
+            GridRow { stat("Fan:", m.fan.map { "\($0) rpm" } ?? "–"); stat("Settings:", m.tune.inForce.text) }
+        }
+        if let s, !s.ok { Text("Clock, voltage and watts: \(s.status).").font(.caption).foregroundStyle(.secondary) }
+        Button { charts.toggle() } label: { Text(charts ? "Hide historical charts" : "Show historical charts").frame(maxWidth: .infinity) }
+        if charts {
+            Chart {
+                ForEach(PowerPoint.all(m.power)) { p in
+                    LineMark(x: .value("Time", p.time), y: .value("Value", p.value), series: .value("Series", p.series))
+                        .foregroundStyle(by: .value("Series", p.series))
+                }
+            }
+            .chartForegroundStyleScale(["Power (W)": Color.orange, "Hot spot (°C)": Color.red, "Core clock (MHz ÷ 10)": Color.blue])
+            .frame(height: 180)
+            Text("The last \(m.historySeconds / 60) minutes in which this page was open. Leave it open while you play and look at it afterwards.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    @ViewBuilder private func notices(_ t: TuneState) -> some View {
+        if t.held {
+            Label("The settings below are switched off for safety: the Mac did not end its last session with them normally (freeze, forced power-off, power cut), or the card did not take them. Choose smaller values and apply them again.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        } else if !t.status.isEmpty {
+            Label("The saved setting is not in force: \(t.status).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+    }
+
+    // ---- small parts ----
+    private func title(_ s: String) -> some View { Text(s).font(.title3.bold()).padding(.top, 4) }
+    @ViewBuilder private func stat(_ name: String, _ value: String) -> some View {
+        HStack { Text(name); Spacer(minLength: 8); Text(value).bold().monospacedDigit().lineLimit(1).truncationMode(.tail) }.frame(maxWidth: .infinity)
+    }
+    /// `cut` is how far BELOW stock; the page shows it as LACT does, as a negative offset.
+    @ViewBuilder private func setting(_ name: String, cut: Binding<Int>, limit: Int, step: Int) -> some View {
+        HStack(spacing: 12) {
+            Text(name).frame(width: 230, alignment: .leading)
+            if limit >= step {
+                Slider(value: Binding(get: { -Double(cut.wrappedValue) }, set: { cut.wrappedValue = min(Int((-$0 / Double(step)).rounded()) * step, limit) }), in: -Double(limit)...0)
+                OffsetBox(cut: cut, limit: limit, step: step)
+            } else { Text("not supported by this card or driver").foregroundStyle(.secondary); Spacer() }
+        }
+    }
+    private func fitted(_ p: Tune, _ t: TuneState) -> Tune { Tune(uvMv: min(p.uvMv, t.maxUv), pptCut: min(p.pptCut, t.maxCut)) }
+    private func choose(_ i: Int, _ t: TuneState) {
+        guard Tune.presets.indices.contains(i) else { return }
+        m.editTune = fitted(Tune.presets[i].tune, t)
+        if m.live { m.saveTune(m.editTune) } else { m.message = Tune.presets[i].note }
+    }
+    private func modeNote(_ t: TuneState) -> String { Tune.presets.first { fitted($0.tune, t) == t.inForce }?.note ?? "Your own values: \(t.inForce.text)." }
+    private func powerText(_ t: TuneState, _ cut: Int) -> String { t.watts > 0 ? "\(t.watts * (100 - cut) / 100)/\(t.watts) W" : cut == 0 ? "100 %" : "\(100 - cut) %" }
+    private func wattsText(_ w: Int?) -> String {
+        guard let w else { return "–" }
+        let t = m.tune
+        return t.watts > 0 ? "\(w)/\(t.watts * (100 - t.inForce.pptCut) / 100) W" : "\(w) W"
+    }
+    private func throttling(_ s: CardStats?) -> String {
+        guard let s, s.coreMHz != nil else { return "–" }
+        return s.throttling.isEmpty ? "No" : s.throttling.joined(separator: ", ")
+    }
+    private func ghz(_ mhz: Int?) -> String { mhz.map { String(format: "%.3f GHz", Double($0) / 1000) } ?? "–" }
+    private func vramText(_ s: CardStats?) -> String {
+        guard let u = s?.vramUsed, let a = s?.vramTotal else { return "–" }
+        return "\(Int(u / 1048576))/\(Int(a / 1048576)) MiB"
+    }
+    private func temperatures(_ s: CardStats?) -> String {
+        guard let e = s?.edge, let h = s?.hotspot else { return m.hotspot.map { "hot spot: \($0) °C" } ?? "–" }
+        return "edge: \(e) °C, hot spot: \(h) °C" + (s?.memory.map { ", memory: \($0) °C" } ?? "")
+    }
+}
+
+/// The number beside a slider: typed or stepped. "80" and "-80" mean the same, because nothing here goes above stock.
+struct OffsetBox: View {
+    @Binding var cut: Int
+    let limit: Int, step: Int
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("", value: Binding(get: { -cut }, set: { cut = min(abs($0), limit) }), format: .number.grouping(.never))
+                .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder).frame(width: 60)
+            Stepper("", value: Binding(get: { -cut }, set: { cut = min(max(-$0, 0), limit) }), in: -limit...0, step: step).labelsHidden()
         }
     }
 }

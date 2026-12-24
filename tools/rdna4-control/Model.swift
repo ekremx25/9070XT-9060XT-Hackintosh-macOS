@@ -35,6 +35,11 @@ final class Model: ObservableObject {
     @Published var message: String? = nil
     @Published var busy = false
     @Published var live = false              // the driver can take settings while the system runs (0.1.199)
+    // the OC page: the card is asked for a reading only while that page is open
+    @Published var stats: CardStats? = nil
+    @Published var power: [PowerSample] = []
+    var statsWanted = false
+    private var statsAt = Date.distantPast
     private var waiting: (number: Int, what: String)? = nil      // a change the driver holds until the card is free
 
     private var timer: Timer?
@@ -64,8 +69,24 @@ final class Model: ObservableObject {
             if let i = samples.firstIndex(where: { $0.time >= cut }), i > 0 { samples.removeFirst(i) }
         }
         tick += 1
+        if statsWanted { sampleStats() }
         if tick % 5 == 0 { refreshState() }
         if let w = waiting, let a = Driver.liveAnswer(), a.number > w.number { waiting = nil; refreshState(); tell(a, what: w.what) }
+    }
+
+    /// Every second reading is asked for one second before it is looked at; the driver itself reads at most once a second and not while the video engine is on.
+    private func sampleStats() {
+        if let s = Driver.cardStats(), s.reading != stats?.reading || stats == nil {
+            if s.ok {
+                stats = s; statsAt = Date()
+                if let w = s.watts {
+                    power.append(PowerSample(time: Date(), watts: w, hotspot: s.hotspot ?? hotspot ?? 0, mhz: s.coreMHz ?? 0))
+                    let cut = Date().addingTimeInterval(-Double(historySeconds))
+                    if let i = power.firstIndex(where: { $0.time >= cut }), i > 0 { power.removeFirst(i) }
+                }
+            } else if stats == nil || Date().timeIntervalSince(statsAt) > 8 { stats = s }      // a short "busy" keeps the last values on the page
+        }
+        if live, tick % 2 == 0 { _ = Driver.applyLive("stats") }
     }
 
     func refreshState() {
@@ -103,7 +124,7 @@ final class Model: ObservableObject {
         if let z = zeroSaved, z != zeroInForce { out.append("Fan stop") }
         if boostSaved != boostInForce { out.append("Busy boost") }
         // a setting the driver looked at and did not take (held, refused) does not come with one more restart
-        if tune.known, tuneSaved != tune.inForce, tune.status.isEmpty || tuneCleared { out.append("Undervolt") }
+        if tune.known, tuneSaved != tune.inForce, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
         if let g = gfxMinSaved {
             if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU clock floor") }
         } else if gfxMinInForce.contains("MHz") { out.append("GPU clock floor") }
@@ -167,9 +188,9 @@ final class Model: ObservableObject {
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     func saveTune(_ t: Tune) {
-        guard tune.known, (0...max(tune.maxUv, 0)).contains(t.uvMv), (0...max(tune.maxCut, 0)).contains(t.pptCut) else { return }
+        guard tune.known, (0...max(tune.maxUv, 0)).contains(t.uvMv), (0...max(tune.maxCut, 0)).contains(t.pptCut), (0...max(tune.maxClk, 0)).contains(t.clkCut) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage and power" : "Undervolt (\(t.text))", now: "tune")
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage, power limit and clock" : "OC settings (\(t.text))", now: "tune")
     }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {

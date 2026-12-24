@@ -49,13 +49,40 @@ enum Driver {
         return String(describing: v)
     }
 
-    // ---- settings changed while the system runs (kernel driver 0.1.199, Navi48BringupLive.inc) ----
-    /// Tells the driver WHICH saved setting to take now ("tune", "fan", "boost"). No value goes with it: the driver reads the saved one from NVRAM.
+    // ---- settings changed while the system runs (kernel driver 0.1.199, Navi48BringupLive.inc; "stats" 0.1.200) ----
+    /// Tells the driver WHICH saved setting to take now ("tune", "fan", "boost"), or "stats" for one reading of the card. No value goes with it: the driver reads the saved one from NVRAM.
     static func applyLive(_ name: String) -> Bool {
         let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Bringup"))
         guard svc != 0 else { return false }
         defer { IOObjectRelease(svc) }
         return IORegistryEntrySetCFProperty(svc, "Navi48,Apply" as CFString, name as CFString) == KERN_SUCCESS
+    }
+    static func cardStats() -> CardStats? {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Bringup"))
+        if svc != 0 {
+            defer { IOObjectRelease(svc) }
+            if let d = IORegistryEntryCreateCFProperty(svc, "Navi48,Stats" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] {
+                let s = CardStats(d)
+                if s.ok { return s }
+                guard var all = performanceStatistics() else { return s }      // RX 9060 XT: the values are there
+                all.merge(d) { _, asked in asked }
+                all["Status"] = "read"
+                return CardStats(all)
+            }
+        }
+        return performanceStatistics().map { CardStats($0) }
+    }
+    /// Only a dictionary with the full readings (RX 9060 XT): the RX 9070 XT's has the hot spot and the fan alone.
+    private static func performanceStatistics() -> [String: Any]? {
+        var it: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("Navi48Accelerator"), &it) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(it) }
+        let svc = IOIteratorNext(it)
+        guard svc != 0 else { return nil }
+        defer { IOObjectRelease(svc) }
+        guard let d = IORegistryEntryCreateCFProperty(svc, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+              d["Core Clock(MHz)"] != nil else { return nil }
+        return d
     }
     static func liveAnswer() -> LiveAnswer? { bringupProperty("Navi48,Live").flatMap { LiveAnswer($0) } }
 
@@ -191,36 +218,41 @@ enum BoostMode: Int, CaseIterable, Identifiable {
     var name: String { self == .off ? "Off" : self == .smart ? "Smart" : "Always" }
 }
 
-// ---- undervolt / lower power limit (kernel n48_tune_pure.h). The kernel checks everything again. ----
+// ---- undervolt / lower power limit / lower highest clock (kernel n48_tune_pure.h). The kernel checks everything again. ----
 struct Tune: Equatable {
     var uvMv = 0          // mV below stock
     var pptCut = 0        // % below the card's own power limit
-    var isStock: Bool { uvMv == 0 && pptCut == 0 }
-    var nvramValue: String { "\(uvMv):\(pptCut)" }
-    var text: String { isStock ? "stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "power −\(pptCut) %" : nil].compactMap { $0 }.joined(separator: ", ") }
-    var short: String { isStock ? "Stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "−\(pptCut) %" : nil].compactMap { $0 }.joined(separator: " · ") }
+    var clkCut = 0        // MHz the highest GPU clock is below stock (kernel 0.1.200)
+    var isStock: Bool { uvMv == 0 && pptCut == 0 && clkCut == 0 }
+    var nvramValue: String { clkCut == 0 ? "\(uvMv):\(pptCut)" : "\(uvMv):\(pptCut):\(clkCut)" }
+    var text: String {
+        isStock ? "stock" : [uvMv > 0 ? "−\(uvMv) mV" : nil, pptCut > 0 ? "power −\(pptCut) %" : nil, clkCut > 0 ? "clock −\(clkCut) MHz" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
 
-    init(uvMv: Int = 0, pptCut: Int = 0) { self.uvMv = uvMv; self.pptCut = pptCut }
+    init(uvMv: Int = 0, pptCut: Int = 0, clkCut: Int = 0) { self.uvMv = uvMv; self.pptCut = pptCut; self.clkCut = clkCut }
     init?(_ s: String) {
-        let p = s.split(separator: ":", omittingEmptySubsequences: false)
-        guard p.count == 2, let a = Int(p[0]), let b = Int(p[1]), (0...999).contains(a), (0...999).contains(b) else { return nil }
-        uvMv = a; pptCut = b
+        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+        guard p.count == 2 || p.count == 3, let a = p[0], let b = p[1], let c = p.count == 3 ? p[2] : 0,
+              (0...999).contains(a), (0...999).contains(b), (0...999).contains(c) else { return nil }
+        uvMv = a; pptCut = b; clkCut = c
     }
     static let presets: [(name: String, tune: Tune, note: String)] = [
-        ("Stock", Tune(), "The card's own voltage and power limit."),
-        ("Mild", Tune(uvMv: 30), "Start here: most cards should run it."),
-        ("Medium", Tune(uvMv: 50, pptCut: 5), "Cooler. Test it with your heaviest game for an hour."),
-        ("Eco", Tune(uvMv: 50, pptCut: 15), "Clearly less power and noise, a few FPS less in heavy games."),
+        ("Stock", Tune(), "The card's own voltage, power limit and clock."),
+        ("Mild", Tune(uvMv: 30), "−30 mV. Start here: most cards should run it."),
+        ("Medium", Tune(uvMv: 50, pptCut: 5), "−50 mV, power −5 %. Cooler; test it with your heaviest game for an hour."),
+        ("Eco", Tune(uvMv: 50, pptCut: 15), "−50 mV, power −15 %. Clearly less power and noise, a few FPS less in heavy games."),
     ]
 }
 
-// "Navi48,Tune": "voltage -50 mV, power -10 %; IN FORCE; limits found (voltage 0..120 mV, power 0..30 %)"
+// "Navi48,Tune": "voltage -50 mV, power -10 %, clock -100 MHz; IN FORCE; limits found (voltage 0..120 mV, power 0..30 %, clock 0..500 MHz, board 304 W)"
+// (kernel 0.1.198 and 0.1.199: without the clock and the board)
 struct TuneState: Equatable {
-    var known = false            // the kernel driver has the feature (0.1.199 or newer)
+    var known = false            // the kernel driver has the feature (0.1.198 or newer)
     var inForce = Tune()
     var status = ""              // the driver's own words when a request is not in force
     var held = false
-    var maxUv = 0, maxCut = 0
+    var maxUv = 0, maxCut = 0, maxClk = 0
+    var watts = 0                // the card's own power limit, 0 = not known
     init() {}
     init(_ line: String?) {
         guard let line, !line.isEmpty else { return }
@@ -228,12 +260,50 @@ struct TuneState: Equatable {
         let parts = line.components(separatedBy: "; ")
         guard parts.count == 3 else { status = line; return }
         func numbers(_ s: String) -> [Int] { s.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
-        if parts[1] == "IN FORCE" { let n = numbers(parts[0]); if n.count == 2 { inForce = Tune(uvMv: n[0], pptCut: n[1]) } }
+        if parts[1] == "IN FORCE" { let n = numbers(parts[0]); if n.count == 2 || n.count == 3 { inForce = Tune(uvMv: n[0], pptCut: n[1], clkCut: n.count == 3 ? n[2] : 0) } }
         else if parts[1] != "no tuning" || parts[0] == "setting malformed" { status = parts[1] == "no tuning" ? parts[0] : parts[1] }
         held = parts[1].hasPrefix("held")
-        let l = numbers(parts[2]); if l.count == 4 { maxUv = l[1]; maxCut = l[3] }
-        // The driver reads the card's limits only when a fan or undervolt setting is saved: offer its own floor, it checks the value at the next start.
+        let l = numbers(parts[2])
+        if l.count == 4 || l.count == 7 { maxUv = l[1]; maxCut = l[3] }
+        if l.count == 7 { maxClk = l[5]; watts = l[6] }
+        // The driver reads the card's limits only when a fan or tuning setting is saved: offer its own floor, it checks the value at the next start.
         if parts[2].hasPrefix("limits not read") { maxUv = 120; maxCut = 30 }
+    }
+}
+
+// ---- the card's readings for the OC page: "Navi48,Stats" (kernel 0.1.200, on request) or, on an RX 9060 XT, PerformanceStatistics (the same keys) ----
+struct CardStats: Equatable {
+    var reading = 0
+    var ok = false
+    var status = ""
+    var coreMHz: Int?, targetMHz: Int?, memMHz: Int?, millivolts: Int?, watts: Int?, usage: Int?, edge: Int?, hotspot: Int?, memory: Int?
+    var vramUsed: Double?, vramTotal: Double?       // bytes
+    var throttling: [String] = []
+    init(_ d: [String: Any]) {
+        func n(_ k: String) -> Int? { (d[k] as? NSNumber)?.intValue }
+        reading = n("Reading") ?? 0
+        status = d["Status"] as? String ?? "read"
+        ok = status == "read"
+        coreMHz = n("Core Clock(MHz)"); targetMHz = n("GFX Target Clock(MHz)"); memMHz = n("Memory Clock(MHz)"); millivolts = n("Core Voltage(mV)")
+        watts = n("Socket Power(W)") ?? n("Total Power(W)"); usage = n("GPU Activity(%)")
+        edge = n("Edge Temperature(C)"); hotspot = n("Hot Spot Temperature(C)"); memory = n("Memory Temperature(C)")
+        if let u = (d["vramUsedBytes"] as? NSNumber)?.doubleValue, let f = (d["vramFreeBytes"] as? NSNumber)?.doubleValue, u + f > 0 { vramUsed = u; vramTotal = u + f }
+        throttling = d.keys.filter { $0.hasSuffix(" Throttling(%)") && (n($0) ?? 0) > 0 }.map { String($0.dropLast(" Throttling(%)".count)) }.sorted()
+    }
+}
+struct PowerSample: Identifiable { let id = UUID(); let time: Date; let watts: Int; let hotspot: Int; let mhz: Int }
+/// One line's point of the OC page's chart.
+struct PowerPoint: Identifiable {
+    let id: String; let time: Date; let value: Double; let series: String
+    static func all(_ samples: [PowerSample]) -> [PowerPoint] {
+        var out: [PowerPoint] = []
+        for s in samples {
+            let k = s.id.uuidString
+            out.append(PowerPoint(id: k + "w", time: s.time, value: Double(s.watts), series: "Power (W)"))
+            out.append(PowerPoint(id: k + "t", time: s.time, value: Double(s.hotspot), series: "Hot spot (°C)"))
+            out.append(PowerPoint(id: k + "c", time: s.time, value: Double(s.mhz) / 10, series: "Core clock (MHz ÷ 10)"))
+        }
+        return out
     }
 }
 

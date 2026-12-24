@@ -55,7 +55,7 @@ struct Report {
 // The request against the board's own limits and this driver's floor (stock is always allowed).
 inline bool allowed(const Want &w, const n48tune::Limits &l, const n48fan::Limits &f, const uint8_t *stock) {
     if (!w.any() || !stock || !l.valid || !f.valid) return false;
-    if (w.tune && (w.request.uvMv > n48tune::maxUv(l) || w.request.pptCut > n48tune::maxCut(l))) return false;
+    if (w.tune && (w.request.uvMv > n48tune::maxUv(l) || w.request.pptCut > n48tune::maxCut(l) || w.request.clkCut > n48tune::maxClk(l))) return false;
     if (w.fan) {
         if (!f.curve()) return false;
         if (w.curve) { n48fan::Request p = w.points; p.zero = -1; if (!p.curve || n48fan::validate(p, f, stock) != n48fan::Reason::None) return false; }
@@ -77,6 +77,7 @@ inline uint32_t build(const uint8_t *cur, const uint8_t *stock, const Want &w, c
     if (w.tune) {
         if (l.volt) for (uint32_t i = 0; i < n48tune::Zones; ++i) n48tune::put16(out + n48tune::OdVolt + 2 * i, -int(w.request.uvMv));
         if (l.ppt) n48tune::put16(out + n48tune::OdPpt, -int(w.request.pptCut));
+        if (l.clk) n48tune::put16(out + n48tune::OdClk, -int(w.request.clkCut));
     }
     if (w.fan) {
         out[OdFanMode] = w.curve ? ModeManualLinear : stock[OdFanMode];
@@ -90,6 +91,7 @@ inline uint32_t build(const uint8_t *cur, const uint8_t *stock, const Want &w, c
     uint32_t mask = 0;
     if (differs(n48tune::OdVolt, 2 * n48tune::Zones)) mask |= 1u << n48tune::BitVf;
     if (differs(n48tune::OdPpt, 2)) mask |= 1u << n48tune::BitPpt;
+    if (differs(n48tune::OdClk, 2)) mask |= 1u << n48tune::BitClk;
     if (differs(OdFanMode, 1) || differs(OdTemp, 6) || differs(OdPwm, 6)) mask |= 1u << BitFanCurve;
     out[0] = uint8_t(mask); out[1] = uint8_t(mask >> 8);
     return mask;

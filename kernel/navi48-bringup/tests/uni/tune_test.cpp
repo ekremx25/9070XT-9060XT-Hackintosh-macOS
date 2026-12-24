@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 
 static int checks = 0, fails = 0;
 #define CHECK(c, what) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, what); } } while (0)
@@ -56,15 +57,25 @@ int main() {
     CHECK(text("0:0", r) == Reason::NoRequest && !r.any(), "0:0 = stock");
     CHECK(text("0:15", r) == Reason::None && r.uvMv == 0 && r.pptCut == 15, "power only");
     { const char s[] = "50:10"; CHECK(parse(s, sizeof s, r) == Reason::None && r.uvMv == 50, "trailing NUL"); }
-    for (const char *bad : {"", "50", ":", "50:", ":10", "-50:10", "50:-10", "+50:10", "50 :10", "50:10 ", "50:10:1", "0050:10", "50.5:10", "x", "50;10"})
+    for (const char *bad : {"", "50", ":", "50:", ":10", "-50:10", "50:-10", "+50:10", "50 :10", "50:10 ", "50:10:", "50:10:1:1", "50:10:0500", "50:10:-1", "50:10:x", "50:10:100 ", "::", "50::100", "0050:10", "50.5:10", "x", "50;10"})
         CHECK(text(bad, r) == Reason::Format && !r.any(), "malformed: no request");
     CHECK(parse(nullptr, 5, r) == Reason::Format, "null");
+    CHECK(text("50:10:100", r) == Reason::None && r.uvMv == 50 && r.pptCut == 10 && r.clkCut == 100, "the three-part form");
+    CHECK(text("0:0:275", r) == Reason::None && r.clkCut == 275 && !r.uvMv && text("0:0:0", r) == Reason::NoRequest && !r.any(), "clock only / all stock");
+    CHECK(text("50:10", r) == Reason::None && r.clkCut == 0, "the two-part form asks for no clock change");
+    { const char s[] = "50:10:100"; CHECK(parse(s, sizeof s, r) == Reason::None && r.clkCut == 100, "trailing NUL"); }
 
     // --- the board's own limits (the real RX 9070 XT table) ---
     const f::Limits fl = f::locateLimits(n48zero::KnownCombo, n48zero::ComboBytes);
     const Limits L = limits(fl, n48zero::KnownCombo);
     CHECK(L.valid && L.volt && L.ppt && L.voltMin == -200 && L.voltMax == 0 && L.pptMin == -30 && L.pptMax == 10, "9070 XT: -200..0 mV, -30..+10 %");
     CHECK(maxUv(L) == 120 && maxCut(L) == 30, "this driver: at most 120 mV and 30 % lower");
+    CHECK(L.clk && L.clkMin == -500 && L.clkMax == 1000 && maxClk(L) == 500, "9070 XT: the highest clock -500..+1000 MHz, here only lower");
+    { f::Limits a = fl; a.mask &= ~(1u << BitClk); CHECK(!limits(a, n48zero::KnownCombo).clk && maxClk(limits(a, n48zero::KnownCombo)) == 0, "a board without the clock feature"); }
+    CHECK(boardWatts(fl, n48zero::KnownCombo, n48zero::ComboBytes) == 304, "its power limit: 304 W");
+    CHECK(boardWatts(f::Limits{}, n48zero::KnownCombo, n48zero::ComboBytes) == 0 && boardWatts(fl, nullptr, n48zero::ComboBytes) == 0 && boardWatts(fl, n48zero::KnownCombo, fl.offset + 840) == 0, "no limits, no table, a short table: no watts");
+    { uint8_t c[n48zero::ComboBytes]; for (const auto &x : {std::pair<uint32_t, int>{CustomSkuFromLimits, 0}, {CustomSkuFromLimits, 700}, {CustomSkuFromLimits, 341}, {CustomSkuFromLimits, 150}, {CustomSkuFromLimits + 20, 0}, {CustomSkuFromLimits + 22, 300}}) {
+        std::memcpy(c, n48zero::KnownCombo, sizeof c); put16(c + fl.offset + x.first, x.second); CHECK(boardWatts(fl, c, sizeof c) == 0, "another layout: no watts, not a wrong number"); } }
     CHECK(!limits(f::Limits{}, n48zero::KnownCombo).valid && maxUv(Limits{}) == 0 && maxCut(Limits{}) == 0, "no limits: nothing allowed");
     { f::Limits a = fl; a.mask &= ~1u; CHECK(!limits(a, n48zero::KnownCombo).volt, "a board without the voltage feature"); a = fl; a.mask &= ~8u; CHECK(!limits(a, n48zero::KnownCombo).ppt, "a board without the power feature"); }
     { uint8_t c[n48zero::ComboBytes]; std::memcpy(c, n48zero::KnownCombo, sizeof c); put16(c + fl.offset + LimVolt + 6, -40);
@@ -78,7 +89,8 @@ int main() {
     CHECK(v(0, 0, L, od) == Reason::NoRequest && v(50, 10, L, od) == Reason::None && v(120, 30, L, od) == Reason::None, "inside");
     CHECK(v(121, 0, L, od) == Reason::Range && v(0, 31, L, od) == Reason::Range && v(999, 0, L, od) == Reason::Range, "outside");
     CHECK(v(50, 0, Limits{}, od) == Reason::Limits && v(50, 0, L, nullptr) == Reason::Od, "no limits / no table");
-    { uint8_t o[f::OdBytes]; std::memcpy(o, od, sizeof o); put16(o + OdVolt + 4, -10); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned voltage"); std::memcpy(o, od, sizeof o); put16(o + OdPpt, 5); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned power"); }
+    { uint8_t o[f::OdBytes]; std::memcpy(o, od, sizeof o); put16(o + OdVolt + 4, -10); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned voltage"); std::memcpy(o, od, sizeof o); put16(o + OdPpt, 5); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned power"); std::memcpy(o, od, sizeof o); put16(o + OdClk, 50); CHECK(v(50, 0, L, o) == Reason::Od, "already tuned clock"); }
+    { Request q; q.clkCut = 500; CHECK(validate(q, L, od) == Reason::None, "clock inside"); q.clkCut = 501; CHECK(validate(q, L, od) == Reason::Range, "clock outside"); Limits a = L; a.clk = false; q.clkCut = 50; CHECK(validate(q, a, od) == Reason::Unsupported, "clock not offered"); }
 
     // --- the payload: only the asked fields and their bits, never above stock ---
     for (uint32_t mv = 0; mv <= kMaxUvMv; mv += 5) for (uint32_t cut = 0; cut <= kMaxPptCut; cut += 5) {
@@ -87,7 +99,8 @@ int main() {
         bool zones = true; for (uint32_t i = 0; i < Zones; ++i) if (s16(p + OdVolt + 2 * i) != -int(mv)) zones = false;
         CHECK(rest && zones && s16(p + OdPpt) == -int(cut) && onlyLower(p) && f::u32(p) == ((mv ? 1u : 0u) | (cut ? 8u : 0u)), "payload");
     }
-    { uint8_t p[f::OdBytes]; std::memcpy(p, od, sizeof p); put16(p + OdVolt + 10, 1); CHECK(!onlyLower(p), "a raised zone is caught"); std::memcpy(p, od, sizeof p); put16(p + OdPpt, 1); CHECK(!onlyLower(p), "a raised power limit is caught"); }
+    { uint8_t p[f::OdBytes]; std::memcpy(p, od, sizeof p); put16(p + OdVolt + 10, 1); CHECK(!onlyLower(p), "a raised zone is caught"); std::memcpy(p, od, sizeof p); put16(p + OdPpt, 1); CHECK(!onlyLower(p), "a raised power limit is caught"); std::memcpy(p, od, sizeof p); put16(p + OdClk, 25); CHECK(!onlyLower(p), "a raised clock is caught"); put16(p + OdClk, -501); CHECK(!onlyLower(p), "a clock below the floor is caught"); }
+    { Request q; q.clkCut = 275; uint8_t p[f::OdBytes]; (void)f::build(f::Request{}, od, p); add(q, p); CHECK(f::u32(p) == 1u << BitClk && s16(p + OdClk) == -275 && s16(p + OdVolt) == 0 && s16(p + OdPpt) == 0, "the clock alone: its bit and its field"); }
 
     // --- the protocol: with a fan curve in the same single upload ---
     auto run = [&](Card &c, bool fan, n48zero::Report &z) {

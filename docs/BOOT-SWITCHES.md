@@ -46,7 +46,7 @@ for development: those names are not settings, and a name can go when the experi
 |---|---|---|---|---|
 | `navi48-appkeep` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
 | `navi48-apps` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/native_s1c.cpp` | installer, installer/defaults, mesa/new-files, metal/navi48metal, services/LaunchDaemons, services/navi48 |
-| `navi48-boost` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, tools/rdna4-control |
+| `navi48-boost` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/Navi48BringupLive.inc` | installer, tools/rdna4-control |
 | `navi48-d2cur` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
 | `navi48-dp2nodown` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-mainnodepth` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
@@ -116,7 +116,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-early-dal` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/kernel_capture_adapter.inc`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` (+1) | installer/defaults |
 | `navi48-early-uclk` | boot-arg |  | `kernel/navi48-bringup/src/amd/kernel_capture_adapter.inc`, `kernel/navi48-bringup/src/amd/smu_early_uclk.inc` | installer/defaults |
 | `navi48-eop-bridge` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
-| `navi48-fan-curve` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | installer, tools/rdna4-control |
+| `navi48-fan-curve` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_tune_live.inc` | installer, tools/rdna4-control |
 | `navi48-fan-zero` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | installer, tools/rdna4-control |
 | `navi48-fb2` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults, services/navi48 |
 | `navi48-fbwc` | boot-arg |  | `kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp` |  |
@@ -216,7 +216,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-surfalign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | services/navi48 |
 | `navi48-sysscale` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-test-defer` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-tune` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | tools/rdna4-control |
+| `navi48-tune` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_tune_live.inc` | tools/rdna4-control |
 | `navi48-tune-run` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | tools/rdna4-control |
 | `navi48-uqwide` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-usbquiesce` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupUsbQuiesce.inc` |  |

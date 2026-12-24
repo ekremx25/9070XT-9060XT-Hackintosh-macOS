@@ -300,7 +300,8 @@ private:
 	thread_call_t liveCall { nullptr };
 	volatile UInt32 liveWant { 0 };        // bit 0 the undervolt / power limit, bit 1 the fan curve
 	volatile UInt32 liveHeld { 0 };        // sleep, restart, stop: no attempt starts
-	uint32_t liveTries { 0 }, liveSeq { 0 };
+	uint32_t liveTries { 0 }, liveSeq { 0 }, liveReadings { 0 };
+	void liveStats();
 	void liveStart();
 	void liveStop();
 	void liveHold(bool on);

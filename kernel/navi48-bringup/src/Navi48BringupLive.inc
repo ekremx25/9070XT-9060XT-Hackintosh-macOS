@@ -5,10 +5,18 @@
 // checks it exactly as at a start, so this door cannot ask for anything an administrator has not saved, and asking twice changes nothing.
 // The answer is "Navi48,Live" = "<number> <word>: ..." (the number grows with every answer; the word: applied, waiting, refused, rejected, not now, failed).
 //
-// The card is touched only by liveTick, on its own thread call: at most four short messages under the owners of kernel_smu_tune_live.inc. While
+// "stats" (0.1.200) asks for one reading of the card for the page that shows it: "Navi48,Stats", a dictionary with the keys the RX 9060 XT has in
+// PerformanceStatistics (amd/n44_sensors.h) and "Status". It is the temperature reading of selector 35 (n48_thermal_monitor_pure.h: under the kept
+// DisplayPort owner, three messages, at most once a second, no reading while the video engine is on); nobody asks, nothing is read.
+//
+// The card's settings are touched only by liveTick, on its own thread call: at most four short messages under the owners of kernel_smu_tune_live.inc. While
 // the video engine or a display change has the mailbox it waits (2 s steps, at most ten minutes); what is saved is applied at the next start anyway.
 
-static constexpr uint32_t kLiveTune = 1u, kLiveFan = 2u, kLiveStepMs = 2000u, kLiveTries = 300u;
+#include "Navi48ThermalABI.h"
+#include "amd/n48_thermal_monitor_pure.h"
+#include "amd/n44_sensors.h"
+
+static constexpr uint32_t kLiveTune = 1u, kLiveFan = 2u, kLiveStats = 4u, kLiveStepMs = 2000u, kLiveTries = 300u;
 
 void Navi48Bringup::boostSet(uint32_t nvram, bool on, bool smart) {
 	amdgpu::idle_boost_set(on, smart);
@@ -54,11 +62,49 @@ void Navi48Bringup::liveStop() {
 	liveCall = nullptr;
 }
 
+void Navi48Bringup::liveStats() {
+	OSDictionary *d = OSDictionary::withCapacity(64);
+	if (!d) return;
+	auto number = [&](const char *key, uint64_t value, bool present, unsigned bits) {
+		if (!present) return;
+		if (OSNumber *n = OSNumber::withNumber(value, bits)) { (void)d->setObject(key, n); n->release(); }
+	};
+	const char *status = "no reading: no DisplayPort monitor holds the card's clocks";
+	if (amdgpu::smu_dp_policy_owned()) {
+		Navi48ThermalReading r;
+		status = "no reading: the card is busy (video, a display change)";
+		if (!n48dcn::thermalMonitorRead(&r) && r.rc == 0) {
+			amdgpu::SmuMetrics m;
+			static_assert(sizeof m <= sizeof r.raw, "the metrics are the first part of the copied table");
+			memcpy(&m, r.raw, sizeof m);
+			n44sensors::statistics(m, true, number);
+			status = "read";
+		} else if (r.refusal == uint32_t(n48tmon::Refusal::TooSoon)) {      // the last reading is less than a second old and stays
+			d->release();
+			return;
+		} else if (r.refusal == uint32_t(n48tmon::Refusal::Faulted)) status = "no reading: the power firmware did not answer earlier in this session";
+	}
+	n44sensors::Vram vram{};
+	vram.valid = amdgpu::n1c_vram_stats(dev, vram.used, vram.available);
+	n44sensors::memoryStatistics(vram, number);
+	number("Reading", __atomic_add_fetch(&liveReadings, 1u, __ATOMIC_RELAXED), true, 32);
+	if (OSString *s = OSString::withCString(status)) { (void)d->setObject("Status", s); s->release(); }
+	setProperty("Navi48,Stats", d);
+	d->release();
+}
+
 void Navi48Bringup::liveTick(thread_call_param_t p, thread_call_param_t) {
 	auto *self = static_cast<Navi48Bringup *>(p);
 	if (self->isInactive() || __atomic_load_n(&self->liveHeld, __ATOMIC_ACQUIRE)) return;
-	const uint32_t want = __atomic_exchange_n(&self->liveWant, 0u, __ATOMIC_ACQ_REL);
+	uint32_t want = __atomic_exchange_n(&self->liveWant, 0u, __ATOMIC_ACQ_REL);
 	if (!want) return;
+	const bool stats = (want & kLiveStats) != 0u;
+	want &= ~kLiveStats;
+	if (stats && !want) {      // a reading alone: a change that waits keeps its own clock
+		const auto phase = __atomic_load_n(&self->s3Phase, __ATOMIC_ACQUIRE);
+		if ((phase == 0 || phase == 3) && gBringup.dev == &self->dev && gBringup.reached == amdgpu::BringupStage::ComputeDispatch && !amdgpu::n1c_hung()) self->liveStats();
+		return;
+	}
 	const bool last = ++self->liveTries >= kLiveTries;
 	const n48captureboot::ReadTicket ticket(self->clockCaptureGate, &self->dev);
 	const auto phase = __atomic_load_n(&self->s3Phase, __ATOMIC_ACQUIRE);
@@ -105,9 +151,13 @@ IOReturn Navi48Bringup::setProperties(OSObject *properties) {
 		N48LOG("live settings: %s", text);
 		return kIOReturnSuccess;
 	}
-	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : 0u;
+	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : s->isEqualTo("stats") ? kLiveStats : 0u;
 	if (!bit) return kIOReturnBadArgument;
-	(void)__atomic_fetch_or(&liveWant, bit, __ATOMIC_ACQ_REL);
+	const uint32_t before = __atomic_fetch_or(&liveWant, bit, __ATOMIC_ACQ_REL);
+	if (bit == kLiveStats) {
+		if (!before) liveQueue(1);      // while a change waits for the card, its own next step comes first and no reading is taken
+		return kIOReturnSuccess;
+	}
 	__atomic_store_n(&liveTries, 0u, __ATOMIC_RELEASE);
 	liveQueue(1);
 	return kIOReturnSuccess;
