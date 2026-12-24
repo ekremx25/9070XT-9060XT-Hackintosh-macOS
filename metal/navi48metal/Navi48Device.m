@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_glblit.h"
 
 @implementation N48ArgumentEncoder
 - (instancetype)initWithDevice:(id)device text:(NSData *)text function:(NSString *)name buffer:(NSUInteger)index node:(uint32_t)node {
@@ -663,6 +664,42 @@ static __thread int n48pc217_desc;   // Set while a descriptor entry point creat
     return nil;
 }
 - (id)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)error {
+    // Only GLD's built-in textured blit, never user shaders or the reflection/archive API.
+    // One strong entry per process; a pipeline owns its device. Never compile under the lock.
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static NSArray *lastKey;
+    static N48RenderPipelineState *lastPipeline;
+    if (N48DO.glBlit && atomic_load_explicit(&n48gl_live, memory_order_relaxed) &&
+        n48gld220_caller(__builtin_return_address(0)) &&
+        [d.vertexFunction.name isEqualToString:@"texturedVertex2D"] &&
+        [d.fragmentFunction.name isEqualToString:@"texturedFragment2DFloat"]) {
+        SEL bc = NSSelectorFromString(@"bitcodeData");
+        id vf = d.vertexFunction, ff = d.fragmentFunction;
+        NSData *(*readAIR)(id, SEL) = (NSData *(*)(id, SEL))objc_msgSend;
+        NSArray *key = [vf respondsToSelector:bc] && [ff respondsToSelector:bc]
+            ? n48gl_blit_key(d, readAIR(vf, bc), readAIR(ff, bc)) : nil;
+        if (key) {
+            pthread_mutex_lock(&mu);
+            N48RenderPipelineState *p = [lastPipeline device] == self && [key isEqual:lastKey] ? lastPipeline : nil;
+            pthread_mutex_unlock(&mu);
+            if (p) {
+                if (error) *error = nil;
+                atomic_fetch_add_explicit(&N48DO.glBlitHits, 1, memory_order_relaxed);
+                return p;
+            }
+            atomic_fetch_add_explicit(&N48DO.glBlitMisses, 1, memory_order_relaxed);
+            p = [self n48NewPipeline:d error:error];
+            if (p && ![p n48Amp263Fallback]) {
+                pthread_mutex_lock(&mu);
+                __attribute__((objc_precise_lifetime)) N48RenderPipelineState *old = lastPipeline;
+                lastKey = key;
+                lastPipeline = p;
+                pthread_mutex_unlock(&mu);
+                (void)old; // Release the evicted Vulkan objects outside the mutex.
+            }
+            return p;
+        }
+    }
     N48LOG("newRenderPipelineStateWithDescriptor:error:");
     return [self n48NewPipeline:d error:error];
 }

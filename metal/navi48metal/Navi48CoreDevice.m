@@ -974,6 +974,7 @@ static void n48_drawopt_latch(void) {
     if (N48DO.on) { N48DO.rp = (n48dc_rpcache *)calloc(1, sizeof *N48DO.rp); if (!N48DO.rp) N48DO.on = NO; }
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
     N48DO.glDynamic = !n48_is_ws() && N48R.lim.maxDescriptorSetStorageBuffersDynamic && access("/private/tmp/n48m-nogldynamic", F_OK) != 0;
+    N48DO.glBlit = !n48_is_ws() && access("/private/tmp/n48m-noglblit", F_OK) != 0;
     N48DO.glBindings = !n48_is_ws() && access("/private/tmp/n48m-noglbindings", F_OK) != 0;
     N48DO.glDrawFast = N48DO.glBindings && access("/private/tmp/n48m-nogldrawfast", F_OK) != 0;
     N48DO.glRefs = N48DO.glBindings && access("/private/tmp/n48m-noglrefs", F_OK) != 0;
@@ -995,6 +996,9 @@ static void n48_drawopt_report(unsigned tick) {
                    (unsigned long long)atomic_load(&N48DO.stageHits), (unsigned long long)atomic_load(&N48DO.stageClean),
                    (unsigned long long)atomic_load(&N48DO.packedDraws), (unsigned long long)atomic_load(&N48DO.packedSlots),
                    (unsigned long long)atomic_load(&N48DO.prepScans), (unsigned long long)atomic_load(&N48DO.busyBuffers), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.glBlitMisses))
+            N48LOG("T1 GL blit: hits %llu / misses %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.glBlitHits), (unsigned long long)atomic_load(&N48DO.glBlitMisses), getprogname(), (int)getpid());
         N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
                (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
                (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());

@@ -25,6 +25,7 @@ CFLAGS=(-O1 -Wall -Wextra -Werror -Wno-missing-field-initializers -pthread -D_GN
 OBJCFLAGS=(-fobjc-arc -Wall -Wextra -Werror -I. -framework Foundation)
 
 TESTS=(
+  test-glblit.m
   test-argenc.c test-cblog.c test-cienv.c test-computehazard.c test-crc.c test-dispflip.c test-dplate.c test-down247.c test-drawcache.c
   test-dumpacl.c test-fbcache.c test-fresh250.c test-geom248.c test-geom249.c test-heapalloc.c
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
@@ -50,10 +51,11 @@ run_one() {
   local t=$1 name=${1%.*} extra=() log exe
   exe="$OUT/$name"; log="$OUT/$name.log"
   [ "$name" = test-xlate ] && extra=(-DN48X_TESTHOOKS)
+  [ "$name" = test-glblit ] && extra=(-framework Metal)
   [ "$name" = test-shadowtoken ] && extra=(-framework IOSurface -framework CoreFoundation)
   [ "$name" = test-spvrefl ] && extra=(-g -fsanitize=address,undefined -fno-sanitize-recover=undefined)   # a read outside the module must stop the test
   case "$t" in
-    *.m) clang "${OBJCFLAGS[@]}" -o "$exe" "$t" > "$log" 2>&1 ;;
+    *.m) clang "${OBJCFLAGS[@]}" ${extra[@]+"${extra[@]}"} -o "$exe" "$t" > "$log" 2>&1 ;;
     *)   cc "${CFLAGS[@]}" ${extra[@]+"${extra[@]}"} -o "$exe" "$t" > "$log" 2>&1 ;;
   esac || { printf 'BUILD FAIL  %s\n' "$t"; sed 's/^/    /' "$log" | head -20; fail=$((fail + 1)); return 0; }
   if "$exe" . >> "$log" 2>&1; then

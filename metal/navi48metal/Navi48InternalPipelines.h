@@ -187,6 +187,7 @@ N48_SHARED BOOL n48_mesh_draw_allowed(id encoder, id pipeline);
 N48_SHARED NSData *n48_spv_lookup(id fn, const char *role, NSError **err, NSString **fname, NSDictionary **meta);
 N48_SHARED VkShaderModule n48_spv_module(const void *code, size_t bytes, const char *role, NSError **err);
 @interface N48RenderPipelineState (N48Shared)   // methods of the class that other parts call
+- (id)device;
 - (const char *)n48fdFrag;
 - (BOOL)n48Amp263Fallback;
 - (void)setLabel:(NSString *)l;
