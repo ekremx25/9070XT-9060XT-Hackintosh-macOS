@@ -32,6 +32,7 @@
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
+    uintptr_t _glRecent[32]; BOOL _glRefs; // non-owning; exact hits are already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
     BOOL _headBarrier;   // An outside-of-pass full barrier has already been recorded in this CB (covers prior CBs & prior encoders)
@@ -133,6 +134,7 @@
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
 - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo;
+- (BOOL)n48RingBytes:(const void *)p length:(NSUInteger)n slot:(N48BufSlot *)slot;
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
 - (void)n48WB210Flush;

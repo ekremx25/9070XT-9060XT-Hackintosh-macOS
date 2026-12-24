@@ -218,10 +218,16 @@ BOOL n48_is_gl_client(void) {
         }
     }
     if (_pser && n48res230_on()) {   // Every resource this buffer uses is busy until its fence serial completes
+        // GLD preprocessing references thousands of ordinary buffers per commit.
+        // Use exact class identity for these; keep subclass and texture handling.
+        Class exact = _glRefs && N48DO.glPreprocess ? [N48Buffer class] : Nil;
+        uint64_t fast = 0;
         for (id o in _refs) {
-            if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
+            if (exact && object_getClass(o) == exact) { [(N48Buffer *)o n48MarkBusy230:_pser]; fast++; }
+            else if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
             else if ([o isKindOfClass:[N48Texture class]]) { [(N48Texture *)o n48MarkBusy230:_pser]; id pt = [(N48Texture *)o parentTexture]; if ([pt isKindOfClass:[N48Texture class]]) [(N48Texture *)pt n48MarkBusy230:_pser]; }
         }
+        if (fast) atomic_fetch_add_explicit(&N48DO.busyBuffers, fast, memory_order_relaxed);
     }
     [super commit];
     if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
@@ -364,6 +370,7 @@ static BOOL n48_gl_present_caller(void) {
     self = [super initWithQueue:q retainedReferences:r];
     if (!self) return nil;
     _cbid = atomic_fetch_add(&n48cb_ids, 1) + 1; n48cbl_start();
+    _glRefs = N48DO.glRefs && atomic_load_explicit(&n48gl_live, memory_order_relaxed);
     _dslot = -1; _nq = q; _rps = [NSMutableArray array]; _fbs = [NSMutableArray array]; _refs = [NSMutableArray array]; _pools = [NSMutableArray array];
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = [_nq pool],
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
@@ -554,8 +561,19 @@ static void n48b_wait_mark(N48CommandBuffer *cb) {
 // Off: /private/tmp/n48m-noretaindedupe (latched per process).
 static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&st); if (!v) { v = access("/private/tmp/n48m-noretaindedupe", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); } return v == 1; }
 - (BOOL)n48RSetAdd:(uintptr_t)k {   // YES = newly added
+    // A cache collision is only a miss. The owning array never loses entries
+    // while encoding, including when the larger table could not be allocated.
+    if (_glRefs) {
+        uintptr_t *recent = &_glRecent[((k >> 5) ^ (k >> 13)) & 31];
+        if (*recent == k) return NO;
+        *recent = k;
+    }
     if (_rn * 2 >= _rcap) {
-        uint32_t nc = _rcap ? _rcap * 2 : 256; uintptr_t *nt = calloc(nc, sizeof *nt); if (!nt) return YES;
+        // GLD records thousands of distinct VBOs and index outputs in one long
+        // pass. Skip intermediate rehashes, but keep small command buffers small.
+        uint32_t nc = _rcap ? _rcap * 2 : 256;
+        if (_glRefs && _rcap == 256) nc = 8192;
+        uintptr_t *nt = calloc(nc, sizeof *nt); if (!nt) return YES;
         for (uint32_t i = 0; i < _rcap; i++) if (_rset[i]) { uint32_t h = (uint32_t)((_rset[i] >> 4) * 2654435761u) & (nc - 1); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = _rset[i]; }
         free(_rset); _rset = nt; _rcap = nc;
     }
@@ -563,7 +581,13 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     while (_rset[h]) { if (_rset[h] == k) return NO; h = (h + 1) & (_rcap - 1); }
     _rset[h] = k; _rn++; return YES;
 }
-- (void)n48Retain:(id)o { if (o) { [self n48Ser243]; if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return; [_refs addObject:o]; n48_heap_note_reference(self, o); } }
+- (void)n48Retain:(id)o {
+    if (!o) return;
+    if (!_pser) [self n48Ser243];
+    if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return;
+    [_refs addObject:o];
+    n48_heap_note_reference(self, o);
+}
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
     if (!_encErr) _encErr = n48_err(66, why);
@@ -885,6 +909,7 @@ static BOOL n48_earlyfree_on(void) {
     if (r != VK_SUCCESS || !n48_earlyfree_on()) return;
     _ring = nil; _ringUsed = 0;
     [_refs removeAllObjects];
+    if (_glRefs) memset(_glRecent, 0, sizeof _glRecent);
     free(_rset); _rset = NULL; _rcap = 0; _rn = 0;
     // The VkCommandBuffer too: RADV keeps its 80 KiB command stream (GTT) across resets, so a kept MTLCommandBuffer still held one
     // (the harness stopped at ~4200 held buffers after the pools were fixed). Same rule as -dealloc: the queue keeps <= 256, the rest is freed.
@@ -973,6 +998,14 @@ void n48_tq_drain(void) {
 }
 // Copies bytes into the command buffer's upload ring (Shared memory, 256-byte aligned: covers every storage/uniform offset alignment).
 - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo {
+    N48BufSlot slot;
+    if (![self n48RingBytes:p length:n slot:&slot]) return NO;
+    *ob = slot.b; *oo = slot.off;
+    return YES;
+}
+// The ring and each of its predecessors are held by _refs through completion.
+// An encoder can borrow the slot directly without an intermediate strong local.
+- (BOOL)n48RingBytes:(const void *)p length:(NSUInteger)n slot:(N48BufSlot *)slot {
     NSUInteger need = ((n ? n : 1) + 255) & ~(NSUInteger)255;
     if (!_ring || _ringUsed + need > [_ring length]) {
         NSError *e = nil; NSUInteger sz = need > 262144 ? need : 262144;
@@ -981,7 +1014,7 @@ void n48_tq_drain(void) {
         _ring = nb; _ringUsed = 0; [_refs addObject:nb];
     }
     memcpy((uint8_t *)[_ring contents] + _ringUsed, p, n);
-    *ob = _ring; *oo = _ringUsed; _ringUsed += need;
+    *slot = (N48BufSlot){_ring, _ringUsed}; _ringUsed += need;
     return YES;
 }
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l {

@@ -973,6 +973,10 @@ static void n48_drawopt_latch(void) {
     N48DO.on = access(N48_DRAWOPT_FILE, F_OK) == 0 || access(N48_DRAWOPT_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-drawopt-off disables
     if (N48DO.on) { N48DO.rp = (n48dc_rpcache *)calloc(1, sizeof *N48DO.rp); if (!N48DO.rp) N48DO.on = NO; }
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
+    N48DO.glBindings = !n48_is_ws() && access("/private/tmp/n48m-noglbindings", F_OK) != 0;
+    N48DO.glRefs = N48DO.glBindings && access("/private/tmp/n48m-noglrefs", F_OK) != 0;
+    N48DO.glBorrow = N48DO.glBindings && access("/private/tmp/n48m-noglborrow", F_OK) != 0;
+    N48DO.glPreprocess = N48DO.glBindings && access("/private/tmp/n48m-noglprep", F_OK) != 0;
     N48LOG("T1 drawopt: ON (%s present at device creation; latched for the life of this process): descriptor-set reuse, pipeline-bind skip, variant cache, render-pass cache (<= %d)", N48_DRAWOPT_FILE, N48DC_RP_CAP);
 }
 static void n48_drawopt_report(unsigned tick) {
