@@ -11,7 +11,7 @@ int main() {
     for (const LightName &l : kLight) { char c[17] = {}; for (int i = 0; i < 16 && l.name[i]; i++) c[i] = l.name[i]; if (!light_app(c) || (l.prefix && !light_match(l, c))) { bad++; std::printf("light name %s does not match itself\n", l.name); } }
     // the programs seen in the drivers' logs of 23 - 24 Dec 2026
     const char *light[] = {"Microsoft Edge H", "Google Chrome He", "Claude Helper", "Spotify Helper", "launcher-Helper ", "iStat Menus help", "com.apple.Safari", "WallpaperMacinto", "Codex (Aperitif)", "System Informati"};
-    const char *heavy[] = {"Geekbench 7", "geekbench_avx2", "java", "steam_osx", "MC_Client", "Skydive", "n48enctest", "launcher", "OBS", "Resolve", "heaven_x64.macos", "RDNA3", "Operator", "Arcade"};
+    const char *heavy[] = {"Geekbench 7", "geekbench_avx2", "java", "eurotrucks2", "cs2_osx64", "MC_Client", "Skydive", "n48enctest", "launcher", "OBS", "Resolve", "heaven_x64.macos", "RDNA3", "Operator", "Arcade"};
     for (const char *n : light) if (!light_app(n)) { bad++; std::printf("%s should be light\n", n); }
     for (const char *n : heavy) if (light_app(n)) { bad++; std::printf("%s should be heavy\n", n); }
     // 0.1.196: the WindowServer poke. frames(rate, stuckUs): `rate` frames a second for 5 s, each kept waiting `stuckUs` unless poked; a look every 100 us

@@ -101,8 +101,8 @@ constexpr LightName kLight[] = {
     // messengers, music, AI chat windows
     {"Discord", true}, {"Telegram", true}, {"WhatsApp", true}, {"Slack", true}, {"Signal", false}, {"Spotify", true}, {"zoom.us", false}, {"Microsoft Teams", true},
     {"ChatGPT", true}, {"Claude", true}, {"Codex", true},
-    // this project's tools and small status programs
-    {"RDNA4", true}, {"RyzenStatus", false}, {"iStat Menus", true}, {"DisplayWidget Ce", false}, {"KeePassXC", false}, {"AmneziaWG", false}, {"NextDNS", false},
+    // this project's tools, Steam's own window (a game is a program of its own) and small status programs
+    {"RDNA4", true}, {"steam_osx", false}, {"RyzenStatus", false}, {"iStat Menus", true}, {"DisplayWidget Ce", false}, {"KeePassXC", false}, {"AmneziaWG", false}, {"NextDNS", false},
 };
 constexpr bool light_match(const LightName &l, const char *comm) {
     unsigned i = 0;
@@ -152,8 +152,8 @@ constexpr bool smart_holds() { State s {}; return note(s, ms(1000), ms(1015), kS
 static_assert(smart_holds(), "the smart hold is one second");
 static_assert(nvram_smart(3) && !nvram_smart(2) && !nvram_smart(0) && !nvram_always(3) && !nvram_once(3), "3 is the smart boost only");
 static_assert(light_app("Microsoft Edge H") && light_app("Microsoft Edge") && light_app("Google Chrome He") && light_app("Firefox GPU Help") && light_app("com.apple.WebKit") &&
-              light_app("VTDecoderXPCServ") && light_app("Steam Helper") && light_app("Discord Helper") && light_app("WallpaperAerials") && light_app("RDNA4Control"), "windows, pages, video");
-static_assert(!light_app("Geekbench 7") && !light_app("geekbench_avx2") && !light_app("java") && !light_app("Resolve") && !light_app("steam_osx") && !light_app("eurotrucks2") &&
+              light_app("VTDecoderXPCServ") && light_app("Steam Helper") && light_app("steam_osx") && light_app("Discord Helper") && light_app("WallpaperAerials") && light_app("RDNA4Control"), "windows, pages, video");
+static_assert(!light_app("Geekbench 7") && !light_app("geekbench_avx2") && !light_app("java") && !light_app("Resolve") && !light_app("steam_osx_game") && !light_app("eurotrucks2") &&
               !light_app("Archicad") && !light_app("Mapster") && !light_app("Zen Studio") && !light_app("Blender") && !light_app("") && !light_app(nullptr), "everything else is heavy");
 static_assert(nvram_once(1) && !nvram_once(2) && nvram_always(2) && !nvram_always(0) && !nvram_once(0), "the NVRAM values");
 }

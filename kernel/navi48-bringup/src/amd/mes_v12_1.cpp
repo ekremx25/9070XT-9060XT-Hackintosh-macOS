@@ -2129,10 +2129,14 @@ void idle_poke_stop()
 {
     __atomic_store_n(&gKickOn, 0u, __ATOMIC_RELEASE);      // 902: no new kick is queued past this point
     __atomic_store_n(&gPokeOn, 0u, __ATOMIC_RELEASE);
-    if (gKickCall != nullptr) thread_call_cancel_wait(gKickCall);
+    // 0.1.197: twice. thread_call_cancel_wait does not wait for a run in flight when it cancelled a queued one, and a run that was already past
+    // its check of the switch can queue one more (the tick always does; the kick since 0.1.196). After the first call nothing new is queued
+    // that would work (both switches are 0); the second one removes such a last entry or waits for the run, so nothing of the poke is left
+    // when the caller puts the card to sleep and frees the calls.
+    if (gKickCall != nullptr) { thread_call_cancel_wait(gKickCall); thread_call_cancel_wait(gKickCall); }
     __atomic_store_n(&gKickPending, 0u, __ATOMIC_RELEASE);
     if (gPokeCall != nullptr) {
-        thread_call_cancel_wait(gPokeCall);
+        thread_call_cancel_wait(gPokeCall); thread_call_cancel_wait(gPokeCall);
         MES_LOG("idle poke: stopped (%llu sent, %llu failed, %llu ticks)", (unsigned long long)gPokeSent, (unsigned long long)gPokeFailed, (unsigned long long)gPokeTicks);
     }
 }
