@@ -59,8 +59,7 @@ struct SmuZeroRpmIO:SmuBoardBootIO {
 // roadmap-4k160 886 (see amdgpu_smu.h)
 static uint32_t gZeroRpmKept;
 bool smu_zero_rpm_kept(){return __atomic_load_n(&gZeroRpmKept,__ATOMIC_ACQUIRE)!=0u;}
-bool smu_zero_rpm_policy(bool*zeroOn,uint64_t*epoch){
-    if(!zeroOn||!epoch)return false;
+static bool smu_zero_rpm_boot_policy(bool*zeroOn,uint64_t*epoch){
     *zeroOn=false;*epoch=0;
     const auto*probe=smu_zero_rpm_probe_record();
     // UNI: a generic setting in force answers first (any board; the exact-board record below is then Skipped or absent).
@@ -78,6 +77,13 @@ bool smu_zero_rpm_policy(bool*zeroOn,uint64_t*epoch){
     }
     if(!od||!n48zero::confirmedOff(*od))return false;
     *epoch=od->profile.epoch;
+    return true;
+}
+// 0.1.202: what this start uploaded, unless a live change (kernel_smu_tune_live.inc) has read back something newer.
+bool smu_zero_rpm_policy(bool*zeroOn,uint64_t*epoch){
+    if(!zeroOn||!epoch||!smu_zero_rpm_boot_policy(zeroOn,epoch))return false;
+    const int live=__atomic_load_n(&gFanLiveZero,__ATOMIC_ACQUIRE);
+    if(live>=0)*zeroOn=live==1;
     return true;
 }
 static bool smu_zero_rpm_capture_then_features(DeviceContext&dev,const SmuScpmPolicy&scpm,

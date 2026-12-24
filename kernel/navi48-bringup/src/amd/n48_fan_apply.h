@@ -36,7 +36,8 @@ inline n48zero::Reason qualifyGeneric(const n48odprobe::Report &r) {
 
 // IO needs: now, serial, owns, pause, prepare, transfer, copy, available, stage(payload), upload.
 // answerUs: how long the one upload may take (0.1.201: a table that moves the memory clock is given longer than the 100 ms of the others)
-template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Report &capture, const uint8_t *payload, uint64_t answerUs = n48zero::QueryUs) {
+template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Report &capture, const uint8_t *payload, uint64_t answerUs = n48zero::QueryUs,
+                               uint32_t compareTo = OdBytes) {
     using n48zero::State; using n48zero::Reason;
     if (r.state != State::Absent || !payload) return false;
     r.profile = capture.profile;
@@ -92,7 +93,7 @@ template<class IO> bool apply(IO &io, n48zero::Report &r, const n48odprobe::Repo
         s.copiedUs = io.now();
         for (uint32_t n = 0; n < n48odprobe::RawBytes; ++n) if (s.raw[n] != s.poison) s.changedEnd = n + 1;
         ++r.count;
-        if (s.changedEnd != OdBytes || !n48zero::tail(s.raw, OdBytes, uint8_t(s.poison)) || !inForce(r.payload, s.raw)) return fail(Reason::Readback);
+        if (s.changedEnd != OdBytes || !n48zero::tail(s.raw, OdBytes, uint8_t(s.poison)) || !inForce(r.payload, s.raw, compareTo)) return fail(Reason::Readback);
         if (!i && !io.pause(n48zero::SeparationUs, deadline)) return fail(Reason::Time);
     }
     if (!guard()) return false;

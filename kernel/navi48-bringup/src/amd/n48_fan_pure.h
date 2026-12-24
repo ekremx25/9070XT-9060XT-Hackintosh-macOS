@@ -159,10 +159,13 @@ inline bool build(const Request &r, const uint8_t *od, uint8_t *out) {
 
 // A readback after the upload is the request in force: every byte as uploaded (the mask may read back as 0 or as sent, the dynamic
 // fields may move), nothing else changed.
-inline bool inForce(const uint8_t *payload, const uint8_t *readback) {
+// 0.1.202: `upTo` = how far that is asked for: with clocks, power or voltage in the upload the firmware may keep its own values behind the settings
+// (64 on: the full-control mirror, spares), where nothing of this driver ever is.
+constexpr uint32_t SettingsBytes = 64;
+inline bool inForce(const uint8_t *payload, const uint8_t *readback, uint32_t upTo = OdBytes) {
     const uint32_t m = u32(readback);
     if (m != 0 && m != u32(payload)) return false;
-    for (uint32_t i = 4; i < OdBytes; ++i) if (!dynamicField(i) && readback[i] != payload[i]) return false;
+    for (uint32_t i = 4; i < upTo; ++i) if (!dynamicField(i) && readback[i] != payload[i]) return false;
     return true;
 }
 

@@ -130,89 +130,117 @@ struct Gauge: View {
 struct FanView: View {
     @EnvironmentObject var m: Model
     @State private var dragIndex: Int? = nil
+    @State private var editing: Bool? = nil      // "Curve" was chosen and nothing is saved yet
+    private var inForce: String {
+        let curve = m.curveInForce?.nvramValue ?? "the card's own speed"
+        let zero = m.zeroInForce == nil ? "" : m.zeroInForce == true ? ", Zero RPM on" : ", Zero RPM off"
+        return "In force now: " + curve + zero
+    }
     var body: some View {
         let problem = m.editCurve.problem(m.limits)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Presets:")
-                ForEach(FanCurve.presets, id: \.name) { p in
-                    Button(p.name) {
-                        guard let c = p.curve else { m.saveAutomaticFan(); return }
-                        m.editCurve = c
-                        if m.live { m.saveCurve() } else { m.message = p.note }
-                    }
-                    .help(p.note)
-                }
+                Text("Fan mode:")
+                Picker("Fan mode", selection: Binding(get: { ownCurve }, set: { choose($0) })) {
+                    Text("Default (card)").tag(false)
+                    Text("Curve").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(m.busy)
+                Toggle("Zero RPM", isOn: Binding(get: { m.zeroSaved ?? m.zeroInForce ?? false }, set: { m.saveZero(fansMayStop: $0) })).disabled(m.busy)
+                    .help("On: the fans stand still while the card is cool, as the factory setting does. Off: they always turn.")
                 Spacer()
-                Text("In force now: \(m.curveInForce?.nvramValue ?? "the card's own curve")").font(.caption).foregroundStyle(.secondary)
+                Text(inForce).font(.caption).foregroundStyle(.secondary)
             }
-            Chart {
-                ForEach(Array(m.editCurve.points.enumerated()), id: \.offset) { i, p in
-                    LineMark(x: .value("°C", p.temp), y: .value("%", p.pwm), series: .value("E", "yeni"))
-                        .foregroundStyle(.blue)
-                    PointMark(x: .value("°C", p.temp), y: .value("%", p.pwm))
-                        .symbolSize(dragIndex == i ? 260 : 160).foregroundStyle(.blue)
-                        .annotation(position: .top) { Text("\(p.temp)° · %\(p.pwm)").font(.caption2) }
-                }
-                if let c = m.curveInForce, c != m.editCurve {
-                    ForEach(Array(c.points.enumerated()), id: \.offset) { _, p in
-                        LineMark(x: .value("°C", p.temp), y: .value("%", p.pwm), series: .value("E", "in force"))
-                            .foregroundStyle(.gray.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    }
-                }
-                if let t = m.hotspot {
-                    RuleMark(x: .value("°C", t)).foregroundStyle(tempColor(t).opacity(0.6))
-                        .annotation(position: .bottom, alignment: .leading) { Text("now \(t) °C").font(.caption2).foregroundStyle(tempColor(t)) }
+            if ownCurve { editor(problem) } else { card }
+        }
+    }
+    /// Which mode the page shows: the one just chosen, else the one saved for the next start.
+    private var ownCurve: Bool { editing ?? (m.curveSaved != nil) }
+    private func choose(_ curve: Bool) {
+        if curve { editing = true } else { editing = nil; m.saveDefaultFan() }
+    }
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("The card's own fan profile, as it came from the factory.", systemImage: "fanblades").font(.headline)
+            Text("The card's firmware sets the fan speed by itself. With Zero RPM on, the fans stand still while the card is cool and start when it gets warm: 0 rpm on the desktop is normal then.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                Gauge(title: "Hot spot", value: m.hotspot.map { "\($0) °C" } ?? "–", tint: tempColor(m.hotspot))
+                Gauge(title: "Fan", value: m.fan.map { "\($0) rpm" } ?? "–", tint: .blue)
+            }
+            Spacer()
+        }
+    }
+    @ViewBuilder private func editor(_ problem: String?) -> some View {
+        HStack {
+            Text("Curves:")
+            ForEach(FanCurve.presets, id: \.name) { p in
+                Button(p.name) { m.editCurve = p.curve; m.message = p.note }.help(p.note)
+            }
+        }
+        Chart {
+            ForEach(Array(m.editCurve.points.enumerated()), id: \.offset) { i, p in
+                LineMark(x: .value("°C", p.temp), y: .value("%", p.pwm), series: .value("E", "yeni"))
+                    .foregroundStyle(.blue)
+                PointMark(x: .value("°C", p.temp), y: .value("%", p.pwm))
+                    .symbolSize(dragIndex == i ? 260 : 160).foregroundStyle(.blue)
+                    .annotation(position: .top) { Text("\(p.temp)° · %\(p.pwm)").font(.caption2) }
+            }
+            if let c = m.curveInForce, c != m.editCurve {
+                ForEach(Array(c.points.enumerated()), id: \.offset) { _, p in
+                    LineMark(x: .value("°C", p.temp), y: .value("%", p.pwm), series: .value("E", "in force"))
+                        .foregroundStyle(.gray.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 }
             }
-            .chartXScale(domain: m.limits.tempMin...m.limits.tempMax)
-            .chartYScale(domain: 0...100)
-            .chartXAxisLabel("Hot spot (°C)")
-            .chartYAxisLabel("Fan (%)")
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { v in
-                                guard let plot = proxy.plotFrame else { return }
-                                let origin = geo[plot].origin
-                                let loc = CGPoint(x: v.location.x - origin.x, y: v.location.y - origin.y)
-                                if dragIndex == nil {
-                                    var best: (Int, CGFloat)? = nil
-                                    for (i, p) in m.editCurve.points.enumerated() {
-                                        guard let px = proxy.position(forX: p.temp), let py = proxy.position(forY: p.pwm) else { continue }
-                                        let d = hypot(px - loc.x, py - loc.y)
-                                        if d < 30 && (best == nil || d < best!.1) { best = (i, d) }
-                                    }
-                                    dragIndex = best?.0
+            if let t = m.hotspot {
+                RuleMark(x: .value("°C", t)).foregroundStyle(tempColor(t).opacity(0.6))
+                    .annotation(position: .bottom, alignment: .leading) { Text("now \(t) °C").font(.caption2).foregroundStyle(tempColor(t)) }
+            }
+        }
+        .chartXScale(domain: m.limits.tempMin...m.limits.tempMax)
+        .chartYScale(domain: 0...100)
+        .chartXAxisLabel("Hot spot (°C)")
+        .chartYAxisLabel("Fan (%)")
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            guard let plot = proxy.plotFrame else { return }
+                            let origin = geo[plot].origin
+                            let loc = CGPoint(x: v.location.x - origin.x, y: v.location.y - origin.y)
+                            if dragIndex == nil {
+                                var best: (Int, CGFloat)? = nil
+                                for (i, p) in m.editCurve.points.enumerated() {
+                                    guard let px = proxy.position(forX: p.temp), let py = proxy.position(forY: p.pwm) else { continue }
+                                    let d = hypot(px - loc.x, py - loc.y)
+                                    if d < 30 && (best == nil || d < best!.1) { best = (i, d) }
                                 }
-                                guard let i = dragIndex, let t: Double = proxy.value(atX: loc.x), let f: Double = proxy.value(atY: loc.y) else { return }
-                                m.editCurve.points[i].temp = min(max(Int(t.rounded()), m.limits.tempMin), m.limits.tempMax)
-                                m.editCurve.points[i].pwm = min(max(Int(f.rounded()), m.limits.pwmMin), m.limits.pwmMax)
+                                dragIndex = best?.0
                             }
-                            .onEnded { _ in dragIndex = nil })
+                            guard let i = dragIndex, let t: Double = proxy.value(atX: loc.x), let f: Double = proxy.value(atY: loc.y) else { return }
+                            m.editCurve.points[i].temp = min(max(Int(t.rounded()), m.limits.tempMin), m.limits.tempMax)
+                            m.editCurve.points[i].pwm = min(max(Int(f.rounded()), m.limits.pwmMin), m.limits.pwmMax)
+                        }
+                        .onEnded { _ in dragIndex = nil })
+            }
+        }
+        .frame(minHeight: 260)
+        Text("Drag the points or set them one by one below. Blue = new curve, grey dashed = the one in force now.").font(.caption).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(0..<FanCurve.pointCount, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Point \(i + 1)").font(.caption).foregroundStyle(.secondary)
+                    Stepper("\(m.editCurve.points[i].temp) °C", value: $m.editCurve.points[i].temp, in: m.limits.tempMin...m.limits.tempMax)
+                    Stepper("%\(m.editCurve.points[i].pwm)", value: $m.editCurve.points[i].pwm, in: m.limits.pwmMin...m.limits.pwmMax)
                 }
+                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.4)))
             }
-            .frame(minHeight: 260)
-            Text("Drag the points or set them one by one below. Blue = new curve, grey dashed = the one in force now.").font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(0..<FanCurve.pointCount, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Point \(i + 1)").font(.caption).foregroundStyle(.secondary)
-                        Stepper("\(m.editCurve.points[i].temp) °C", value: $m.editCurve.points[i].temp, in: m.limits.tempMin...m.limits.tempMax)
-                        Stepper("%\(m.editCurve.points[i].pwm)", value: $m.editCurve.points[i].pwm, in: m.limits.pwmMin...m.limits.pwmMax)
-                    }
-                    .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.4)))
-                }
-            }
-            HStack {
-                if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                else { Label("The curve meets the driver's rules.", systemImage: "checkmark.circle").foregroundStyle(.green) }
-                Spacer()
-                Toggle("Fans never stop", isOn: Binding(get: { !(m.zeroSaved ?? m.zeroInForce ?? true) },
-                                                             set: { m.saveZero(fansMayStop: !$0) }))
-                Button(m.live ? "Apply" : "Save curve") { m.saveCurve() }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
-            }
+        }
+        HStack {
+            if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+            else { Label("The curve meets the driver's rules.", systemImage: "checkmark.circle").foregroundStyle(.green) }
+            Spacer()
+            Button(m.liveTune ? "Apply" : "Save curve") { m.saveCurve(); editing = nil }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
         }
     }
 }
@@ -252,7 +280,7 @@ struct PerformanceView: View {
                     }
                 }.padding(6)
             }
-            Text("No overclocking: the driver never asks the card for more than its stock values. The clock floor takes effect after a restart\(m.live ? "; the busy boost, the fan curve and the OC page at once" : ", like every other setting here").")
+            Text(m.live ? "The busy boost changes at once, the clock floor after a restart." : "Both take effect after a restart.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
         }
@@ -266,13 +294,14 @@ struct PerformanceView: View {
 struct OCView: View {
     @EnvironmentObject var m: Model
     @State private var charts = false
+    @State private var confirmBold = false
     var body: some View {
         let t = m.tune
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 statistics
                 if !t.known {
-                    Label("The settings need RDNA4 kernel driver 0.1.201 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+                    Label("The settings need RDNA4 kernel driver 0.1.202 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
                 } else {
                     notices(t)
                     powerSection(t)
@@ -320,7 +349,7 @@ struct OCView: View {
                 range: 2 * t.memStock...2 * (t.memStock + t.memRoom), step: 10)
         if t.memRoom > 0 {
             Text(t.memoryMissed ? "The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values."
-                                : "The VRAM clock changes at a restart only: the displays hold it while they run.")
+                                : "The displays hold the VRAM clock while they run; go up in small steps.")
                 .font(.callout).foregroundStyle(t.memoryMissed ? Color.orange : Color.secondary)
         }
         setting("GPU voltage offset (mV)", value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0, step: 5)
@@ -329,10 +358,14 @@ struct OCView: View {
             Text("In force: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Revert") { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
-            Button(m.live ? "Apply" : "Save") { m.saveTune(m.editTune) }.keyboardShortcut(.defaultAction)
+            Button(m.liveTune ? "Apply" : "Save") { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }.keyboardShortcut(.defaultAction)
                 .disabled(m.busy || !t.allows(m.editTune) || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
         }
-        Text((m.live ? "Applied at once, without a restart, and again at every start." : "Takes effect after a restart.") + " The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.")
+        .confirmationDialog("Save \(m.editTune.text)?", isPresented: $confirmBold) {
+            Button("Save it", role: .destructive) { m.saveTune(m.editTune) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This is a big step. The picture can break or the Mac can freeze; save your open documents first. After a freeze the next start uses the stock values.") }
+        Text((m.liveTune ? "Applied at once, without a restart, and again at every start." : "Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.") + " The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -398,6 +431,10 @@ struct OCView: View {
     private func fitted(_ p: Tune, _ t: TuneState) -> Tune {
         Tune(uvMv: min(p.uvMv, t.maxUv), pptCut: max(min(p.pptCut, t.maxCut), -t.pptUp), clkCut: max(min(p.clkCut, t.maxClk), -t.clkUp))
     }
+    /// Worth one more question: a deep undervolt in one step, or anything above stock.
+    private func isBold(_ n: Tune, _ t: TuneState) -> Bool {
+        (n.uvMv > 50 && n.uvMv > t.inForce.uvMv + 20) || n.pptCut < min(t.inForce.pptCut, 0) || n.clkCut < min(t.inForce.clkCut, 0) || n.memUp > t.inForce.memUp
+    }
     private func isMode(_ p: Tune, _ t: TuneState) -> Bool {
         var now = t.inForce
         if !p.isStock { now.memUp = 0 }
@@ -408,7 +445,7 @@ struct OCView: View {
         var next = fitted(Tune.presets[i].tune, t)
         if !next.isStock { next.memUp = m.editTune.memUp }      // a mode does not touch the VRAM clock, Stock does
         m.editTune = next
-        if m.live { m.saveTune(m.editTune) } else { m.message = Tune.presets[i].note }
+        m.saveTune(m.editTune)
     }
     private func modeNote(_ t: TuneState) -> String { Tune.presets.first { isMode($0.tune, t) }?.note ?? "Your own values: \(t.inForce.text)." }
     private func powerText(_ t: TuneState, _ cut: Int) -> String {

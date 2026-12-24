@@ -5,6 +5,12 @@
 // checks it exactly as at a start, so this door cannot ask for anything an administrator has not saved, and asking twice changes nothing.
 // The answer is "Navi48,Live" = "<number> <word>: ..." (the number grows with every answer; the word: applied, waiting, refused, rejected, not now, failed).
 //
+// 0.1.202: only the busy boost changes while the system runs. An OverDrive import can replace the firmware's clock policy (kernel_smu_704_boot.inc says
+// so of the start's own import, which is why every clock floor comes after it): with the displays at 160 / 165 Hz that policy is what holds the
+// memory and display clocks. On the owner's card (25 Dec 2026) all three imports made at 160 Hz ended in a restart within minutes, once with the 4K
+// picture coming and going, one of them a fan curve alone. "tune" and "fan" are therefore refused ("Navi48,LiveSettings" = "boost") and what is saved
+// goes out at the next start, before any floor and any high refresh rate. NVRAM navi48-livetune=1 allows them again, for measuring only.
+//
 // "stats" (0.1.200) asks for one reading of the card for the page that shows it: "Navi48,Stats", a dictionary with the keys the RX 9060 XT has in
 // PerformanceStatistics (amd/n44_sensors.h) and "Status". It is the temperature reading of selector 35 (n48_thermal_monitor_pure.h: under the kept
 // DisplayPort owner, three messages, at most once a second, no reading while the video engine is on); nobody asks, nothing is read.
@@ -35,7 +41,10 @@ void Navi48Bringup::liveSay(const char *text) {
 void Navi48Bringup::liveStart() {
 	if (liveCall) return;
 	liveCall = thread_call_allocate_with_options(liveTick, this, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
-	if (liveCall) setProperty("Navi48,Live", "0 ready: settings can be changed while the system runs");
+	liveTuneOn = ::navi48_nvram_u32("navi48-livetune") == 1u;
+	if (!liveCall) return;
+	setProperty("Navi48,Live", "0 ready: settings can be changed while the system runs");
+	setProperty("Navi48,LiveSettings", liveTuneOn ? "boost tune fan" : "boost");
 }
 
 void Navi48Bringup::liveQueue(uint32_t ms) {
@@ -79,6 +88,18 @@ void Navi48Bringup::liveStats() {
 			memcpy(&m, r.raw, sizeof m);
 			n44sensors::statistics(m, true, number);
 			status = "read";
+			{	// 0.1.202: the clocks the displays stand on, when one of them moves (the first 64 changes)
+				static const uint8_t kWatch[] = {amdgpu::SMUClk::UCLK, amdgpu::SMUClk::FCLK, amdgpu::SMUClk::DISPCLK, amdgpu::SMUClk::DPPCLK, amdgpu::SMUClk::DCFCLK};
+				static uint32_t last[sizeof kWatch], lines;
+				bool moved = false;
+				for (unsigned i = 0; i < sizeof kWatch; i++) { const uint32_t v = m.CurrClock[kWatch[i]]; if (v > last[i] + 8u || v + 8u < last[i]) moved = true; }
+				if (moved && lines < 64u) {
+					lines++;
+					for (unsigned i = 0; i < sizeof kWatch; i++) last[i] = m.CurrClock[kWatch[i]];
+					N48LOG("live stats: clocks now: memory %u, fabric %u, DISPCLK %u, DPPCLK %u, DCFCLK %u MHz (memory activity %u %%, average %u / %u MHz)", last[0], last[1], last[2], last[3], last[4],
+					       m.AverageUclkActivity, m.AverageMemclkFrequencyPreDs, m.AverageMemclkFrequencyPostDs);
+				}
+			}
 		} else if (r.refusal == uint32_t(n48tmon::Refusal::TooSoon)) {      // the last reading is less than a second old and stays
 			d->release();
 			return;
@@ -124,6 +145,8 @@ void Navi48Bringup::liveTick(thread_call_param_t p, thread_call_param_t) {
 	char line[320];
 	amdgpu::smu_tune_describe(line, sizeof line); self->setProperty("Navi48,Tune", line);
 	amdgpu::smu_fan_generic_describe(line, sizeof line); self->setProperty("Navi48,FanSettings", line);
+	{ bool zeroOn = false; uint64_t epoch = 0;
+	  if (amdgpu::smu_zero_rpm_policy(&zeroOn, &epoch)) self->setProperty("Navi48,FanPolicy", zeroOn ? "zero-rpm on (firmware default: fans stand still while cool)" : "zero-rpm off (fans always turn)"); }
 	self->liveSay(text);
 	N48LOG("live settings: %s", text);
 	if (__atomic_load_n(&self->liveWant, __ATOMIC_ACQUIRE)) self->liveQueue(10);      // asked for again meanwhile
@@ -153,6 +176,7 @@ IOReturn Navi48Bringup::setProperties(OSObject *properties) {
 	}
 	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : s->isEqualTo("stats") ? kLiveStats : 0u;
 	if (!bit) return kIOReturnBadArgument;
+	if (bit != kLiveStats && !liveTuneOn) return kIOReturnUnsupported;      // saved for the next start
 	const uint32_t before = __atomic_fetch_or(&liveWant, bit, __ATOMIC_ACQ_REL);
 	if (bit == kLiveStats) {
 		if (!before) liveQueue(1);      // while a change waits for the card, its own next step comes first and no reading is taken

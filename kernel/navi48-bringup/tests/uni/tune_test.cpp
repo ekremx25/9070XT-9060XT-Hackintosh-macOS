@@ -16,7 +16,7 @@ using namespace n48tune;
 
 struct Card {
     uint8_t combo[n48zero::ComboBytes], od[f::OdBytes], window[n48odprobe::RawBytes], last[f::OdBytes]{};
-    uint64_t clock = 1000, serial = 1; int uploads = 0; uint32_t answer = 1; bool ignore = false, touchesOther = false;
+    uint64_t clock = 1000, serial = 1; int uploads = 0; uint32_t answer = 1; bool ignore = false, touchesOther = false, movesMirror = false;
     Card() { std::memcpy(combo, n48zero::KnownCombo, sizeof combo); std::memcpy(od, n48zero::KnownOd, sizeof od); }
 };
 struct IO {
@@ -44,6 +44,7 @@ struct IO {
         if (m & (1u << f::BitFanCurve)) { c.od[f::OdFanMode] = pending[f::OdFanMode]; std::memcpy(c.od + f::OdPwm, pending + f::OdPwm, 12); }
         if (m & (1u << f::BitZeroFan)) c.od[f::OdZero] = pending[f::OdZero];
         c.od[84] = 0x10;                                  // GfxclkFmaxVmax moves by itself (dynamicField)
+        if (c.movesMirror) c.od[72] ^= 4;                // GfxclkFullCtrlMode follows the highest clock
         if (c.touchesOther) c.od[16] ^= 1;                // the firmware changed a field nobody asked for
         return true;
     }
@@ -113,14 +114,15 @@ int main() {
     auto run = [&](Card &c, bool fan, n48zero::Report &z) {
         auto cap = capture(c); f::Request fr; if (fan) { const char s[] = "56:30,66:37,76:46,84:62,90:85"; (void)f::parseCurve(s, sizeof s - 1, fr); }
         uint8_t p[f::OdBytes]; (void)f::build(fr, cap.samples[2].raw, p); Request q; q.uvMv = 50; q.pptCut = 10; add(q, p);
-        IO io{c}; return f::apply(io, z, cap, p);
+        IO io{c}; return f::apply(io, z, cap, p, n48zero::QueryUs, f::SettingsBytes);
     };
     { Card c; n48zero::Report z; CHECK(run(c, true, z) && f::confirmed(z) && c.uploads == 1 && s16(c.od + OdVolt + 10) == -50 && s16(c.od + OdPpt) == -10 && c.od[f::OdFanMode] == 1 && c.od[f::OdPwm + 4] == 85,
         "undervolt + power + fan curve: one upload, read back twice"); CHECK(f::u32(c.last) == ((1u << BitVf) | (1u << BitPpt) | (1u << f::BitFanCurve)), "its mask"); }
     { Card c; n48zero::Report z; CHECK(run(c, false, z) && f::confirmed(z) && c.uploads == 1 && c.od[f::OdFanMode] == n48zero::KnownOd[f::OdFanMode], "without a fan request the fan stays the firmware's"); }
     { Card c; c.answer = 0xfe; n48zero::Report z; CHECK(run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "refused by the firmware: not in force, not repeated"); }
     { Card c; c.ignore = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z) && c.uploads == 1, "accepted but not in the readback: a fault, not in force"); }
-    { Card c; c.touchesOther = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z), "another field moved: a fault, not in force"); }
+    { Card c; c.touchesOther = true; n48zero::Report z; CHECK(!run(c, false, z) && !f::confirmed(z), "another setting moved: a fault, not in force"); }
+    { Card c; c.movesMirror = true; n48zero::Report z; CHECK(run(c, true, z) && f::confirmed(z), "a value the firmware derives itself moved: in force"); }
 
     // --- the clock the displays are held on (smu_dp_model_limits.h) ---
     { using namespace n48thermalmodel;

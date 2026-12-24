@@ -1,12 +1,19 @@
 // 0.1.199: the undervolt / power limit and the fan curve changed WHILE the system runs, as Linux does it (smu_v14_0_2_od_edit_dpm_table,
-// PP_OD_COMMIT_DPM_TABLE: one upload whose FeatureCtrlMask names only the settings of this one operation). Pure: no kernel, no IO; host test
+// PP_OD_COMMIT_DPM_TABLE). Pure: no kernel, no IO; host test
 // tests/uni/tune_live_test.cpp. The kernel's IO and owners are kernel_smu_tune_live.inc.
 //
-// One change is at most four short messages, each sent once, never repeated:
+// 0.1.202: what FeatureCtrlMask means to this firmware (0x685000, seen on an RX 9070 XT on 25 Dec 2026): an import takes the features the mask names
+// and puts every feature it does NOT name back to stock. A fan curve sent alone (mask 0x10) read back exactly as sent, with Zero RPM on again. So a
+// mask names every feature whose value is not the stock one, changed or not, and the ones that go back to stock.
+// That also rules out any change here while the memory clock is raised: naming it or not naming it would both make the firmware look at the memory
+// clock again, which it cannot switch while the displays run (n48_tune_pure.h).
+//
+// One change is a few short messages, each sent once, never repeated:
 //   1  export the OverDrive table   (what is in force NOW: the firmware's own answer, not this driver's memory of it)
 //   2  import it again with only the asked fields changed
-//   3  export it once more: every byte must be as sent
+//   3  export it once more: every setting must be as sent
 //  (4  after a "no" from the firmware: one harmless query, so that the mailbox's answer register reads OK again for the next user)
+//  (4, 5  when 3 shows something else: the table of step 1 goes back in and is read, so that nothing half-applied stays)
 // A step that cannot start sends nothing and changes nothing. Only an unanswered message is a fault.
 #pragma once
 #include "n48_tune_pure.h"
@@ -20,6 +27,7 @@ struct Want {
     bool tune = false; n48tune::Request request;       // request.any() == false: back to stock
     bool fan = false; bool curve = false;              // fan && !curve: the card's own automatic curve again
     n48fan::Request points;                            // points.curve when curve
+    int zero = -1;                                     // with fan: Zero RPM 0 off, 1 on, -1 as it is
     bool any() const { return tune || fan; }
 };
 
@@ -33,7 +41,7 @@ enum class Outcome : uint32_t {
     Unconfirmed,    // the firmware took it, the read-back does not show it
     Fault           // a message was not answered: the mailbox is not used again in this session
 };
-enum class Why : uint32_t { None, NoCapture, Request, Owner, Window, Export, Layout, Table, Higher, Stage, Import, Readback, Marker };
+enum class Why : uint32_t { None, NoCapture, Request, Owner, Window, Export, Layout, Table, Higher, Stage, Import, Readback, Marker, Memory };
 inline const char *whyName(Why w) {
     switch (w) {
     case Why::None: return "ok"; case Why::NoCapture: return "the card's limits were not read at this start"; case Why::Request: return "the setting is not valid";
@@ -42,13 +50,15 @@ inline const char *whyName(Why w) {
     case Why::Table: return "the table in force is not one this driver knows"; case Why::Higher: return "the result would be outside the limits";
     case Why::Stage: return "the new table did not reach the card's memory"; case Why::Import: return "the firmware said no";
     case Why::Readback: return "the read-back does not show the new values"; case Why::Marker: return "the safety marker could not be written";
+    case Why::Memory: return "with a raised VRAM clock the settings change at a restart";
     }
     return "?";
 }
 struct Reply { bool sent = false; uint32_t response = 0; };     // response 0 = no answer, 1 = OK, anything else = a "no"
 struct Report {
     Outcome outcome = Outcome::None; Why why = Why::None;
-    uint32_t messages = 0, response = 0, mask = 0, uploads = 0;
+    uint32_t messages = 0, response = 0, mask = 0, uploads = 0, moved = 0;      // moved: bytes outside the settings that the firmware changed itself
+    bool restored = false;                                                      // Unconfirmed: the table of before is in force again (read back)
     uint8_t before[n48fan::OdBytes]{}, payload[n48fan::OdBytes]{}, after[n48fan::OdBytes]{};
 };
 
@@ -60,6 +70,7 @@ inline bool allowed(const Want &w, const n48tune::Limits &l, const n48fan::Limit
     if (w.fan) {
         if (!f.curve()) return false;
         if (w.curve) { n48fan::Request p = w.points; p.zero = -1; if (!p.curve || n48fan::validate(p, f, stock) != n48fan::Reason::None) return false; }
+        if (w.zero > 1 || w.zero < -1 || (w.zero >= 0 && !f.zero())) return false;
     }
     return true;
 }
@@ -71,7 +82,21 @@ inline bool known(const uint8_t *raw) {
     return n48fan::plausibleOd(t) && n48tune::bounded(t);
 }
 
-// cur + the asked fields; the mask names only what differs. Returns the mask (0 = nothing to do).
+// The settings a mask can name, each with its bytes.
+struct Group { uint32_t bit, at, bytes; };
+constexpr Group kGroups[] = {
+    {n48tune::BitVf, n48tune::OdVolt, 2 * n48tune::Zones}, {n48tune::BitPpt, n48tune::OdPpt, 2}, {n48tune::BitClk, n48tune::OdClk, 2}, {n48tune::BitMem, n48tune::OdMemMax - 2, 4},
+    {n48fan::BitFanCurve, n48fan::OdFanMode, 1}, {n48fan::BitFanCurve, n48fan::OdTemp, 6}, {n48fan::BitFanCurve, n48fan::OdPwm, 6}, {n48fan::BitZeroFan, n48fan::OdZero, 1},
+};
+inline uint32_t differing(const uint8_t *a, const uint8_t *b) {
+    uint32_t mask = 0;
+    for (const Group &g : kGroups) for (uint32_t i = g.at; i < g.at + g.bytes; ++i) if (a[i] != b[i]) mask |= 1u << g.bit;
+    return mask;
+}
+inline void putMask(uint8_t *out, uint32_t mask) { for (uint32_t i = 0; i < 4; ++i) out[i] = uint8_t(mask >> (8 * i)); }
+inline bool memoryRaised(const uint8_t *cur, const uint8_t *stock) { return (differing(cur, stock) >> n48tune::BitMem) & 1u; }
+
+// cur + the asked fields. Returns what differs from cur (0 = nothing to do); the mask in `out` names that and everything that is not stock.
 inline uint32_t build(const uint8_t *cur, const uint8_t *stock, const Want &w, const n48tune::Limits &l, uint8_t *out) {
     using namespace n48fan;
     for (uint32_t i = 0; i < OdBytes; ++i) out[i] = i < 4 ? uint8_t(0) : cur[i];
@@ -87,15 +112,20 @@ inline uint32_t build(const uint8_t *cur, const uint8_t *stock, const Want &w, c
             out[OdTemp + k] = w.curve ? w.points.temp[k] : stock[OdTemp + k];
             out[OdPwm + k] = w.curve ? w.points.pwm[k] : stock[OdPwm + k];
         }
+        if (w.zero >= 0) out[OdZero] = uint8_t(w.zero);
     }
-    auto differs = [&](uint32_t from, uint32_t bytes) { for (uint32_t i = from; i < from + bytes; ++i) if (out[i] != cur[i]) return true; return false; };
-    uint32_t mask = 0;
-    if (differs(n48tune::OdVolt, 2 * n48tune::Zones)) mask |= 1u << n48tune::BitVf;
-    if (differs(n48tune::OdPpt, 2)) mask |= 1u << n48tune::BitPpt;
-    if (differs(n48tune::OdClk, 2)) mask |= 1u << n48tune::BitClk;
-    if (differs(OdFanMode, 1) || differs(OdTemp, 6) || differs(OdPwm, 6)) mask |= 1u << BitFanCurve;
-    out[0] = uint8_t(mask); out[1] = uint8_t(mask >> 8);
-    return mask;
+    const uint32_t changed = differing(out, cur);
+    putMask(out, changed | differing(out, stock));
+    return changed;
+}
+// The read-back: every byte of the settings area as sent. Behind it (64 on: the full-control mirror, spares) the firmware may keep its own values;
+// what moved there is counted and logged, never sent.
+constexpr uint32_t SettingsEnd = 64;
+inline bool shows(const uint8_t *sent, const uint8_t *read, uint32_t &moved) {
+    moved = 0;
+    for (uint32_t i = 4; i < SettingsEnd; ++i) if (sent[i] != read[i]) return false;
+    for (uint32_t i = SettingsEnd; i < n48fan::OdBytes; ++i) if (!n48fan::dynamicField(i) && sent[i] != read[i]) ++moved;
+    return known(read);
 }
 
 // IO needs: owns(), poison(byte), exportTable(Reply&), copy(dst, bytes), stage(payload), importTable(Reply&), settle(Reply&).
@@ -127,8 +157,10 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
     const Outcome first = read(0xa5, r.before);
     if (first != Outcome::None) return end(first, r.why);
     if (!known(r.before)) return end(Outcome::Refused, Why::Table);
-    r.mask = build(r.before, stock, w, l, r.payload);
-    if (!r.mask) { for (uint32_t i = 0; i < n48fan::OdBytes; ++i) r.after[i] = r.before[i]; return end(Outcome::Same, Why::None); }
+    if (memoryRaised(r.before, stock)) return end(Outcome::Refused, Why::Memory);
+    const uint32_t changed = build(r.before, stock, w, l, r.payload);
+    r.mask = n48fan::u32(r.payload);
+    if (!changed) { for (uint32_t i = 0; i < n48fan::OdBytes; ++i) r.after[i] = r.before[i]; return end(Outcome::Same, Why::None); }
     if (!n48tune::bounded(r.payload)) return end(Outcome::Refused, Why::Higher);
     if (!io.stage(r.payload)) return end(Outcome::Refused, Why::Stage);
     Reply a; io.importTable(a);
@@ -142,11 +174,32 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
     }
     const Outcome second = read(0x5a, r.after);
     if (second == Outcome::Fault) return end(second, r.why);
-    if (second != Outcome::None || !n48fan::inForce(r.payload, r.after)) return end(Outcome::Unconfirmed, Why::Readback);
-    end(Outcome::Applied, Why::None);
+    if (second == Outcome::None && shows(r.payload, r.after, r.moved)) return end(Outcome::Applied, Why::None);
+    if (second != Outcome::None) return end(Outcome::Unconfirmed, Why::Readback);
+    // The firmware answered every message and shows something else: the table of before goes back in, once, and is read.
+    uint8_t back[n48fan::OdBytes], now[n48fan::OdBytes];
+    for (uint32_t i = 0; i < n48fan::OdBytes; ++i) back[i] = r.before[i];
+    putMask(back, differing(back, stock) | differing(back, r.after) | changed);
+    if (!io.stage(back)) return end(Outcome::Unconfirmed, Why::Readback);
+    Reply b; io.importTable(b);
+    if (!b.sent) return end(Outcome::Unconfirmed, Why::Readback);
+    ++r.messages; ++r.uploads;
+    if (!b.response) return end(Outcome::Fault, Why::Import);
+    if (b.response != 1) {
+        Reply q; io.settle(q);
+        if (q.sent) { ++r.messages; if (q.response != 1) return end(Outcome::Fault, Why::Import); }
+        return end(Outcome::Unconfirmed, Why::Readback);
+    }
+    const Outcome third = read(0xa5, now);
+    if (third == Outcome::Fault) return end(third, r.why);
+    uint32_t moved = 0;
+    r.restored = third == Outcome::None && shows(back, now, moved);
+    end(Outcome::Unconfirmed, Why::Readback);
 }
 // Was the tuning of the card changed or possibly changed by this run?
 inline bool touched(const Report &r) { return r.uploads != 0 && r.outcome != Outcome::Rejected; }
+// Is the tuning that was in force before still (or again) the one in force?
+inline bool kept(const Report &r) { return r.outcome == Outcome::Busy || r.outcome == Outcome::Refused || r.outcome == Outcome::Rejected || (r.outcome == Outcome::Unconfirmed && r.restored); }
 // What the run marker (n48_tune_pure.h) must say afterwards; '\0' = leave it. `tuned` = a voltage / power reduction is asked for,
 // `before` = one was in force before this change.
 inline char markAfter(const Report &r, bool tune, bool tuned, bool before) {

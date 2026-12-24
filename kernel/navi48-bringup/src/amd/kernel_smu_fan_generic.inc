@@ -32,6 +32,7 @@ static void smu_tune_words(const n48tune::Request &r, char *out, size_t cap) {  
 }
 static n48tune::Start gTuneStart = n48tune::Start::None;
 static bool gTuneLatched, gTuneInForce;
+static int gFanLiveZero = -1;      // 0.1.202: Zero RPM as the last live read-back shows it (0 / 1), -1 = no live change in this SMU lifetime
 static bool gFanLiveInForce;      // 0.1.199: the curve in gFanRequest was put in force by a live change of this SMU lifetime (kernel_smu_tune_live.inc)
 static uint32_t gTuneReason = uint32_t(n48tune::Reason::NoRequest);
 static void smu_tune_hold(n48tune::Reason why) {
@@ -150,7 +151,12 @@ static bool smu_fan_generic_apply(DeviceContext &dev, uint64_t epoch) {
     const auto start = probe_now_us();
     if (start > UINT64_MAX - n48zero::BudgetUs || !smu_704_current(dev)) return false;
     SmuFanGenericIO io(dev, epoch, gDriverTableBootAddress.offset, start + n48zero::BudgetUs);
-    const bool ok = n48fan::apply(io, gFanGeneric, gZeroRpmProbe, gFanPayload, tune && gTuneRequest.memUp ? uint64_t(500000) : n48zero::QueryUs);
+    const bool ok = n48fan::apply(io, gFanGeneric, gZeroRpmProbe, gFanPayload, tune && gTuneRequest.memUp ? uint64_t(500000) : n48zero::QueryUs,
+                                  tune ? n48fan::SettingsBytes : n48fan::OdBytes);
+    for (uint32_t i = 4, n = 0; gFanGeneric.count && i < n48fan::OdBytes && n < 12; ++i) {      // what the firmware shows differently, whether that is a fault or not
+        const uint8_t shown = gFanGeneric.readbacks[gFanGeneric.count - 1].raw[i];
+        if (!n48fan::dynamicField(i) && shown != gFanPayload[i]) { ++n; SMU_LOG("fan generic: byte %u: sent %#x, reads %#x", i, gFanPayload[i], shown); }
+    }
     if (tune) {
         gTuneInForce = ok && n48fan::confirmed(gFanGeneric);
         if (gTuneInForce && gTuneRequest.memUp) n48thermalmodel::uclkRaise(n48fan::u16(gFanPayload + n48tune::OdMemMax));      // the level table and the floor come after this

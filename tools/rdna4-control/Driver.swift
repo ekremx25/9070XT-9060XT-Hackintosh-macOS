@@ -321,7 +321,7 @@ struct CardStats: Equatable {
         reading = n("Reading") ?? 0
         status = d["Status"] as? String ?? "read"
         ok = status == "read"
-        coreMHz = n("Core Clock(MHz)"); targetMHz = n("GFX Target Clock(MHz)"); memMHz = n("Memory Clock(MHz)"); millivolts = n("Core Voltage(mV)")
+        coreMHz = n("Core Clock(MHz)"); targetMHz = n("GFX Target Clock(MHz)"); memMHz = n("UCLK(MHz)").map { 2 * $0 } ?? n("Memory Clock(MHz)"); millivolts = n("Core Voltage(mV)")
         watts = n("Socket Power(W)") ?? n("Total Power(W)"); usage = n("GPU Activity(%)")
         edge = n("Edge Temperature(C)"); hotspot = n("Hot Spot Temperature(C)"); memory = n("Memory Temperature(C)")
         if let u = (d["vramUsedBytes"] as? NSNumber)?.doubleValue, let f = (d["vramFreeBytes"] as? NSNumber)?.doubleValue, u + f > 0 { vramUsed = u; vramTotal = u + f }
@@ -405,10 +405,9 @@ struct FanCurve: Equatable {
         return Double(l.pwm)
     }
 
-    static let presets: [(name: String, curve: FanCurve?, note: String)] = [
-        ("Quiet", FanCurve("56:30,66:37,76:46,82:54,86:60"), "Old quiet curve: fan at most 60 % (~2400 rpm). Can go above 90 °C in games."),
-        ("Balanced", FanCurve("56:30,66:37,76:46,84:62,90:85"), "Quiet on the desktop, the fan speeds up above 84 °C. Recommended."),
-        ("Cool", FanCurve("40:35,55:50,65:65,75:80,85:100"), "The card stays cool, more fan noise."),
-        ("Automatic", nil, "The card's own curve (the driver loads no curve)."),
+    static let presets: [(name: String, curve: FanCurve, note: String)] = [
+        ("Quiet", FanCurve("56:30,66:37,76:46,82:54,86:60")!, "Old quiet curve: fan at most 60 % (~2400 rpm). Can go above 90 °C in games."),
+        ("Balanced", FanCurve("56:30,66:37,76:46,84:62,90:85")!, "Quiet on the desktop, the fan speeds up above 84 °C. Recommended."),
+        ("Cool", FanCurve("40:35,55:50,65:65,75:80,85:100")!, "The card stays cool, more fan noise."),
     ]
 }

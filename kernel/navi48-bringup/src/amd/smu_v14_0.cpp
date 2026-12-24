@@ -1214,7 +1214,7 @@ void smu_resume_rearm()
     // on the 16 KiB kernel stack (panic in this function's stack probe, one second after the wake).
     s3_pristine(gZeroRpmProbe); gZeroRpmProbePublished = 0; gZeroRpmKept = 0;
     s3_pristine(gZeroRpmOverride); gZeroRpmOverridePublished = 0;
-    s3_pristine(gFanGeneric); gFanGenericPublished = 0; gFanLiveInForce = false;
+    s3_pristine(gFanGeneric); gFanGenericPublished = 0; gFanLiveInForce = false; gFanLiveZero = -1;
     n48thermalmodel::uclkStock();
     s3_pristine(gBoardBootReport); gBoardBootPublished = 0; s3_pristine(gBoardBootSeries); gBoardBootSeriesPublished = 0;
     s3_pristine(g704FixedMemoryState);

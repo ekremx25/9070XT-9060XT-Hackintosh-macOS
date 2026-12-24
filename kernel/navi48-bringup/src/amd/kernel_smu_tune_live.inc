@@ -127,8 +127,19 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
             if (why != n48fan::Reason::None) { snprintf(text, cap, "refused: fan curve: %s", n48fan::reasonName(why)); return false; }
             w.curve = true;
         }
+        // Zero RPM as a start reads it (smu_fan_generic_request, smu_zero_rpm_capture_then_features): the saved value, else the start switch, else the card's own
+        char z[8] = {}; const size_t zl = navi48_nvram_text("navi48-fan-zero", z, sizeof z - 1);
+        uint32_t off = 0;
+        if (zl && (z[0] == '0' || z[0] == '1') && (zl == 1 || z[1] == '\0')) w.zero = z[0] - '0';
+        else if (PE_parse_boot_argn("navi48-zero-rpm-off", &off, sizeof off) && off == 1) w.zero = 0;
+        else w.zero = gZeroRpmProbe.samples[2].raw[n48fan::OdZero] == 1 ? 1 : 0;
+        if (!n48fan::locateLimits(gZeroRpmProbe.samples[0].raw, gZeroRpmProbe.samples[0].changedEnd).zero()) w.zero = -1;
     }
     const bool tuned = w.tune && w.request.any();
+    if (before && gTuneRequest.memUp) {      // nothing is sent: see n48_tune_live_pure.h. The marker goes on guarding the tuning that is in force
+        if (navi48_tune_marked() != '1') (void)navi48_tune_mark('1');
+        snprintf(text, cap, "next start: %s", whyName(Why::Memory)); return false;
+    }
     if (__atomic_load_n(&gLiveMetricsFault, __ATOMIC_ACQUIRE)) { snprintf(text, cap, "refused: the power firmware did not answer earlier in this session"); return false; }
     // looked at before the marker is written, so that waiting for a long video does not write NVRAM: under the DisplayPort owner a powered video engine excludes this path
     if (!last && (smu_dp_policy_owned() ? smu_query_probe_owned() : vcnrtOtherSmuOwner())) { snprintf(text, cap, "waiting: the video engine is in use"); return true; }
@@ -142,17 +153,18 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
     if (ok) {      // from here on this is what a wake from sleep sends again
         if (w.tune) { gTuneLatched = true; gTuneRequest = w.request; gTuneInForce = tuned; gTuneStart = tuned ? n48tune::Start::Apply : n48tune::Start::None;
                       gTuneReason = uint32_t(tuned ? n48tune::Reason::None : n48tune::Reason::NoRequest); }
-        if (w.fan) { const int zero = gFanRequest.zero; gFanRequest = w.points; gFanRequest.zero = zero; gFanRequest.curve = w.curve; gFanLiveInForce = true; gFanReason = 0; }
-    } else if (w.tune && (r.outcome == Outcome::Unconfirmed || r.outcome == Outcome::Fault)) {
+        if (w.fan) { const int zero = w.zero >= 0 ? w.zero : gFanRequest.zero; gFanRequest = w.points; gFanRequest.zero = zero; gFanRequest.curve = w.curve; gFanLiveInForce = true; gFanReason = 0; }
+        __atomic_store_n(&gFanLiveZero, int(r.after[n48fan::OdZero] == 1), __ATOMIC_RELEASE);      // what the 160 Hz qualification must expect of the fans
+    } else if (w.tune && !kept(r)) {
         gTuneRequest = w.request; gTuneInForce = false; gTuneStart = n48tune::Start::Hold; gTuneReason = uint32_t(n48tune::Reason::Firmware);
     }
     snprintf(text, cap, "%s: %s%s%s%s", ok ? "applied" : r.outcome == Outcome::Busy ? "not now" : r.outcome == Outcome::Rejected ? "rejected" : r.outcome == Outcome::Refused ? "refused" : "failed",
              w.tune ? "undervolt" : "", w.tune && w.fan ? " and " : "", w.fan ? "fan curve" : "", ok ? r.outcome == Outcome::Same ? " (already in force)" : " (read back)" : "");
-    if (!ok) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, ": %s", whyName(r.why)); }
+    if (!ok) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, ": %s%s", whyName(r.why), r.restored ? "; the settings of before are in force again" : ""); }
     if (ok && memoryLater) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, "; the memory clock changes at the next start"); }
     char words[96]; smu_tune_words(w.tune ? w.request : gTuneRequest, words, sizeof words);
-    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x; asked: %s", text, r.mask, r.messages, r.uploads, r.response, words);
-    if (r.outcome == Outcome::Unconfirmed && r.after[n48fan::OdMaxOp])      // which bytes the firmware shows differently
+    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x, %u other byte(s) moved; asked: %s", text, r.mask, r.messages, r.uploads, r.response, r.moved, words);
+    if ((r.outcome == Outcome::Unconfirmed || r.moved) && r.after[n48fan::OdMaxOp])      // which bytes the firmware shows differently
         for (uint32_t i = 4, n = 0; i < n48fan::OdBytes && n < 12; ++i)
             if (!n48fan::dynamicField(i) && r.after[i] != r.payload[i]) { ++n; SMU_LOG("tune live: byte %u: was %#x, sent %#x, reads %#x", i, r.before[i], r.payload[i], r.after[i]); }
     return false;

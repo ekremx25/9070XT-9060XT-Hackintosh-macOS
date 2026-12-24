@@ -34,7 +34,8 @@ final class Model: ObservableObject {
     @Published var editTune = Tune()
     @Published var message: String? = nil
     @Published var busy = false
-    @Published var live = false              // the driver can take settings while the system runs (0.1.199)
+    @Published var live = false              // the driver answers "Navi48,Live": the busy boost changes and the card is read while the system runs (0.1.199)
+    @Published var liveTune = false          // ... and the OC and fan settings too (kernel 0.1.202: only for measuring; else they go out at the next start)
     // the OC page: the card is asked for a reading only while that page is open
     @Published var stats: CardStats? = nil
     @Published var power: [PowerSample] = []
@@ -50,7 +51,7 @@ final class Model: ObservableObject {
         let v = Driver.versions(); kernelVersion = v.kernel; metalVersion = v.metal
         refreshState()
         if let c = curveSaved ?? curveInForce { editCurve = c }
-        editTune = tuneSaved
+        editTune = tune.held ? Tune() : tuneSaved      // values that ended in a freeze are not offered again with one click
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sample() }
@@ -106,6 +107,8 @@ final class Model: ObservableObject {
         boostInForce = boost.hasPrefix("on, smart") ? .smart : boost.hasPrefix("on") ? .always : .off
         tune = TuneState(Driver.bringupProperty("Navi48,Tune"))
         live = Driver.liveAnswer() != nil
+        let what = Driver.bringupProperty("Navi48,LiveSettings")
+        liveTune = live && (what == nil || what!.contains("tune"))
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
         idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "off (the card stays at full clock on the desktop too)" : "on (the card rests when idle)"
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
@@ -121,7 +124,7 @@ final class Model: ObservableObject {
     var pendingChanges: [String] {
         var out: [String] = []
         if curveSaved != curveInForce { out.append("Fan curve") }
-        if let z = zeroSaved, z != zeroInForce { out.append("Fan stop") }
+        if let z = zeroSaved, z != zeroInForce { out.append("Zero RPM") }
         if boostSaved != boostInForce { out.append("Busy boost") }
         // a setting the driver looked at and did not take (held, refused) does not come with one more restart
         if tune.known, tuneSaved != tune.inForce, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
@@ -135,7 +138,7 @@ final class Model: ObservableObject {
     /// `now`: the name the driver knows this setting by when it can take it at once (kernel 0.1.199 or newer); it is saved for every start as well.
     private func save(_ commands: [String], what: String, now: String? = nil) {
         busy = true; message = nil; waiting = nil
-        let name = live ? now : nil
+        let name = live && (now == "boost" || liveTune) ? now : nil
         let err = Driver.runAsAdmin(commands, prompt: name != nil ? "RDNA4 Control will apply and save: \(what)." : "RDNA4 Control will save: \(what) (takes effect after a restart).")
         busy = false
         refreshState()
@@ -163,6 +166,7 @@ final class Model: ObservableObject {
         case "applied":
             message = a.detail.contains("memory clock") ? "\(what): in force now, the VRAM clock after a restart." : "\(what): in force now, and saved for every start."
         case "waiting": waiting = (a.number, what); message = "\(what) saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free."
+        case "next start": message = "\(what) saved. With a raised VRAM clock it takes effect after a restart."
         case "not now": message = "\(what) saved. The card stayed busy: it takes effect after a restart."
         default: message = "\(what) was not applied: \(a.detail)."
         }
@@ -184,8 +188,11 @@ final class Model: ObservableObject {
         else { message = on ? (video.safariMetal ? "Safari uses the card again. Quit Safari and open it again." : "Turned on, but the link could not be made: see RDNA4 Report (safari.txt).")
                             : "Safari draws and decodes video in software now. Quit Safari and open it again." }
     }
-    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan", now: "fan") }
-    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan stop setting") }
+    /// The card as it came: no curve of ours, Zero RPM on. (nvram -d fails when there is no curve: that is fine.)
+    func saveDefaultFan() {
+        save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )", "/usr/sbin/nvram navi48-fan-zero=1"], what: "Default fan profile", now: "fan")
+    }
+    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? "Zero RPM on" : "Zero RPM off", now: "fan") }
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     func saveTune(_ t: Tune) {
