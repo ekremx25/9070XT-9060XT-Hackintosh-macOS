@@ -192,6 +192,10 @@ final class ProfileModel: ObservableObject {
         }
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.refresh(); self?.look() } }
         look()
+        // open -a "RDNA4 Control" --args -addDaily YES : the same as the button in the panel (for a script; it is asked for the password as well)
+        if UserDefaults.standard.bool(forKey: "addDaily") {
+            Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 1_500_000_000); self?.addDaily() }
+        }
     }
 
     var supported: Bool { answer != nil }
