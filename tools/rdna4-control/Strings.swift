@@ -312,8 +312,6 @@ edge {0} °C|kenar {0} °C|エッジ {0} °C|边缘 {0} °C
 The profile is in force while one of these apps is in front.|Profil, bu uygulamalardan biri öndeyken devrededir.|これらのアプリのいずれかが手前にある間、プロファイルが有効です。|当其中任一应用位于最前时，此配置文件生效。
 The profile is in force while one of these apps runs.|Profil, bu uygulamalardan biri çalışırken devrededir.|これらのアプリのいずれかが実行中の間、プロファイルが有効です。|当其中任一应用运行时，此配置文件生效。
 The profile is in force while one of these apps runs; those with a window sign must be in front.|Profil, bu uygulamalardan biri çalışırken devrededir; pencere işaretli olanların önde olması gerekir.|これらのアプリのいずれかが実行中の間、プロファイルが有効です。ウインドウの印があるものは手前にある必要があります。|当其中任一应用运行时，此配置文件生效；带窗口标记的应用必须位于最前。
-The voltage is switched off for safety: see the Default profile.|Voltaj ayarı güvenlik için kapalı: Default profiline bakın.|電圧設定は安全のため無効です。デフォルトのプロファイルをご覧ください。|出于安全考虑，电压设置已关闭：请查看默认配置文件。
-One voltage for all profiles, in force after a restart: the card takes it only while it starts. Go down in steps of 5 to 10 mV; too low a value freezes a game or the Mac.|Bütün profillerde tek voltaj, yeniden başlatınca devreye girer: kart onu yalnız açılırken alır. 5-10 mV'luk adımlarla inin; çok düşük değer oyunu ya da Mac'i dondurur.|電圧はすべてのプロファイルで共通で、再起動後に有効になります。カードは起動時にしか受け付けません。5〜10 mV ずつ下げてください。低すぎるとゲームや Mac がフリーズします。|所有配置文件共用一个电压，重新启动后生效：显卡仅在启动时接受。请每次降低 5 至 10 mV；过低会导致游戏或 Mac 死机。
 Overclocking|Overclock|オーバークロック|超频
 Apply|Uygula|適用|应用
 Show charts|Grafikleri göster|グラフを表示|显示图表
@@ -337,17 +335,18 @@ Coolest, scores and FPS are lower|En serini, puan ve FPS daha düşük|最も低
 Games and heavy apps only|Yalnız oyun ve ağır uygulamalar|ゲームと重いアプリのみ|仅游戏和高负载应用
 Every app; hotter even with a video|Her uygulama; videoda bile ısınır|すべてのアプリ。動画でも熱くなります|所有应用；看视频也会更热
 Wrong values can break the picture or freeze the Mac: go in small steps. They take effect after a restart.|Yanlış değer görüntüyü bozabilir ya da Mac'i dondurabilir: küçük adımlarla gidin. Yeniden başlatınca devreye girer.|不適切な値は画面の乱れや Mac のフリーズにつながります。少しずつ変えてください。再起動後に有効になります。|不当的数值可能导致画面异常或 Mac 死机：请小幅调整。重新启动后生效。
-Too low a voltage can freeze a game or the Mac: go down in small steps.|Çok düşük voltaj oyunu ya da Mac'i dondurabilir: küçük adımlarla inin.|電圧が低すぎるとゲームや Mac がフリーズします。少しずつ下げてください。|电压过低会导致游戏或 Mac 死机：请小幅降低。
 Maximum GPU Clock Offset (MHz)|En yüksek GPU hızı farkı (MHz)|最大 GPU クロックオフセット (MHz)|最高 GPU 频率偏移 (MHz)
 Minimum GPU Clock (MHz)|En düşük GPU hızı (MHz)|最小 GPU クロック (MHz)|最低 GPU 频率 (MHz)
 Maximum VRAM Clock (MHz)|En yüksek VRAM hızı (MHz)|最大 VRAM クロック (MHz)|最高显存频率 (MHz)
 GPU voltage offset (mV)|GPU voltaj farkı (mV)|GPU 電圧オフセット (mV)|GPU 电压偏移 (mV)
 Maximum GPU Clock (MHz)|En yüksek GPU hızı (MHz)|最大 GPU クロック (MHz)|最高 GPU 频率 (MHz)
-changes with the profile|profille birlikte değişir|プロファイルと同時に変わります|随配置文件更改
-all profiles, after a restart|bütün profiller, yeniden başlatınca|全プロファイル共通、再起動後|所有配置文件，重新启动后
 The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.|Aralıklar kartın kendi sınırlarında biter; voltaj yükseltilemez. Mac donarsa güç düğmesini basılı tutun: sonraki açılış kendiliğinden fabrika değerlerini kullanır.|範囲はカード自身の上限までです。電圧を上げることはできません。Mac がフリーズしたら電源ボタンを長押ししてください。次の起動は自動的に標準値を使います。|范围止于显卡自身的限制；电压无法提高。如果 Mac 死机，请按住电源按钮：下次启动会自动使用原厂数值。
 Busy boost for apps|Uygulamaya özel Busy boost|アプリ別ビジーブースト|按应用的忙时加速
 While the app runs, without a profile|Uygulama çalışırken, profilsiz|アプリの実行中、プロファイルなし|应用运行时，无需配置文件
 Fan Control|Fan denetimi|ファン制御|风扇控制
+this profile, changes with it|bu profile özel, onunla değişir|このプロファイル専用、同時に変わります|仅此配置文件，随其更改
+The minimum GPU clock is higher: with this profile the card runs at up to {0} MHz.|En düşük GPU hızı daha yüksek: bu profilde kart en çok {0} MHz'de çalışır.|最小 GPU クロックの方が高いため、このプロファイルでは最大 {0} MHz で動作します。|最低 GPU 频率更高：使用此配置文件时显卡最高运行在 {0} MHz。
+The same in every profile, in force after a restart: the card takes these only while it starts. Go in small steps, wrong values can freeze the Mac.|Her profilde aynıdır, yeniden başlatınca devreye girer: kart bunları yalnız açılırken alır. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|すべてのプロファイルで共通、再起動後に有効です。カードは起動時にしか受け付けません。不適切な値は Mac のフリーズにつながるため、少しずつ変えてください。|所有配置文件相同，重新启动后生效：显卡仅在启动时接受。请小幅调整，不当的数值可能导致 Mac 死机。
+These settings are switched off for safety: see the Default profile.|Bu ayarlar güvenlik için kapalı: Varsayılan profile bakın.|これらの設定は安全のため無効です。デフォルトのプロファイルをご覧ください。|出于安全考虑，这些设置已关闭：请查看默认配置文件。
 """#
 }

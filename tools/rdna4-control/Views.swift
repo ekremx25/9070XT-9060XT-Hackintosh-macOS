@@ -81,11 +81,12 @@ struct PageHead: View {
     let page: Page
     var body: some View {
         HStack(spacing: 8) {
-            Text(page.title).font(.system(size: 21, weight: .bold))
+            Text(page.title).font(.system(size: 21, weight: .bold)).allowsHitTesting(false)
             Spacer()
             if page == .oc { Button(m.charts ? T("Hide charts") : T("Show charts")) { m.charts.toggle() } }
             LanguagePicker()
         }.frame(height: 36).padding(.top, 4).padding(.bottom, 14).pageWidth()
+        .background(TitleArea().ignoresSafeArea(edges: .top))
     }
 }
 
@@ -96,7 +97,8 @@ struct Sidebar: View {
     @State private var confirmRestart = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("RDNA4 Control").font(.system(size: 14, weight: .bold)).frame(maxWidth: .infinity).padding(.bottom, 14)
+            Text("RDNA4 Control").font(.system(size: 14, weight: .bold)).frame(maxWidth: .infinity).padding(.bottom, 14).allowsHitTesting(false)
+                .background(TitleArea().ignoresSafeArea(edges: .top))
             caption(T("GPU"))
             Text(Driver.cardName).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).frame(height: 34)
@@ -164,7 +166,7 @@ struct ApplyButtons: View {
     private var work: Work {
         switch Page.of(m.page) {
         case .oc:
-            if p.shownProfile != nil { return p.dirty || voltageChanged ? .profile : .nothing }
+            if p.shownProfile != nil { return p.dirty || m.sharedChanged ? .profile : .nothing }
             if m.tuneChanged || m.editGfxMin != m.gfxMinSaved { return .card }
         case .fan: if m.fanChanged { return .fan }
         default: break
@@ -177,7 +179,8 @@ struct ApplyButtons: View {
         case .nothing: return false
         case .card: return !m.tuneChanged || m.tune.allows(m.editTune)
         case .fan: return !m.ownCurve || m.editCurve.problem(m.limits) == nil
-        case .profile, .profiles: return true
+        case .profile: return !m.sharedChanged || m.tune.allows(m.tuneShared)
+        case .profiles: return true
         }
     }
     private var canRevert: Bool {
@@ -185,22 +188,19 @@ struct ApplyButtons: View {
         case .nothing: return false
         case .card: return m.editTune != m.tuneStart || m.editGfxMin != m.gfxMinSaved
         case .fan: return true
-        case .profile: return p.edited != p.saved || voltageChanged
+        case .profile: return p.edited != p.saved || m.sharedChanged
         case .profiles: return p.edited != p.saved
         }
     }
-    /// The saved settings of Default with the voltage of a profile's page.
-    private var voltage: Tune { var t = m.tuneSaved; t.uvMv = m.editTune.uvMv; return t }
-    private var voltageChanged: Bool { !m.tune.held && voltage != m.tuneSaved }
     private var above: Bool { p.dirty && (work == .profile || work == .profiles) && p.edited.contains { ($0.percent ?? 0) > 100 } }
-    private var bold: Bool { work == .card ? m.tuneChanged && m.isBold(m.editTune) : work == .profile && voltageChanged && m.isBold(voltage) }
+    private var bold: Bool { work == .card ? m.tuneChanged && m.isBold(m.editTune) : work == .profile && m.sharedChanged && m.tuneShared != m.tuneSaved && m.isBold(m.tuneShared) }
 
     var body: some View {
         VStack(spacing: 6) {
             Button(T("Apply")) { if above || bold { confirm = true } else { apply() } }.buttonStyle(SoftButton(kind: .main, wide: true)).disabled(!ready)      // no Return shortcut: Return ends the typing in a number box
             Button(T("Revert")) { revert() }.buttonStyle(SoftButton(wide: true)).disabled(!canRevert)
         }
-        .confirmationDialog(above ? T("Save a power limit above 100 %?") : T("Save {0}?", (work == .card ? m.editTune : voltage).text), isPresented: $confirm) {
+        .confirmationDialog(above ? T("Save a power limit above 100 %?") : T("Save {0}?", (work == .card ? m.editTune : m.tuneShared).text), isPresented: $confirm) {
             Button(T("Save it"), role: .destructive) { apply() }
             Button(T("Cancel"), role: .cancel) {}
         } message: { Text(warning) }
@@ -214,15 +214,13 @@ struct ApplyButtons: View {
     private func apply() {
         switch work {
         case .nothing: break
-        case .card: m.saveOC()
+        case .card: m.saveOC(m.editTune, again: m.tuneChanged)
         case .fan: m.saveFanPage()
         case .profiles: p.save()
         case .profile:
-            if voltageChanged {
-                let kept = m.editTune      // what else is being changed on Default's page stays there
-                m.saveTune(voltage)
-                m.editTune = kept
-                if voltageChanged { return }      // cancelled or refused: nothing else either
+            if m.sharedChanged {
+                m.saveOC(m.tuneShared, again: false)
+                if m.sharedChanged { return }      // cancelled or refused: nothing else either
             }
             if p.dirty { p.save() }
         }
@@ -233,7 +231,7 @@ struct ApplyButtons: View {
         case .card: m.revertOC()
         case .fan: m.revertFan()
         case .profiles: p.revert()
-        case .profile: p.revert(); m.editTune.uvMv = m.tuneStart.uvMv
+        case .profile: p.revert(); m.revertShared()
         }
     }
 }

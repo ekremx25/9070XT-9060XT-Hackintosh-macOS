@@ -179,6 +179,10 @@ final class Model: ObservableObject {
     /// The saved values; those that ended in a freeze are not offered again with one click.
     var tuneStart: Tune { tune.held && !tuneCleared ? Tune() : tuneSaved }
     var tuneChanged: Bool { tune.known && (editTune != tuneSaved || (!tune.status.isEmpty && !tuneCleared)) }
+    /// What a profile's page shows of them: all but the power limit, which every profile can have for itself. A change of Default's limit waits on Default's page.
+    var tuneShared: Tune { var t = editTune; t.pptCut = tuneSaved.pptCut; return t }
+    var sharedChanged: Bool { tune.known && !tune.held && (tuneShared != tuneSaved || editGfxMin != gfxMinSaved) }
+    func revertShared() { let limit = editTune.pptCut; revertOC(); editTune.pptCut = limit }
     var ownCurve: Bool { fanOwn ?? (curveSaved != nil) }
     var fanChanged: Bool { ownCurve ? editCurve != curveSaved : curveSaved != nil }
     func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved }
@@ -187,12 +191,13 @@ final class Model: ObservableObject {
         if ownCurve { saveCurve() } else { saveDefaultFan() }
         if ownCurve ? editCurve == curveSaved : curveSaved == nil { fanOwn = nil }      // else it was cancelled: the page keeps what was chosen
     }
-    /// The OC page of Default with one password: the card's settings and the lowest GPU clock, each only if it was changed.
-    func saveOC() {
+    /// With one password: the card's settings and the lowest GPU clock, each only if it was changed.
+    /// `again`: saved values that are switched off or refused are saved once more, which lets the driver try them.
+    func saveOC(_ t: Tune, again: Bool) {
         var commands: [String] = [], what: [String] = []
-        if tuneChanged {
-            guard tune.allows(editTune) else { return }
-            commands.append(Self.tuneCommand(editTune)); what.append(Self.tuneWords(editTune))
+        if tune.known, t != tuneSaved || again {
+            guard tune.allows(t) else { return }
+            commands.append(Self.tuneCommand(t)); what.append(Self.tuneWords(t))
         }
         if editGfxMin != gfxMinSaved { commands += Self.gfxMinCommands(editGfxMin); what.append(editGfxMin.map { T("GPU clock floor ({0} MHz)", $0) } ?? T("GPU clock floor (off)")) }
         if !commands.isEmpty { save(commands, what: what.joined(separator: ", ")) }
@@ -269,12 +274,6 @@ final class Model: ObservableObject {
     }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? T("Zero RPM on") : T("Zero RPM off"), now: "fan") }
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: T("Busy boost ({0})", mode.name.lowercased()), now: "boost") }
-    /// The voltage from a profile's page.
-    func saveTune(_ t: Tune) {
-        guard tune.known, tune.allows(t) else { return }
-        editTune = t
-        save([Self.tuneCommand(t)], what: Self.tuneWords(t))
-    }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     private static func tuneCommand(_ t: Tune) -> String { "/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0" }
     private static func tuneWords(_ t: Tune) -> String { t.isStock ? T("Stock voltage, power limit and clocks") : T("OC settings ({0})", t.text) }

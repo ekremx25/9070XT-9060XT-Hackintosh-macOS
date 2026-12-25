@@ -2,6 +2,7 @@
 // The arrangement follows the window of LACT (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT); it is written anew in SwiftUI,
 // none of LACT's code is used.
 import SwiftUI
+import AppKit
 
 enum Look {
     static let window = Color(red: 0.125, green: 0.125, blue: 0.133)
@@ -81,7 +82,7 @@ struct Scrolled<Content: View>: View {
     }
 }
 extension View {
-    func pageWidth() -> some View { padding(.horizontal, 22).frame(maxWidth: 1000).frame(maxWidth: .infinity) }
+    func pageWidth() -> some View { padding(.horizontal, 22).frame(maxWidth: 1400).frame(maxWidth: .infinity) }
 }
 
 /// A section: its title, on the right its buttons, under it a line of warning if there is one, then the cards.
@@ -304,5 +305,34 @@ struct Segments: View {
             }
         }
         .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(Look.control)).opacity(enabled ? 1 : 0.5)
+    }
+}
+
+/// The empty top of the window: it moves the window, and a double click makes the window as large as the screen or gives it its size back, at once.
+struct TitleArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { TitleAreaView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+final class TitleAreaView: NSView {
+    private static let sizes = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()      // the size before
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        guard let w = window else { return }
+        if event.clickCount != 2 { w.performDrag(with: event); return }
+        if UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") == "Minimize" { w.performMiniaturize(nil) } else { Self.grow(w) }      // chosen in System Settings
+    }
+    private static func grow(_ w: NSWindow) {
+        guard !w.styleMask.contains(.fullScreen), let room = w.screen?.visibleFrame else { return }
+        let now = w.frame
+        let isFull = abs(now.minX - room.minX) < 8 && abs(now.minY - room.minY) < 8 && abs(now.width - room.width) < 8 && abs(now.height - room.height) < 8
+        if isFull {
+            let width = min(1160, room.width), height = min(900, room.height)
+            let middle = NSRect(x: room.midX - width / 2, y: room.midY - height / 2, width: width, height: height)
+            w.setFrame(sizes.object(forKey: w)?.rectValue ?? middle, display: true)
+        } else {
+            sizes.setObject(NSValue(rect: now), forKey: w)
+            w.setFrame(room, display: true)
+        }
     }
 }

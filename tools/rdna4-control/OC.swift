@@ -164,34 +164,10 @@ struct DefaultSettings: View {
                 .disabled(m.editTune == Tune(pptCut: m.editTune.pptCut) && m.editGfxMin == nil)
         } content: {
             Rows {
-                offsetRow(t)
-                RowLine()
-                floorRow
-                RowLine()
-                memoryRow(t)
-                RowLine()
-                voltageRow(t)
+                CardRows()
             }
-            Text(T("In force: {0} · saved: {1}", t.inForce.text, m.tuneSaved.text)).small().textSelection(.enabled)
-                .help(T("The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
+            TuneLine()
         }
-    }
-
-    private func offsetRow(_ t: TuneState) -> some View {
-        SettingRow(name: T("Maximum GPU Clock Offset (MHz)"), value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp)
-    }
-    private var floorRow: some View {
-        let lowest = Model.gfxFloor.lowerBound      // the lower end stands for "no floor"
-        return SettingRow(name: T("Minimum GPU Clock (MHz)"), note: m.editGfxMin == nil ? T("off") : "",
-                          value: Binding(get: { m.editGfxMin ?? lowest }, set: { v in m.editGfxMin = v <= lowest ? nil : v }), range: Model.gfxFloor, step: 10)
-            .help(T("The GPU clock never drops below this value: short jobs such as opening / closing windows start more smoothly; idle power rises a little. The driver allows 300–2000 MHz."))
-    }
-    private func memoryRow(_ t: TuneState) -> some View {      // the firmware counts in halves of what is shown
-        SettingRow(name: T("Maximum VRAM Clock (MHz)"), value: Binding(get: { 2 * (t.memStock + m.editTune.memUp) }, set: { v in m.editTune.memUp = v / 2 - t.memStock }),
-                   range: (2 * t.memStock)...(2 * (t.memStock + t.memRoom)), step: 2)
-    }
-    private func voltageRow(_ t: TuneState) -> some View {
-        SettingRow(name: T("GPU voltage offset (mV)"), value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0)
     }
 
     // ---- modes: a click sets the sliders, Apply saves them ----
@@ -211,6 +187,46 @@ struct DefaultSettings: View {
     private func modeNote(_ t: TuneState) -> String { Tune.presets.contains { isMode($0.tune, t) } ? m.editTune.text : T("Your own values") }
 }
 
+/// What the card takes only while it starts, one value for all profiles: the same rows on Default's page and on that of a profile.
+struct CardRows: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        let t = m.tune
+        VStack(alignment: .leading, spacing: 0) {
+            offsetRow(t)
+            RowLine()
+            floorRow
+            RowLine()
+            memoryRow(t)
+            RowLine()
+            voltageRow(t)
+        }
+    }
+    private func offsetRow(_ t: TuneState) -> some View {
+        SettingRow(name: T("Maximum GPU Clock Offset (MHz)"), value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp)
+    }
+    private var floorRow: some View {
+        let lowest = Model.gfxFloor.lowerBound      // the lower end stands for "no floor"
+        return SettingRow(name: T("Minimum GPU Clock (MHz)"), note: m.editGfxMin == nil ? T("off") : "",
+                          value: Binding(get: { m.editGfxMin ?? lowest }, set: { v in m.editGfxMin = v <= lowest ? nil : v }), range: Model.gfxFloor, step: 10)
+            .help(T("The GPU clock never drops below this value: short jobs such as opening / closing windows start more smoothly; idle power rises a little. The driver allows 300–2000 MHz."))
+    }
+    private func memoryRow(_ t: TuneState) -> some View {      // the firmware counts in halves of what is shown
+        SettingRow(name: T("Maximum VRAM Clock (MHz)"), value: Binding(get: { 2 * (t.memStock + m.editTune.memUp) }, set: { v in m.editTune.memUp = v / 2 - t.memStock }),
+                   range: (2 * t.memStock)...(2 * (t.memStock + t.memRoom)), step: 2)
+    }
+    private func voltageRow(_ t: TuneState) -> some View {
+        SettingRow(name: T("GPU voltage offset (mV)"), value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0)
+    }
+}
+struct TuneLine: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        Text(T("In force: {0} · saved: {1}", m.tune.inForce.text, m.tuneSaved.text)).small().textSelection(.enabled)
+            .help(T("The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
+    }
+}
+
 enum BoostWords {
     static let order: [BoostMode] = [.off, .smart, .always]
     static func note(_ x: BoostMode) -> String { x == .off ? T("Coolest, scores and FPS are lower") : x == .smart ? T("Games and heavy apps only") : T("Every app; hotter even with a video") }
@@ -218,7 +234,7 @@ enum BoostWords {
 }
 
 // ---------------- a profile ----------------
-/// The voltage stands here too, but it is one setting for all profiles and waits for a restart.
+/// Its own: the power limit, the busy boost and the highest GPU clock. The card's other settings stand here too, but they are one set for all profiles.
 struct ProfileSettings: View {
     @EnvironmentObject var m: Model
     @EnvironmentObject var p: ProfileModel
@@ -260,21 +276,26 @@ struct ProfileSettings: View {
         }
     }
     private var clocks: some View {
-        Part(T("Clockspeed and Voltage"), note: T("Too low a voltage can freeze a game or the Mac: go down in small steps.")) {
-            Button(T("Reset")) { p.change(profile.id) { $0.maxMHz = nil }; m.editTune.uvMv = m.tuneSaved.uvMv }.buttonStyle(SoftButton(kind: .danger))
-                .disabled(profile.maxMHz == nil && m.editTune.uvMv == m.tuneSaved.uvMv)
+        Part(T("Clockspeed and Voltage")) {
+            Button(T("Reset")) { p.change(profile.id) { $0.maxMHz = nil }; m.revertShared() }.buttonStyle(SoftButton(kind: .danger))
+                .disabled(profile.maxMHz == nil && !m.sharedChanged)
         } content: {
-            Rows {
-                SettingRow(name: T("Maximum GPU Clock (MHz)"), note: profile.maxMHz == nil ? T("No limit") : T("changes with the profile"),
-                           value: Binding(get: { profile.maxMHz ?? AppProfile.clocks.upperBound }, set: { v in p.change(profile.id) { $0.maxMHz = v } }), range: AppProfile.clocks)
-                RowLine()
-                if m.tune.held { Text(T("The voltage is switched off for safety: see the Default profile.")).foregroundStyle(.orange).rowSpace() }
-                else {
-                    SettingRow(name: T("GPU voltage offset (mV)"), note: T("all profiles, after a restart"), value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -m.tune.maxUv...0)
-                        .help(T("One voltage for all profiles, in force after a restart: the card takes it only while it starts. Go down in steps of 5 to 10 mV; too low a value freezes a game or the Mac."))
-                }
+            Rows { highest }
+            if let floor = m.editGfxMin, let top = profile.maxMHz, floor > top {
+                Text(T("The minimum GPU clock is higher: with this profile the card runs at up to {0} MHz.", floor)).font(.system(size: 13)).foregroundStyle(Look.amber)
+            }
+            Text(T("The same in every profile, in force after a restart: the card takes these only while it starts. Go in small steps, wrong values can freeze the Mac."))
+                .font(.system(size: 13)).foregroundStyle(Look.amber).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            if m.tune.held { Text(T("These settings are switched off for safety: see the Default profile.")).foregroundStyle(.orange) }
+            else {
+                Rows { CardRows() }
+                TuneLine()
             }
         }
+    }
+    private var highest: some View {
+        SettingRow(name: T("Maximum GPU Clock (MHz)"), note: profile.maxMHz == nil ? T("No limit") : T("this profile, changes with it"),
+                   value: Binding(get: { profile.maxMHz ?? AppProfile.clocks.upperBound }, set: { v in p.change(profile.id) { $0.maxMHz = v } }), range: AppProfile.clocks)
     }
     private var apps: some View {
         let front = profile.rules.filter { $0.kind == .front }.count
