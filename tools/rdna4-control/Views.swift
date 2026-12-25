@@ -256,7 +256,7 @@ struct MonitorView: View {
         TwoColumns {
             Level(T("Hot spot"), Readings.text(m.hotspot, "°C"), Readings.number(m.hotspot), of: 110, tint: tempColor(m.hotspot))
             Level(T("Fan Speed"), Readings.text(m.fan, "rpm"), Readings.number(m.fan), of: 4000)
-            Cell(name: T("Profile"), value: p.running?.name ?? T("Default"))
+            Cell(name: T("Profile"), value: p.staying ?? p.running?.name ?? T("Default"))
             Cell(name: T("Busy boost"), value: m.boostInForce.name)
         }
         Part(T("Last {0} minutes", m.historySeconds / 60)) { chart.padding(14).cardBack() }

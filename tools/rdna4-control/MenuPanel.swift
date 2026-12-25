@@ -15,7 +15,7 @@ struct MenuPanel: View {
             HStack {
                 Text("RDNA4 Control").font(.headline)
                 Spacer()
-                Text(p.running?.name ?? T("Default")).font(.callout).foregroundStyle(p.running == nil ? Color.secondary : Color.green)
+                Text(p.staying ?? p.running?.name ?? T("Default")).font(.callout).foregroundStyle(p.running == nil && p.staying == nil ? Color.secondary : Color.green)
             }
             readings
             history
