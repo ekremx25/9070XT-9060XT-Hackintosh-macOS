@@ -65,7 +65,7 @@ struct MenuPanel: View {
             }
         }
     }
-    private func openMain() { if !AppDelegate.raiseWindow() { openWindow(id: "main") } }
+    private func openMain() { if !AppDelegate.raiseWindow() { openWindow(id: "control") } }
     private func tile(_ kind: BarItem.Kind, _ name: String, _ value: String?, _ icon: String, _ tint: Color) -> some View {
         Button { m.toggleBar(kind) } label: {
             VStack(alignment: .leading, spacing: 3) {

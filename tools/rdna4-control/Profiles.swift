@@ -475,31 +475,22 @@ enum ProfileDialog: Identifiable {
     }
 }
 
-/// The line above the pages: which profile they show, which one is in force.
-struct ProfileBar: View {
+/// In the left column: the profile whose settings the pages show, and which one is in force.
+struct ProfileChooser: View {
     @EnvironmentObject var m: Model
     @EnvironmentObject var p: ProfileModel
     @State private var open = false
-    @State private var confirmAbove = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(T("Profile")).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
             Button { open = true } label: {
-                HStack { Text(p.shownName).lineLimit(1); Spacer(); Image(systemName: "chevron.down").font(.caption) }.frame(width: 180)
+                HStack { Text(p.shownName).lineLimit(1); Spacer(minLength: 4); Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)) }
             }
+            .buttonStyle(SoftButton(wide: true))
             .popover(isPresented: $open, arrowEdge: .bottom) { ProfilePicker(show: show).environmentObject(p) }
-            Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").font(.callout).lineLimit(1)
-                .foregroundStyle(p.running == nil ? Color.secondary : Color.green)
-            Spacer()
-            if let text = p.message { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            if p.dirty {
-                Button(T("Revert")) { p.revert() }.disabled(p.edited == p.saved)
-                Button(T("Save profiles")) { if p.edited.contains(where: { ($0.percent ?? 0) > 100 }) { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent)
-            }
+            Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").font(.system(size: 12)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(p.running == nil ? Color.secondary : Color.green).padding(.horizontal, 4)
         }
-        .padding(.horizontal).padding(.vertical, 8).pageWidth()
-        .background(.bar)
         .sheet(item: $p.dialog) { d in
             switch d {
             case .create: NewProfileDialog { id in show(.rules(id)) }.environmentObject(p)
@@ -507,10 +498,6 @@ struct ProfileBar: View {
             case .rules(let id): ProfileRulesDialog(id: id).environmentObject(p)
             }
         }
-        .confirmationDialog(T("Save a power limit above 100 %?"), isPresented: $confirmAbove) {
-            Button(T("Save it"), role: .destructive) { p.save() }
-            Button(T("Cancel"), role: .cancel) {}
-        } message: { Text(T("The card gets hotter and louder in that profile. It stays inside the card's own limits.")) }
     }
     /// One window at a time: the popover (or the sheet before) closes first.
     private func show(_ d: ProfileDialog?) {
@@ -590,30 +577,25 @@ struct BoostApps: View {
     @EnvironmentObject var p: ProfileModel
     @State private var choosing = false
     var body: some View {
-        HStack(alignment: .top) {
-            Text(T("For apps:")).frame(width: 110, alignment: .leading)
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .top, spacing: 16) {
+            RowName(name: T("Busy boost for apps"), note: T("While the app runs, without a profile")).padding(.top, 3)
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(p.boosts) { b in
-                    HStack {
-                        Text(b.name).lineLimit(1).frame(width: 200, alignment: .leading)
-                        Picker("", selection: Binding(get: { b.mode }, set: { v in p.setBoost(b.id, v) })) {
-                            ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0.rawValue) }
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                        Button { p.removeBoost(b.id) } label: { Image(systemName: "minus") }.help(T("Remove this app"))
+                    HStack(spacing: 8) {
+                        Image(nsImage: AppIcon.of(b.name)).resizable().frame(width: 22, height: 22)
+                        Text(b.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        Segments(BoostWords.order.map { $0.name }, on: BoostWords.order.firstIndex { $0.rawValue == b.mode }) { i in p.setBoost(b.id, BoostWords.order[i].rawValue) }.frame(width: 230)
+                        Button { p.removeBoost(b.id) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).padding(5).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help(T("Remove this app"))
                     }
                 }
-                HStack(spacing: 10) {
-                    Button { choosing = true } label: { Label(T("Add an app"), systemImage: "plus") }
-                        .popover(isPresented: $choosing, arrowEdge: .bottom) {
-                            // the administrator dialog comes after the list has closed
-                            AppPicker { n in choosing = false; Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); p.addBoost(n, mode: .smart) } }
-                        }
-                    Text(p.boosts.isEmpty ? T("An app here has its own busy boost while it runs, without a profile.") : T("In force while the app runs; a profile's own busy boost comes first."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Button { choosing = true } label: { Label(T("Add an app"), systemImage: "plus") }
+                    .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                        // the administrator dialog comes after the list has closed
+                        AppPicker { n in choosing = false; Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); p.addBoost(n, mode: .smart) } }
+                    }
             }
-            Spacer()
-        }
+        }.rowSpace().help(T("In force while the app runs; a profile's own busy boost comes first."))
     }
 }
 
@@ -750,7 +732,7 @@ struct NewProfileDialog: View {
                 Spacer()
                 Button(T("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(T("Create")) { let id = p.create(name.trimmingCharacters(in: .whitespaces), from: base); dismiss(); done(id) }
-                    .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(SoftButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }.padding(20).frame(width: 400)
     }
@@ -770,7 +752,7 @@ struct RenameProfileDialog: View {
                 Spacer()
                 Button(T("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(T("Rename")) { p.change(id) { $0.name = name.trimmingCharacters(in: .whitespaces) }; p.saveIfFree(); dismiss() }
-                    .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(SoftButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }.padding(20).frame(width: 400)
         .onAppear { name = p.edited.first { $0.id == id }?.name ?? "" }
@@ -813,7 +795,7 @@ struct ProfileRulesDialog: View {
                     let d = draft
                     p.change(id) { $0.rules = d.rules.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }; $0.matchAll = d.matchAll }
                     p.saveIfFree(); dismiss()
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(SoftButton(kind: .main))
             }
         }
         .padding(20).frame(width: 600)

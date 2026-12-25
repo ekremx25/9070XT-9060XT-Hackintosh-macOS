@@ -24,6 +24,15 @@ struct LiveSample: Identifiable, Equatable {
 }
 
 enum Driver {
+    /// "Radeon RX 9070 XT": the name the driver gives the card for Metal.
+    static let cardName: String = {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48MetalNub"))
+        guard svc != 0 else { return "–" }
+        defer { IOObjectRelease(svc) }
+        let name = IORegistryEntryCreateCFProperty(svc, "model" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String ?? "–"
+        return name.replacingOccurrences(of: "AMD ", with: "")
+    }()
+
     // ---- live readings ----
     static func readLive() -> (hotspot: Int, fan: Int)? {
         var it: io_iterator_t = 0

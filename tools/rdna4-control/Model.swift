@@ -32,6 +32,9 @@ final class Model: ObservableObject {
     // edited in the window
     @Published var editCurve = FanCurve("56:30,66:37,76:46,84:62,90:85")!
     @Published var editTune = Tune()
+    @Published var editGfxMin: Int? = nil    // nil = no floor
+    @Published var fanOwn: Bool? = nil       // the fan mode just chosen (true = a curve), nil = as saved
+    nonisolated static let gfxFloor = 300...2000
     @Published var message: String? = nil
     @Published var busy = false
     @Published var language = AppLanguage.chosen { didSet { AppLanguage.chosen = language; message = nil; refreshState() } }      // nil = as macOS
@@ -46,7 +49,8 @@ final class Model: ObservableObject {
     // what the menu bar shows (MenuBar.swift)
     @Published var bar = BarItem.read(UserDefaults.standard.string(forKey: "menuBar")) { didSet { UserDefaults.standard.set(BarItem.text(bar), forKey: "menuBar"); stayAwake() } }
     @Published var usage: [Int] = []       // the last readings, for the graph
-    @Published var page = "monitor"        // the window's page
+    @Published var page = UserDefaults.standard.string(forKey: "page") ?? "monitor" { didSet { UserDefaults.standard.set(page, forKey: "page") } }      // the window's page
+    @Published var charts = false          // the OC page's history
     func inBar(_ k: BarItem.Kind) -> Bool { bar.contains { $0.kind == k && $0.shown } }
     func toggleBar(_ k: BarItem.Kind) { if let i = bar.firstIndex(where: { $0.kind == k }) { bar[i].shown.toggle() } }
     private var waiting: (number: Int, what: String)? = nil      // a change the driver holds until the card is free
@@ -59,7 +63,7 @@ final class Model: ObservableObject {
         let v = Driver.versions(); kernelVersion = v.kernel; metalVersion = v.metal
         refreshState()
         if let c = curveSaved ?? curveInForce { editCurve = c }
-        editTune = tune.held ? Tune() : tuneSaved      // values that ended in a freeze are not offered again with one click
+        editTune = tuneStart; editGfxMin = gfxMinSaved
         stayAwake()
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -171,6 +175,29 @@ final class Model: ObservableObject {
         return (n.uvMv > 50 && n.uvMv > now.uvMv + 20) || n.pptCut < min(now.pptCut, 0) || n.clkCut < min(now.clkCut, 0) || n.memUp > now.memUp
     }
 
+    // ---- what the page has changed and Apply would save ----
+    /// The saved values; those that ended in a freeze are not offered again with one click.
+    var tuneStart: Tune { tune.held && !tuneCleared ? Tune() : tuneSaved }
+    var tuneChanged: Bool { tune.known && (editTune != tuneSaved || (!tune.status.isEmpty && !tuneCleared)) }
+    var ownCurve: Bool { fanOwn ?? (curveSaved != nil) }
+    var fanChanged: Bool { ownCurve ? editCurve != curveSaved : curveSaved != nil }
+    func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved }
+    func revertFan() { fanOwn = nil; if let c = curveSaved ?? curveInForce { editCurve = c } }
+    func saveFanPage() {
+        if ownCurve { saveCurve() } else { saveDefaultFan() }
+        if ownCurve ? editCurve == curveSaved : curveSaved == nil { fanOwn = nil }      // else it was cancelled: the page keeps what was chosen
+    }
+    /// The OC page of Default with one password: the card's settings and the lowest GPU clock, each only if it was changed.
+    func saveOC() {
+        var commands: [String] = [], what: [String] = []
+        if tuneChanged {
+            guard tune.allows(editTune) else { return }
+            commands.append(Self.tuneCommand(editTune)); what.append(Self.tuneWords(editTune))
+        }
+        if editGfxMin != gfxMinSaved { commands += Self.gfxMinCommands(editGfxMin); what.append(editGfxMin.map { T("GPU clock floor ({0} MHz)", $0) } ?? T("GPU clock floor (off)")) }
+        if !commands.isEmpty { save(commands, what: what.joined(separator: ", ")) }
+    }
+
     // ---- saving ----
     /// `now`: the name the driver knows this setting by when it can take it at once (kernel 0.1.199 or newer); it is saved for every start as well.
     private func save(_ commands: [String], what: String, now: String? = nil) {
@@ -242,19 +269,18 @@ final class Model: ObservableObject {
     }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? T("Zero RPM on") : T("Zero RPM off"), now: "fan") }
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: T("Busy boost ({0})", mode.name.lowercased()), now: "boost") }
-    /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
+    /// The voltage from a profile's page.
     func saveTune(_ t: Tune) {
         guard tune.known, tune.allows(t) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0"], what: t.isStock ? T("Stock voltage, power limit and clocks") : T("OC settings ({0})", t.text), now: "tune")
+        save([Self.tuneCommand(t)], what: Self.tuneWords(t))
     }
+    /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
+    private static func tuneCommand(_ t: Tune) -> String { "/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0" }
+    private static func tuneWords(_ t: Tune) -> String { t.isStock ? T("Stock voltage, power limit and clocks") : T("OC settings ({0})", t.text) }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
-    func saveGfxMin(_ mhz: Int?) {
-        if let mhz {
-            guard (300...2000).contains(mhz) else { return }
-            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: T("GPU clock floor ({0} MHz)", mhz))
-        } else {
-            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: T("GPU clock floor (off)"))
-        }
+    private static func gfxMinCommands(_ mhz: Int?) -> [String] {
+        guard let mhz, gfxFloor.contains(mhz) else { return ["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"] }
+        return ["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"]
     }
 }

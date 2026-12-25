@@ -165,20 +165,19 @@ struct MenuBarPage: View {
     @EnvironmentObject var p: ProfileModel
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(T("What the menu bar shows")).font(.title3.bold())
             Text(T("Switch on what you want to see, drag the rows into your order and choose how each one looks.")).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Text(T("Preview:"))
                 Image(nsImage: BarPicture.make(m, p)).renderingMode(.template)
                     .padding(.horizontal, 10).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.18)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Look.control))
                 Spacer()
                 Button(T("Reset")) { m.bar = BarItem.standard }.disabled(m.bar == BarItem.standard)
             }
             List {
                 ForEach($m.bar) { $item in row($item) }
                     .onMove { from, to in m.bar.move(fromOffsets: from, toOffset: to) }
-            }
+            }.scrollContentBackground(.hidden).padding(.vertical, 4).cardBack()
             Text(T("Power, clock, usage and VRAM are read from the card every 4 seconds while they stand in the menu bar. While a video plays the card may give no reading: a dash stands there then. The profile shows only while one is in force."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
