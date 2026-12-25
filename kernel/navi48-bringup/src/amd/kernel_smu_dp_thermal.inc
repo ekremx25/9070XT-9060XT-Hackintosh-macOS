@@ -27,6 +27,8 @@ struct DpThermalCapture {
     const volatile uint8_t*pinnedBar=dev.bar0;
     const volatile uint32_t*pinnedMmio=dev.rmmio;
     const uint64_t pinnedBarBytes=dev.bar0Size,pinnedMmioBytes=dev.rmmioSize;
+    bool beside=false,noted=false;      // 0.1.209: inside the video engine's bracket (vcn50Beside), where the messages together are one step of the serial
+    bool otherOwner() const { return beside?vcnrtOtherSmuOwner()||!vcn50Owned(dev):smu_query_probe_owned(); }
     // After timeout the command epoch is invalid. Only the lifetime-pinned
     // mappings may still be read under the same sequence owner. This predicate
     // is exclusively for observation, NEVER for another firmware request.
@@ -56,7 +58,7 @@ struct DpThermalCapture {
         if(dev.smuMetrics.activeGeneration!=generation)return 6;
         if(!dev.smuOnline)return 7;
         if(!smu_boot_clock_policy_known(dev))return 8;
-        if(smu_query_probe_owned())return 9;
+        if(otherOwner())return 9;
         if(!gDriverTableBootAddress.acknowledged||gDriverTableBootAddress.dev!=&dev)return 10;
         if(gDriverTableBootAddress.bar0!=dev.bar0||gDriverTableBootAddress.offset!=offset)return 11;
         if(!dev.vramMcBase||dev.vramMcBase>UINT64_MAX-offset||gDriverTableBootAddress.mc!=dev.vramMcBase+offset)return 12;
@@ -72,7 +74,7 @@ struct DpThermalCapture {
             dal_dp_thermal_owned(dev,token) && smu_boot_dpm_current(dev,epoch) &&
             __atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)==generation &&
             dev.smuMetrics.activeGeneration==generation && dev.smuOnline &&
-            smu_boot_clock_policy_known(dev) && !smu_query_probe_owned() &&
+            smu_boot_clock_policy_known(dev) && !otherOwner() &&
             gDriverTableBootAddress.acknowledged && gDriverTableBootAddress.dev==&dev &&
             gDriverTableBootAddress.bar0==dev.bar0 && gDriverTableBootAddress.offset==offset &&
             dev.vramMcBase && dev.vramMcBase<=UINT64_MAX-offset &&
@@ -133,6 +135,12 @@ static void smu_dp_thermal_watch_late(const DpThermalCapture&c,uint8_t poison,ui
     SMU_LOG("DP-THERMAL-LATE v1 resp=%x first_us=%llu after_request_us=%llu watched_us=%llu polls=%u retained=%u msg/arg=%x/%x table_changed_bytes=%u; observe-only no-write no-retry",
         first,(unsigned long long)firstUs,(unsigned long long)(firstUs&&firstUs>=requestUs?firstUs-requestUs:0),
         (unsigned long long)(probe_now_us()-start),polls,kept,msg,arg,changed);
+}
+static bool smu_dp_thermal_beside() { return gDpThermalActive && gDpThermalActive->beside; }
+// Whether this message moves the traffic serial: beside a video only the first one of a reading does.
+static bool smu_dp_thermal_counts() {
+    if(!smu_dp_thermal_beside())return true;
+    const bool first=!gDpThermalActive->noted;gDpThermalActive->noted=true;return first;
 }
 static bool smu_dp_thermal_table_owned() {
     return gDpThermalActive && gDpThermalActive->owns();
@@ -302,7 +310,7 @@ bool smu_dp_thermal_capture(const DeviceContext&dev,uint32_t token,
 // uncertain: the qualification stops, nothing is retried).
 static uint64_t gDpThermalMonitorLastUs;
 static uint32_t gDpThermalMonitorCount;
-bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Reading*out,uint64_t deadline){
+bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Reading*out,uint64_t deadline,bool beside){
     if(!out)return false;
     *out={};
     auto refuse=[&](n48tmon::Refusal r){out->refusal=static_cast<uint32_t>(r);return false;};
@@ -327,6 +335,7 @@ bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Read
     const auto limit=start+n48thermal::MaxTransferUs;
     DpThermalCapture capture{dev,token,tables.epoch,fanEpoch,
         dev.vramBase+kSMUDriverTableVRAMOffset,deadline<limit?deadline:limit};
+    capture.beside=beside;
     if(!capture.owns()||!smu_table_hdp_available(dev)||!dev.rmmio||uint64_t(n48dal::kPpsmcResp)*4+4>dev.rmmioSize||
        !dev.ip.isVersion(IPBlock::MP1,14,0,3)||!dev.ip.isVersion(IPBlock::GC,12,0,1)||
        SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_66)!=n48dal::kPpsmcMsg||
@@ -352,7 +361,7 @@ bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Read
             smu_dp_thermal_watch_late(capture,static_cast<uint8_t>(trace.poison&0xffu),trace.requestUs);
         return refuse(n48tmon::Refusal::Transport);
     };
-    uint64_t serial=out->serialStart;
+    uint64_t serial=out->serialStart,step=1;      // 0.1.209: beside a video the serial moves with the first message alone
     auto query=[&](uint32_t msg,uint32_t param,uint32_t&value){
         const auto now=probe_now_us();if(!capture.owns()||now>=capture.end||serial==UINT64_MAX)return false;
         trace.requestedMsg=msg;trace.requestedParam=param;trace.requestUs=now;trace.sent=0;
@@ -360,8 +369,8 @@ bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Read
         const auto rc=smu_dp_ppsmc_send(dev,msg,param,capture.end-now,&value,&sent);attempted|=sent;
         trace.rc=static_cast<uint32_t>(rc);trace.rcKnown=1;trace.sent=sent;
         if(msg==PPSMC::TransferTableSmu2Dram)trace.exportSent=sent;
-        if(rc!=kIOReturnSuccess||!sent||smu_traffic_serial()!=serial+1)return false;
-        ++serial;return capture.owns();
+        if(rc!=kIOReturnSuccess||!sent||smu_traffic_serial()!=serial+step)return false;
+        serial+=step;step=beside?0u:1u;return capture.owns();
     };
     trace.stage=n48smutrace::Stage::FeaturesLow;
     if(!query(PPSMC::GetRunningSmuFeaturesLow,0,out->featuresLo))return failed();

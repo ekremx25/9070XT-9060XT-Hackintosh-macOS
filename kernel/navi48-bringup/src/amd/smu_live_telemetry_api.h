@@ -3,6 +3,7 @@
 #include "../Navi48BootCaptureGate.h"
 #include "../Navi48PostEngineABI.h"
 #include "n48_tune_live_pure.h"
+#include "n48_thermal_monitor_pure.h"
 namespace amdgpu {
 struct DeviceContext;
 void smu_live_telemetry(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
@@ -21,6 +22,7 @@ bool dal_dp_tune_live(DeviceContext&,const n48captureboot::ReadTicket&,const n48
 void dal_tune_live(const DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void smu_tune_live_locked(const DeviceContext&,const n48captureboot::ReadTicket&,uint32_t token,const n48tunelive::Want&,n48tunelive::Report&,bool beside=false);
 void vcn50Profile(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);      // 0.1.208: beside a running video (vcn50_dal.inc)
+bool vcn50Reading(DeviceContext&,n48tmon::Reading*);      // 0.1.209: the temperature / clock / power reading there
 void smu_observe_mailboxes(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48MailboxObservation&);
 }
 namespace n48dcn { void tuneLive(const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&); }   // 0.1.199: under the kept DisplayPort owner
@@ -28,5 +30,6 @@ namespace n48vcnrt {
 void tuneLive(const amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);   // 0.1.199: without a DisplayPort owner
 bool besideVideo();      // 0.1.208: the video engine is on in the bracket of the kept DisplayPort owner, where a profile can be sent without stopping it
 void tuneBeside(amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
+bool readBeside(amdgpu::DeviceContext&,n48tmon::Reading*);      // 0.1.209: the temperature / clock / power reading the same way
 void sampleN44Sensors(const amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
 }

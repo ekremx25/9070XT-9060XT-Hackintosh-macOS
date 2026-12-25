@@ -1,11 +1,18 @@
 // roadmap-4k160 885: the temperature / fan reading's entry (amd/n48_thermal_monitor_pure.h). Included after navi48_foreign_clock.inc,
 // inside n48dcn. One flight with every DisplayPort operation (gDpLtBusy), and never between a 160 Hz hold and its adoption.
 static uint32_t gThermalReads;
+static uint32_t thermalMonitorFill(Navi48ThermalReading*out,const n48tmon::Reading&r,bool ok);
 uint32_t thermalMonitorRead(Navi48ThermalReading*out){
  if(!out)return 1;
  *out={};out->version=1;out->size=sizeof(*out);
  auto refuse=[&](n48tmon::Refusal r){out->rc=3;out->refusal=static_cast<uint32_t>(r);return 0u;};
  if(!gDcn.dev||!gDcn.armed)return refuse(n48tmon::Refusal::NoDevice);
+ // 0.1.209: a running video holds the display operation for its whole time; the reading then takes a turn between two pictures (vcn_service_runtime.inc)
+ if(n48vcnrt::besideVideo()){
+  n48tmon::Reading v{};
+  const bool ok=n48vcnrt::readBeside(*gDcn.dev,&v);
+  return thermalMonitorFill(out,v,ok);
+ }
  if(!dpOperationAcquire()){out->rc=2;out->refusal=static_cast<uint32_t>(n48tmon::Refusal::Busy);return 0;}
  struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
  const uint64_t now=::now_ns()/1000ull;
@@ -14,6 +21,9 @@ uint32_t thermalMonitorRead(Navi48ThermalReading*out){
      hold.heldUs,now,n48prehold::MaxPolicyAgeUs))return refuse(n48tmon::Refusal::AdoptPending);
  n48tmon::Reading r{};
  const bool ok=amdgpu::dal_dp_thermal_monitor(*gDcn.dev,&r,now+200000ull,&out->serial,&out->receipt);
+ return thermalMonitorFill(out,r,ok);
+}
+static uint32_t thermalMonitorFill(Navi48ThermalReading*out,const n48tmon::Reading&r,bool ok){
  out->count=++gThermalReads;
  out->featuresLo=r.featuresLo;out->featuresHi=r.featuresHi;out->automaticFan=n48tmon::automatic_fan(r);
  out->sentUs=r.sentUs;out->copiedUs=r.copiedUs;out->exportUs=r.exportUs;out->zeroRpmOff=r.zeroRpmOn?0u:1u;

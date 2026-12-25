@@ -71,18 +71,28 @@ static bool turnEnter(){
 // 0.1.208: an application's profile beside a running video. It takes a turn like a picture does, so it falls between two pictures and none is lost: a few
 // messages of about 1 ms. Nothing is asked of the video engine and nothing is stopped. Busy = nothing was sent, the driver asks again.
 bool besideVideo(){return powerReserved()&&keptOwnerReservation()&&n48vcn50::window()&&!n48vcn50::requested();}
-void tuneBeside(amdgpu::DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
- r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
- if(!turnBegin())return;
- if(!turnEnter()){turnEnd();return;}
+// `once` = one attempt: true = done with, false = nothing was sent.
+template<class F> static bool turnBeside(amdgpu::DeviceContext&dev,F&&once){
+ if(!turnBegin())return false;
+ if(!turnEnter()){turnEnd();return false;}
  struct Exit {~Exit(){leave();turnEnd();}} exit;
  for(unsigned i=0;i<20u;++i){      // a reader of the display clocks may hold them for a moment
   if(__atomic_load_n(&closing,__ATOMIC_ACQUIRE)||__atomic_load_n(&gYield,__ATOMIC_ACQUIRE)||!besideVideo()||!state.powered||!state.reserved||state.quarantined||
-     !context||context->dev!=&dev||!amdgpu::vcnrtOwnerHeld()||n48vcn48::pending()||n48vcn48::faulted())return;
-  amdgpu::vcn50Profile(dev,ticket,want,r);
-  if(r.outcome!=n48tunelive::Outcome::Busy||r.messages)return;
+     !context||context->dev!=&dev||!amdgpu::vcnrtOwnerHeld()||n48vcn48::pending()||n48vcn48::faulted())return false;
+  if(once())return true;
   IOSleep(1);
  }
+ return false;
+}
+void tuneBeside(amdgpu::DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ (void)turnBeside(dev,[&]{amdgpu::vcn50Profile(dev,ticket,want,r);return r.outcome!=n48tunelive::Outcome::Busy||r.messages;});
+}
+// 0.1.209: the temperature / clock / power reading the same way. false: out->refusal says why.
+bool readBeside(amdgpu::DeviceContext&dev,n48tmon::Reading*out){
+ bool ok=false;*out={};out->refusal=uint32_t(n48tmon::Refusal::Busy);
+ (void)turnBeside(dev,[&]{ok=amdgpu::vcn50Reading(dev,out);return ok||out->refusal!=uint32_t(n48tmon::Refusal::Busy);});
+ return ok;
 }
 // VCNYIELD-BEGIN (v3): a CREATE / DECODE / ENCODE that arrives while a display change holds the VCN off waits here, at the top
 // of native() before the native session lock (nothing is held), until the display side releases the VCN: at most 10 s (the

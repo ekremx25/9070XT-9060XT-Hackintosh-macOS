@@ -258,16 +258,16 @@ n48vcnrt::Code vcn50Power(const DeviceContext&dev,bool up,n48vcn50::Evidence&r){
 // VCN60-END
  return ok?Code::Ok:Code::Transport;
 }
-// 0.1.208: the messages of an application's profile while a video plays (n48vcn50::bundle). Same owner, same locks in the same order, same announcement
+// 0.1.208: a few ordinary messages of the power firmware while a video plays (n48vcn50::bundle). Same owner, same locks in the same order, same announcement
 // as vcn50Power; the video engine is not touched. The caller holds the runtime's turn, so no power step and no picture runs meanwhile.
-void vcn50Profile(DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
- r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
- if(!want.limits||!want.limitsReport||!n48psp::allowOuter(n48psp::Outer::Smu)||!n48vcn50::window())return;
- DpClockOperation op(vcn50Token());if(!op.held)return;
- SmuTrySeq trySeq;if(!trySeq.held)return;
- SmuSeq sequence;if(!sequence.held)return;
+// `send` runs the messages and says whether each one that went out was answered; all of them together move the traffic serial by one.
+template<class F> static n48vcn50::Bundle vcn50Beside(DeviceContext&dev,F&&send){
+ if(!n48psp::allowOuter(n48psp::Outer::Smu)||!n48vcn50::window())return n48vcn50::Bundle::Refused;
+ DpClockOperation op(vcn50Token());if(!op.held)return n48vcn50::Bundle::Refused;
+ SmuTrySeq trySeq;if(!trySeq.held)return n48vcn50::Bundle::Refused;
+ SmuSeq sequence;if(!sequence.held)return n48vcn50::Bundle::Refused;
  struct E {
-  DeviceContext&dev;const n48captureboot::ReadTicket&ticket;const n48tunelive::Want&want;n48tunelive::Report&r;
+  DeviceContext&dev;F&send;
   bool ready(){
    return !__atomic_load_n(&gDpClockHealthFault,__ATOMIC_ACQUIRE)&&!n48vcn50::requested()&&!vcn50Closing()&&
     !(__atomic_load_n(&gV50Transition,__ATOMIC_SEQ_CST)&1u)&&__atomic_load_n(&gV50Receipt,__ATOMIC_ACQUIRE)==gDpMemory.receipt&&
@@ -277,12 +277,28 @@ void vcn50Profile(DeviceContext&dev,const n48captureboot::ReadTicket&ticket,cons
   uint64_t serial(){return smu_traffic_serial();}
   uint64_t receipt(){return gDpMemory.receipt;}
   void announce(uint64_t s){__atomic_store_n(&gV50Before,s,__ATOMIC_RELEASE);__atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);}
-  bool messages(){smu_tune_live_locked(dev,ticket,0u,want,r,true);return r.outcome!=n48tunelive::Outcome::Fault;}
+  bool messages(){return send();}
   void commit(uint64_t s){gDpMemory.receipt=s;__atomic_store_n(&gV50Receipt,s,__ATOMIC_RELEASE);}
   void retire(){__atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);}
   void fault(){dp_clock_health_fault(n48dpclock::Ownership);}
- }e{dev,ticket,want,r};
- if(n48vcn50::bundle(e)==n48vcn50::Bundle::Fault)r.outcome=n48tunelive::Outcome::Fault;
+ }e{dev,send};
+ return n48vcn50::bundle(e);
+}
+// The limits of an application's profile.
+void vcn50Profile(DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ if(!want.limits||!want.limitsReport)return;
+ auto send=[&]{smu_tune_live_locked(dev,ticket,0u,want,r,true);return r.outcome!=n48tunelive::Outcome::Fault;};
+ if(vcn50Beside(dev,send)==n48vcn50::Bundle::Fault)r.outcome=n48tunelive::Outcome::Fault;
+}
+// 0.1.209: the temperature / clock / power reading (smu_dp_thermal_monitor): its three messages and nothing else. false: out->refusal says why.
+bool vcn50Reading(DeviceContext&dev,n48tmon::Reading*out){
+ if(!out)return false;
+ *out={};out->refusal=uint32_t(n48tmon::Refusal::Busy);
+ bool ok=false;
+ auto send=[&]{ok=smu_dp_thermal_monitor(dev,vcn50Token(),out,now_us()+200000ull,true);return out->refusal!=uint32_t(n48tmon::Refusal::Transport);};
+ if(vcn50Beside(dev,send)==n48vcn50::Bundle::Fault){out->refusal=uint32_t(n48tmon::Refusal::Transport);return false;}
+ return ok;
 }
 bool vcn50Close(){
 // VCN57-BEGIN

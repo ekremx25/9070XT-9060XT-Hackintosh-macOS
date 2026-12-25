@@ -32,6 +32,6 @@ uint64_t smu_dp_thermal_boot_seed_age_us();
 // roadmap-4k160 885: a temperature / fan reading under the DisplayPort memory owner kept for the boot (n48_thermal_monitor_pure.h).
 // dal_dp_thermal_monitor is the entry (takes the clock operation and the mailbox sequence); *serial / *receipt report what it compared.
 bool dal_dp_thermal_monitor(DeviceContext&,n48tmon::Reading*,uint64_t deadline,uint64_t*serial,uint64_t*receipt);
-bool smu_dp_thermal_monitor(const DeviceContext&,uint32_t token,n48tmon::Reading*,uint64_t deadline);
+bool smu_dp_thermal_monitor(const DeviceContext&,uint32_t token,n48tmon::Reading*,uint64_t deadline,bool beside=false);
 uint32_t dal_dp_thermal_monitor_epoch();   // 886: odd while a reading runs (n48tmon::reading_overlaps)
 }

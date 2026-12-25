@@ -127,6 +127,7 @@ static uint32_t gLiveMetricsFault;
 static bool smu_live_metrics_table_owned();
 static bool smu_dp_thermal_table_owned();
 static bool smu_dp_thermal_query_allowed(uint32_t,uint32_t);
+static bool smu_dp_thermal_beside();static bool smu_dp_thermal_counts();      // 0.1.209 (kernel_smu_dp_thermal.inc)
 
 bool smu_lock_enter()
 {
@@ -640,7 +641,7 @@ smu_dp_ppsmc_send(const DeviceContext &dev, uint32_t msgId, uint32_t param,
     if (!allowed || !budgetUs || budgetUs > 1000000u) return kIOReturnNotPermitted;
     SmuSeq seq;
     if (!seq.held) return kIOReturnNoResources;
-    if (smu_query_probe_owned()) return kIOReturnNotPermitted;
+    if (smu_dp_thermal_beside() ? vcnrtOtherSmuOwner() : smu_query_probe_owned()) return kIOReturnNotPermitted;      // 0.1.209: a reading beside a video
     if (!dev.smuOnline || !dev.ip.isResolved(IPBlock::MP1, 1)) return kIOReturnNotReady;
     // The known late UCLK handshake can hang with HDMI165 active. The160
     // trial must inherit the acknowledged boot1258 floor; never resend it.
@@ -654,7 +655,7 @@ smu_dp_ppsmc_send(const DeviceContext &dev, uint32_t msgId, uint32_t param,
         return kIOReturnBusy;
     const uint64_t start = probe_now_us();
     smu_boot_dpm_before_ppsmc(msgId, param);
-    smu_note_traffic();
+    if (smu_dp_thermal_counts()) smu_note_traffic();
     if (sent) *sent = true;
     WREG32(dev, regResp, 0);
     WREG32(dev, regArg, param);

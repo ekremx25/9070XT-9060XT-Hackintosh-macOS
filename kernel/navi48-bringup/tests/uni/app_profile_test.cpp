@@ -67,8 +67,24 @@ struct Beside {
     void retire() { ++transition; if (!faults && r.outcome != Outcome::Fault && !lost) look(); }
     void fault() { ++faults; }
 };
+// 0.1.209: the temperature reading beside a video: three messages, each of which looks at the serial itself (smu_dp_thermal_monitor's `step`).
+struct Reading3 {
+    int silentAt = 0, out = 0, faults = 0; uint64_t traffic = 7, held = 7, copy = 7, before = 0; uint32_t transition = 0;
+    void look() { CHECK((transition & 1u) ? traffic == before || traffic == before + 1 : traffic == copy, "a reader of the display clocks during a reading"); }
+    bool ready() { return !(transition & 1u) && copy == held; } bool owns() { look(); return true; }
+    uint64_t serial() { return traffic; } uint64_t receipt() { return held; }
+    void announce(uint64_t s) { before = s; ++transition; look(); }
+    bool messages() {
+        uint64_t own = traffic, step = 1; bool noted = false;
+        for (int i = 1; i <= 3; ++i) { if (!noted) { noted = true; ++traffic; } ++out; look(); if (i == silentAt) return false; if (traffic != own + step) return false; own += step; step = 0; }
+        return traffic == own;
+    }
+    void commit(uint64_t s) { held = s; look(); copy = s; look(); } void retire() { ++transition; if (!silentAt) look(); } void fault() { ++faults; }
+};
 static void beside() {
     using n48vcn50::Bundle; using n48vcn50::bundle;
+    { Reading3 r; CHECK(bundle(r) == Bundle::Done && r.out == 3 && r.held == 8 && r.copy == 8 && !r.faults && bundle(r) == Bundle::Done && r.held == 9, "two readings beside a video"); }
+    for (int at = 1; at <= 3; ++at) { Reading3 r; r.silentAt = at; CHECK(bundle(r) == Bundle::Fault && r.held == 7 && r.faults == 1 && r.out == at, "a reading without an answer: a fault, nothing more is sent"); }
     { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Done && c.ppt == 228 && c.cap == 1500 && b.r.outcome == Outcome::Applied, "a game ends beside a video");
       CHECK(b.traffic == 101 && b.held == 101 && b.copy == 101 && !(b.transition & 1u) && b.announced == 1 && !b.faults && b.looks > 12, "one step for all messages, committed");
       Beside back{c, Goal{243, 0, 0}, Clocks{1500, 0}, {}}; back.traffic = back.held = back.copy = 101;
