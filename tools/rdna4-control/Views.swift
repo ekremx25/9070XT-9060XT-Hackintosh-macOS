@@ -1,31 +1,35 @@
-// Views.swift - the window (Monitor / Fan / Performance / OC / Video) and the menu bar item.
+// Views.swift - the window (Monitor / Fan / Performance / OC / Apps / Video) and the menu bar item.
 import SwiftUI
 import Charts
 
 @main
 struct RDNA4ControlApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = Model()
+    @StateObject private var profiles = ProfileModel()
     var body: some Scene {
         WindowGroup("RDNA4 Control", id: "main") {
-            MainView().environmentObject(model).frame(minWidth: 760, minHeight: 600)
+            MainView().environmentObject(model).environmentObject(profiles).frame(minWidth: 760, minHeight: 600)
         }
         .windowResizability(.contentMinSize)
         MenuBarExtra {
-            MenuContent().environmentObject(model)
+            MenuContent().environmentObject(model).environmentObject(profiles)
         } label: {
-            Text(model.hotspot.map { "\($0)° · \(model.fan ?? 0)" } ?? "GPU")
+            Text((profiles.running == nil ? "" : "▸ ") + (model.hotspot.map { "\($0)° · \(model.fan ?? 0)" } ?? "GPU"))
         }
     }
 }
 
 struct MenuContent: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Text("Hot spot: \(m.hotspot.map { "\($0) °C" } ?? "–")")
         Text("Fan: \(m.fan.map { "\($0) rpm" } ?? "–")")
         Text("Busy boost: \(m.boostInForce.name.lowercased())")
         if !m.tune.inForce.isStock { Text("OC settings: \(m.tune.inForce.text)") }
+        if let r = p.running { Text("App profile: \(r.name)") }
         if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))") }
         Divider()
         Button("Open window") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
@@ -42,6 +46,7 @@ struct MainView: View {
                 FanView().tabItem { Label("Fan", systemImage: "fanblades") }
                 PerformanceView().tabItem { Label("Performance", systemImage: "speedometer") }
                 OCView().tabItem { Label("OC", systemImage: "slider.horizontal.3") }
+                ProfilesView().tabItem { Label("Apps", systemImage: "gamecontroller") }
                 VideoView().tabItem { Label("Video", systemImage: "play.rectangle") }
             }
             .padding()
@@ -293,6 +298,7 @@ struct PerformanceView: View {
 // it is written anew for this driver, none of LACT's code is used. The ranges are the card's own limits and the driver's bounds.
 struct OCView: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     @State private var charts = false
     @State private var confirmBold = false
     var body: some View {
@@ -456,7 +462,8 @@ struct OCView: View {
     private func wattsText(_ w: Int?) -> String {
         guard let w else { return "–" }
         let t = m.tune
-        return t.watts > 0 ? "\(w)/\(t.watts * (100 - t.inForce.pptCut) / 100) W" : "\(w) W"
+        let percent = p.running?.percent ?? (100 - t.inForce.pptCut)      // an app's profile can have its own limit
+        return t.watts > 0 ? "\(w)/\(t.watts * percent / 100) W" : "\(w) W"
     }
     private func throttling(_ s: CardStats?) -> String {
         guard let s, s.coreMHz != nil else { return "–" }

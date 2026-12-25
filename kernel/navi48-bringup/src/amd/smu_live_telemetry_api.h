@@ -12,6 +12,10 @@ void smu_n44_sensors_locked(const DeviceContext&,const n48captureboot::ReadTicke
 // smu_tune_live_attempt = the whole step (reads NVRAM, writes the run marker, picks the path); dal_dp_tune_live / dal_tune_live = the two owners;
 // smu_tune_live_locked = the messages, under the owner and the mailbox lock.
 bool smu_tune_live_attempt(DeviceContext&,const n48captureboot::ReadTicket&,bool tune,bool fan,bool last,char*text,size_t cap);
+// 0.1.203 (n48_app_profile_pure.h, kernel_smu_app_profile.inc): one switch to a slot of navi48-profiles. true = busy, nothing sent, ask again.
+bool smu_app_profile_attempt(DeviceContext&,const n48captureboot::ReadTicket&,const n48prof::Table&,uint32_t slot,bool*done,char*text,size_t cap);
+bool smu_app_profile_current(const DeviceContext&);      // the last switch still holds (the power firmware was not started again since)
+bool smu_app_profile_needed(const n48prof::Table&,uint32_t slot);      // false: slot 0 with nothing to undo and no power limit of the OC page
 bool dal_dp_tune_live(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void dal_tune_live(const DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void smu_tune_live_locked(const DeviceContext&,const n48captureboot::ReadTicket&,uint32_t token,const n48tunelive::Want&,n48tunelive::Report&);

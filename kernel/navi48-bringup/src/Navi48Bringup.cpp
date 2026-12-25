@@ -1128,23 +1128,27 @@ bool Navi48Bringup::bootArgsLineHas(const char *name) {
 #include "Navi48BringupUsbQuiesce.inc"
 
 #include "Navi48BringupLive.inc"      // 0.1.199: settings changed while the system runs
+#include "Navi48BringupProfile.inc"   // 0.1.203: the settings of the running application
 
 // 0.1.198: the run marker of the undervolt / power limit (n48_tune_pure.h). Written at most twice in a session that asked for it, never otherwise.
 static uint32_t gTuneHung;
 static char gTuneMark;      // the last state this session wrote
 void navi48_tune_note_hang() { __atomic_store_n(&gTuneHung, 1u, __ATOMIC_RELEASE); }
-bool navi48_tune_mark(char state) {
+bool navi48_nvram_mark(const char *name, char state) {      // one character, written and read back
 	bool ok = false;
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 		if (OSData *d = OSData::withBytes(&state, 1)) {
-			ok = options->setProperty("navi48-tune-run", d);
-			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-tune-run");
+			ok = options->setProperty(name, d);
+			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", name);
 			d->release();
 		}
 		options->release();
 	}
 	char back[8] = {};
-	if (!ok || navi48_nvram_text("navi48-tune-run", back, sizeof back - 1) < 1 || back[0] != state) return false;
+	return ok && navi48_nvram_text(name, back, sizeof back - 1) >= 1 && back[0] == state;
+}
+bool navi48_tune_mark(char state) {
+	if (!navi48_nvram_mark("navi48-tune-run", state)) return false;
 	gTuneMark = state;
 	return true;
 }
@@ -2671,6 +2675,7 @@ bool Navi48Bringup::start(IOService *provider) {
 	}
 	armFinalReset();      // After the ladder, so the stage it reached is known
 	liveStart();          // 0.1.199: settings changed while the system runs (after the ladder: the card is up)
+	profileStart();       // 0.1.203: the settings of the running application
 	armUsbQuiesce();      // Before registerService (the platform halt action is installed by it)
 	registerService();
 	return true;

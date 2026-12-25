@@ -22,6 +22,13 @@
 #include "amd/n48_thermal_monitor_pure.h"
 #include "amd/n44_sensors.h"
 
+static uint64_t navi48_uptime_s() {
+	uint64_t t = 0, ns = 0;
+	clock_get_uptime(&t);
+	absolutetime_to_nanoseconds(t, &ns);
+	return ns / 1000000000ull;
+}
+
 static constexpr uint32_t kLiveTune = 1u, kLiveFan = 2u, kLiveStats = 4u, kLiveStepMs = 2000u, kLiveTries = 300u;
 
 void Navi48Bringup::boostSet(uint32_t nvram, bool on, bool smart) {
@@ -59,9 +66,14 @@ void Navi48Bringup::liveHold(bool on) {
 	if (!liveCall) return;
 	__atomic_store_n(&liveHeld, on ? 1u : 0u, __ATOMIC_RELEASE);
 	if (on) {
+		if (profCall) { thread_call_cancel_wait(profCall); thread_call_cancel_wait(profCall); }      // 0.1.203
 		thread_call_cancel_wait(liveCall);
 		thread_call_cancel_wait(liveCall);      // a running attempt may have queued itself again before it saw the flag
-	} else if (__atomic_load_n(&liveWant, __ATOMIC_ACQUIRE)) liveQueue(5000);
+	} else {
+		if (__atomic_load_n(&liveWant, __ATOMIC_ACQUIRE)) liveQueue(5000);
+		__atomic_store_n(&profFrom, navi48_uptime_s(), __ATOMIC_RELEASE);
+		profileQueue(5000);      // 0.1.203: after a sleep the power firmware is a new one: the profile (or the OC page's power limit) goes out again
+	}
 }
 
 void Navi48Bringup::liveStop() {
@@ -69,6 +81,7 @@ void Navi48Bringup::liveStop() {
 	liveHold(true);
 	thread_call_free(liveCall);
 	liveCall = nullptr;
+	if (profCall) { thread_call_free(profCall); profCall = nullptr; }
 }
 
 void Navi48Bringup::liveStats() {
@@ -167,13 +180,14 @@ IOReturn Navi48Bringup::setProperties(OSObject *properties) {
 		const uint32_t bst = ::navi48_nvram_u32("navi48-boost");
 		if (n48boost::nvram_once(bst)) return kIOReturnUnsupported;      // 1 = "the next start only": not a mode to switch to
 		const bool smart = n48boost::nvram_smart(bst), on = n48boost::nvram_always(bst) || smart;
-		boostSet(bst, on, smart);
+		if (!profBoost) boostSet(bst, on, smart);      // 0.1.203: a running profile keeps its own until it ends
 		char text[64];
-		snprintf(text, sizeof text, "applied: busy boost %s", !on ? "off" : smart ? "smart" : "always");
+		snprintf(text, sizeof text, "applied: busy boost %s%s", !on ? "off" : smart ? "smart" : "always", profBoost ? " (after the profile)" : "");
 		liveSay(text);
 		N48LOG("live settings: %s", text);
 		return kIOReturnSuccess;
 	}
+	if (const char *name = s->getCStringNoCopy()) if (!strncmp(name, "profile", 7)) return profileAsk(name);
 	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : s->isEqualTo("stats") ? kLiveStats : 0u;
 	if (!bit) return kIOReturnBadArgument;
 	if (bit != kLiveStats && !liveTuneOn) return kIOReturnUnsupported;      // saved for the next start

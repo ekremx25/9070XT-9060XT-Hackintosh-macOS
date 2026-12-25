@@ -9,8 +9,8 @@
 //     the /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle symlinks that let Safari's GPU process load Metal and the
 //     video driver, `csrutil authenticated-root status`.
 // Writes (through macOS's own administrator dialog; this app never sees the password): only the driver's own NVRAM keys
-//   navi48-fan-curve, navi48-fan-zero, navi48-boost, navi48-tune + navi48-tune-run, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
-// Everything written takes effect at the next restart: the kernel driver applies fan and clock settings only at boot.
+//   navi48-fan-curve, navi48-fan-zero, navi48-boost, navi48-tune + navi48-tune-run, navi48-profiles + navi48-profiles-run, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
+// The busy boost and the apps' profiles (Profiles.swift) change while the system runs; everything else takes effect at the next restart.
 import Foundation
 import IOKit
 import CoreMedia

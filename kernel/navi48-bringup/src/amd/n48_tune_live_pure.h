@@ -17,6 +17,7 @@
 // A step that cannot start sends nothing and changes nothing. Only an unanswered message is a fault.
 #pragma once
 #include "n48_tune_pure.h"
+#include "n48_app_profile_pure.h"
 
 namespace n48tunelive {
 
@@ -28,6 +29,8 @@ struct Want {
     bool fan = false; bool curve = false;              // fan && !curve: the card's own automatic curve again
     n48fan::Request points;                            // points.curve when curve
     int zero = -1;                                     // with fan: Zero RPM 0 off, 1 on, -1 as it is
+    // 0.1.203: instead of all that, the power limit and the highest clock of an application (n48_app_profile_pure.h) under the same owners: no table at all
+    const n48prof::Goal *limits = nullptr; uint32_t mhzNow = 0; n48prof::Report *limitsReport = nullptr;
     bool any() const { return tune || fan; }
 };
 
@@ -54,7 +57,7 @@ inline const char *whyName(Why w) {
     }
     return "?";
 }
-struct Reply { bool sent = false; uint32_t response = 0; };     // response 0 = no answer, 1 = OK, anything else = a "no"
+struct Reply { bool sent = false; uint32_t response = 0, value = 0; };     // response 0 = no answer, 1 = OK, anything else = a "no"; value = the argument register of an OK
 struct Report {
     Outcome outcome = Outcome::None; Why why = Why::None;
     uint32_t messages = 0, response = 0, mask = 0, uploads = 0, moved = 0;      // moved: bytes outside the settings that the firmware changed itself

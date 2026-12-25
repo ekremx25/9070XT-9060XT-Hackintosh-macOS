@@ -1,0 +1,72 @@
+// Host test for the settings of one application (src/amd/n48_app_profile_pure.h, 0.1.203) against a mock power firmware: the NVRAM text, the
+// watts and the clock of a slot, and every message with a busy mailbox, a "no" and no answer.
+//   tests/run_tests.sh --only app_profile_test
+#include "../../src/amd/n48_app_profile_pure.h"
+#include <cstdio>
+#include <cstring>
+#include <vector>
+static int checks = 0, fails = 0;
+#define CHECK(c, what) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, what); } } while (0)
+using namespace n48prof;
+
+struct Card {
+    uint32_t ppt = 304, cap = kNoCap, mailbox = 1; int messages = 0, settles = 0, busyAt = 0, silentAt = 0, noAt = 0;
+    bool ignoreSet = false; uint32_t roundTo = 1; bool owned = true; std::vector<uint32_t> log;
+};
+struct IO {
+    Card &c;
+    bool owns() { return c.owned; }
+    void message(uint32_t m, uint32_t p, Reply &r) {
+        r = Reply{};
+        if (c.mailbox != 1 || c.busyAt == c.messages + 1) return;
+        ++c.messages; r.sent = true; c.log.push_back(m);
+        CHECK(m == kMsgSetPpt || m == kMsgGetPpt || m == kMsgSetSoftMax, "only the three messages");
+        if (c.silentAt == c.messages) { c.mailbox = 0; return; }
+        if (c.noAt == c.messages) { c.mailbox = r.response = 0xff; return; }
+        r.response = 1;
+        if (m == kMsgGetPpt) { CHECK(p == 0, "AC"); r.value = c.ppt; }
+        if (m == kMsgSetPpt) { CHECK(p >= 200 && p <= 340, "watts inside the board's range"); if (!c.ignoreSet) c.ppt = p / c.roundTo * c.roundTo; }
+        if (m == kMsgSetSoftMax) { CHECK(p == kNoCap || (p >= kMinMHz && p <= kMaxMHz), "clock"); c.cap = p; }
+    }
+    void settle(Reply &r) { r = Reply{}; ++c.messages; ++c.settles; r.sent = true; if (c.silentAt == c.messages) { c.mailbox = 0; return; } c.mailbox = r.response = 1; }
+};
+static Report go(Card &c, uint32_t w, uint32_t mhz, uint32_t now) { IO io{c}; Report r; run(io, Goal{w, mhz}, now, r); return r; }
+static bool ok(const char *s, Table &t) { return parse(s, std::strlen(s), t); }
+
+int main() {
+    Table t;
+    CHECK(ok("", t) && t.count == 0, "empty");
+    CHECK(ok("80:2600:0,110:0:3,0:0:-", t) && t.count == 3 && t.slot[1].pct == 80 && t.slot[1].mhz == 2600 && t.slot[1].boost == 0 && t.slot[2].pct == 110 && t.slot[2].mhz == 0 &&
+          t.slot[2].boost == 3 && t.slot[3].pct == 0 && t.slot[3].boost == -1 && t.slot[0].pct == 0, "three slots");
+    CHECK(parse("80:0:0\0", 7, t) && t.count == 1, "the closing 0 of NVRAM text");
+    CHECK(ok("70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:3500:2", t) && t.count == 8, "eight slots");
+    for (const char *bad : {"70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:0:2", "69:0:0", "111:0:0", "80:999:0", "80:3501:0", "80:0:1", "80:0:4", "80:0", "80", ":0:0",
+                            "80:0:0,", ",80:0:0", "80:0:0;80:0:0", "80:0:0 ", "-80:0:0", "80:99999:0", "80:0:--", "80:0:-1", "a", "080000:0:0"}) {
+        t.count = 5; CHECK(!ok(bad, t) && t.count == 0, bad);
+    }
+    CHECK(asked("profile:0") == 0 && asked("profile:8") == 8, "asked");
+    for (const char *bad : {"profile:9", "profile:", "profile:10", "profile", "tune", "", "profile:-1", "Profile:1"}) CHECK(asked(bad) == -1, bad);
+    CHECK(asked(nullptr) == -1, "null");
+
+    CHECK(watts(304, 340, 80) == 243 && watts(304, 340, 110) == 334 && watts(304, 320, 110) == 320 && watts(304, 340, 100) == 304 && watts(304, 340, 70) == 212, "watts");
+    CHECK(!watts(0, 340, 80) && !watts(304, 0, 80) && !watts(304, 340, 0) && !watts(304, 340, 69) && !watts(304, 340, 111), "no watts");
+    CHECK(cap(0, 1500) == 0 && cap(2600, 1500) == 2600 && cap(1000, 1500) == 1500 && cap(1000, 0) == 1000, "cap over the floor");
+
+    { Card c; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == 2600 && r.before == 304 && r.after == 243 && r.mhz == 2600 && r.messages == 4, "both");
+      r = go(c, 243, 2600, 2600); CHECK(r.outcome == Outcome::Same && r.messages == 1, "the same again sends one query");
+      r = go(c, 304, 0, 2600); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && c.cap == kNoCap && r.mhz == 0, "back"); }
+    { Card c; auto r = go(c, 0, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && r.messages == 1, "no power message without a known limit"); }
+    { Card c; auto r = go(c, 0, 0, 0); CHECK(r.outcome == Outcome::Same && c.messages == 0, "nothing to do sends nothing"); }
+    { Card c; c.owned = false; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Busy && c.messages == 0, "not ours"); }
+    { Card c; c.ignoreSet = true; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Unconfirmed && c.ppt == 304 && r.restored && c.cap == kNoCap && r.mhz == 0, "ignored: put back, no clock sent"); }
+    { Card c; c.roundTo = 10; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Unconfirmed && !r.restored && c.ppt == 300, "a value that cannot be put back is said"); }
+    for (int at = 1; at <= 4; ++at) {
+        { Card c; c.busyAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.messages == uint32_t(at - 1) && r.outcome == (at <= 2 ? Outcome::Busy : Outcome::Unconfirmed), "busy"); }
+        { Card c; c.silentAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Fault && r.messages == uint32_t(at) && c.settles == 0 && c.messages == at, "silent: nothing after it"); }
+        { Card c; c.noAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Rejected && c.settles == 1 && c.mailbox == 1 && r.messages == uint32_t(at + 1) && r.mhz == 0, "no: one settle, nothing after it"); }
+    }
+    { Card c; c.noAt = 1; c.silentAt = 2; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Fault, "no answer to the settle"); }
+    for (uint32_t o = 0; o <= 6; ++o) CHECK(name(Outcome(o))[0] != '?', "name");
+    std::printf("app profile: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}

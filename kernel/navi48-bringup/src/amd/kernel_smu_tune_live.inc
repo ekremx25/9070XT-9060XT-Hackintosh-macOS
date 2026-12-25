@@ -48,6 +48,7 @@ struct SmuTuneLiveIO {
         probe_mailbox_snapshot(dev, after, n48dal::kRegMsg, n48dal::kRegArg, n48dal::kRegResp);
         const bool ours = RREG32(dev, n48dal::kPpsmcMsg) == msg && dal[0] == after[0] && dal[1] == after[1] && dal[2] == after[2];
         out.response = resp == 0xFFFFFFFFu || !ours ? 0u : resp;
+        if (out.response == SMUResp::OK) out.value = RREG32(dev, n48dal::kPpsmcArg);
         SMU_LOG("tune live: message %#x %u: answer %#x in %llu us%s", msg, param, resp, (unsigned long long)(probe_now_us() - start), ours ? "" : " (another writer)");
         if (!out.response) {      // uncertain: nobody writes to this mailbox again in this session
             __atomic_store_n(&gPpsmcEarlyPending, 1u, __ATOMIC_RELEASE);
@@ -58,6 +59,13 @@ struct SmuTuneLiveIO {
     bool answered() const { return RREG32(dev, n48dal::kPpsmcResp) == SMUResp::OK; }
     void exportTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableSmu2Dram, 8, o); }
     void importTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableDram2Smu, 8, o); }
+    // 0.1.203: the three messages of an application's profile and nothing else (the parameters come from n48prof::run)
+    void message(uint32_t msg, uint32_t param, n48prof::Reply &o) {
+        o = {};
+        if ((msg != n48prof::kMsgGetPpt && msg != n48prof::kMsgSetPpt && msg != n48prof::kMsgSetSoftMax) || !answered()) return;
+        n48tunelive::Reply r; send(msg, param, r); o.sent = r.sent; o.response = r.response; o.value = r.value;
+    }
+    void settle(n48prof::Reply &o) { n48tunelive::Reply r; settle(r); o.sent = r.sent; o.response = r.response; o.value = r.value; }
     void settle(n48tunelive::Reply &o) { send(PPSMC::GetSmuVersion, 0, o); }      // after a "no": a harmless query, its OK replaces the "no" in the answer register
     bool copy(uint8_t *dst, uint32_t bytes) {
         if (bytes != n48tunelive::WindowBytes || !owns()) return false;
@@ -82,7 +90,7 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
     r = n48tunelive::Report{};
     r.outcome = n48tunelive::Outcome::Busy; r.why = n48tunelive::Why::Owner;
     const auto &probe = gZeroRpmProbe;
-    if (n48fan::qualifyGeneric(probe) != n48zero::Reason::None) { r.outcome = n48tunelive::Outcome::Refused; r.why = n48tunelive::Why::NoCapture; return; }
+    if (want.limits ? !want.limitsReport : n48fan::qualifyGeneric(probe) != n48zero::Reason::None) { r.outcome = n48tunelive::Outcome::Refused; r.why = n48tunelive::Why::NoCapture; return; }
     const auto &a = gDriverTableBootAddress;
     if (!ticket.current(&dev) || !dev.rmmio || uint64_t(n48dal::kPpsmcResp) * 4 + 4 > dev.rmmioSize || !dev.ip.isResolved(IPBlock::MP1, 1) ||
         SOC15_REG_OFFSET_BIDX(dev, IPBlock::MP1, 1, MP1Regs::C2PMSG_66) != n48dal::kPpsmcMsg ||
@@ -90,18 +98,27 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
         SOC15_REG_OFFSET_BIDX(dev, IPBlock::MP1, 1, MP1Regs::C2PMSG_90) != n48dal::kPpsmcResp ||
         dev.vramBase > UINT64_MAX - kSMUDriverTableVRAMOffset || gLiveMetricsActive || gDpThermalActive) return;
     const uint64_t start = probe_now_us(), offset = dev.vramBase + kSMUDriverTableVRAMOffset, end = start + 4 * SmuTuneLiveIO::kAnswerUs;
-    const auto fan = n48fan::locateLimits(probe.samples[0].raw, probe.samples[0].changedEnd);
-    const auto lim = n48tune::limits(fan, probe.samples[0].raw);
-    gFanLimits = fan; smu_tune_read_limits(fan, probe);
+    auto limits = [&](SmuTuneLiveIO &io) {      // 0.1.203
+        n48prof::run(io, *want.limits, want.mhzNow, *want.limitsReport);
+        const auto o = want.limitsReport->outcome;
+        r.messages = want.limitsReport->messages; r.response = want.limitsReport->response;
+        r.outcome = o == n48prof::Outcome::Fault ? n48tunelive::Outcome::Fault : o == n48prof::Outcome::Busy ? n48tunelive::Outcome::Busy : n48tunelive::Outcome::Same;
+        r.why = n48tunelive::Why::None;
+    };
+    const auto fan = want.limits ? n48fan::Limits{} : n48fan::locateLimits(probe.samples[0].raw, probe.samples[0].changedEnd);
+    const auto lim = want.limits ? n48tune::Limits{} : n48tune::limits(fan, probe.samples[0].raw);
+    if (!want.limits) { gFanLimits = fan; smu_tune_read_limits(fan, probe); }
     N48LogQuiet quiet;      // as the temperature reading: a verbose console must not stretch the hold
     if (token) {
         n48dpmem::BootTables tables{};
         if (!smu_boot_dpm_copy(dev, &tables)) return;
         DpThermalCapture guard{dev, token, tables.epoch, a.generation, offset, end};
         SmuTuneLiveIO io{dev, ticket, &guard, a.generation, offset, end};
+        if (want.limits) return limits(io);
         n48tunelive::run(io, want, lim, fan, probe.samples[2].raw, r);
     } else {
         SmuTuneLiveIO io{dev, ticket, nullptr, a.generation, offset, end};
+        if (want.limits) return limits(io);
         n48tunelive::run(io, want, lim, fan, probe.samples[2].raw, r);
     }
 }
@@ -116,6 +133,7 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
         if (why != n48tune::Reason::None && why != n48tune::Reason::NoRequest) { snprintf(text, cap, "refused: undervolt: %s", n48tune::reasonName(why)); return false; }
         w.tune = true;
         const uint32_t now = gTuneInForce ? gTuneRequest.memUp : 0u;      // the memory clock of this session stays; a new one is for the next start
+        w.request.pptCut = gPowerByMessage ? 0 : w.request.pptCut;      // 0.1.203: the power limit is slot 0 of the profiles
         memoryLater = w.request.memUp != now;
         w.request.memUp = now;
     }

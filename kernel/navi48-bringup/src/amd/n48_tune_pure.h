@@ -121,12 +121,14 @@ inline bool inRange(const Request &r, const Limits &l) {      // everything but 
 // first word of CustomSkuTable_t and MsgLimits.Power[0][AC] (the most a message may ask for) stands before the limits pair: with the interface
 // 0x33 firmware 832 bytes behind and 116 bytes before it (RX 9070 XT: 304 W, at most 340 W). Checked, not assumed: 0 = not shown.
 constexpr uint32_t CustomSkuFromLimits = 832, MsgPowerBeforeLimits = 116;
-inline uint32_t boardWatts(const n48fan::Limits &f, const uint8_t *combo, uint32_t bytes) {
+inline uint32_t boardWatts(const n48fan::Limits &f, const uint8_t *combo, uint32_t bytes, uint32_t *message = nullptr) {      // *message: MsgLimits.Power[0][AC]
+    if (message) *message = 0;
     if (!f.valid || !combo || f.offset < MsgPowerBeforeLimits || f.offset + CustomSkuFromLimits + 40 > bytes) return 0;
     const uint8_t *c = combo + f.offset + CustomSkuFromLimits, *m = combo + f.offset - MsgPowerBeforeLimits;
     const uint32_t w = n48fan::u16(c), most = n48fan::u16(m);
     if (w < 80 || w > 600 || most < w || most > 2 * w || n48fan::u16(m + 2) < w) return 0;
     for (uint32_t i = 20; i < 24; i += 2) if (n48fan::u16(c + i) < 80 || n48fan::u16(c + i) > 125) return 0;      // TemperatureLimit[edge, hot spot] follow
+    if (message) *message = most;
     return w;
 }
 

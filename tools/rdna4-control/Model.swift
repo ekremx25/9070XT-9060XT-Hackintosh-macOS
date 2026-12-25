@@ -127,11 +127,18 @@ final class Model: ObservableObject {
         if let z = zeroSaved, z != zeroInForce { out.append("Zero RPM") }
         if boostSaved != boostInForce { out.append("Busy boost") }
         // a setting the driver looked at and did not take (held, refused) does not come with one more restart
-        if tune.known, tuneSaved != tune.inForce, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
+        if tune.known, tuneSaved != tune.inForce, !powerOnItsWay, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
         if let g = gfxMinSaved {
             if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU clock floor") }
         } else if gfxMinInForce.contains("MHz") { out.append("GPU clock floor") }
         return out
+    }
+
+    /// 0.1.203: the OC page's power limit goes out some seconds after the displays are up; until then only that part is missing.
+    private var powerOnItsWay: Bool {
+        guard let a = Driver.bringupProperty("Navi48,Profile").flatMap({ ProfileAnswer($0) }), a.starting else { return false }
+        var t = tuneSaved; t.pptCut = 0
+        return t == tune.inForce
     }
 
     // ---- saving ----
@@ -198,7 +205,7 @@ final class Model: ObservableObject {
     func saveTune(_ t: Tune) {
         guard tune.known, tune.allows(t) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0"], what: t.isStock ? "Stock voltage, power limit and clocks" : "OC settings (\(t.text))", now: "tune")
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0"], what: t.isStock ? "Stock voltage, power limit and clocks" : "OC settings (\(t.text))", now: "tune")
     }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {

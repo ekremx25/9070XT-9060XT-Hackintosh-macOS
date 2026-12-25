@@ -1138,6 +1138,7 @@ smu_log_metrics(const SmuMetricsResult &res)
 #include "kernel_live_telemetry.inc"
 #include "kernel_smu_dp_thermal.inc"
 #include "kernel_smu_tune_live.inc"   // 0.1.199: undervolt / power limit / fan curve while the system runs
+#include "kernel_smu_app_profile.inc"   // 0.1.203: the power limit and the highest clock of an application's profile
 #include "kernel_smu_observe.inc"
 } // namespace amdgpu
 

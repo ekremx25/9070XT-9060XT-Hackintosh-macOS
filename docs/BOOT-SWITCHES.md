@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-235 names: 20 settings, 26 named in the notes, 189 for development.
+237 names: 20 settings, 26 named in the notes, 191 for development.
 
 ## Settings (20): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -46,7 +46,7 @@ for development: those names are not settings, and a name can go when the experi
 |---|---|---|---|---|
 | `navi48-appkeep` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
 | `navi48-apps` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/native_s1c.cpp` | installer, installer/defaults, mesa/new-files, metal/navi48metal, services/LaunchDaemons, services/navi48 |
-| `navi48-boost` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/Navi48BringupLive.inc` | installer, tools/rdna4-control |
+| `navi48-boost` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/Navi48BringupLive.inc` (+1) | installer, tools/rdna4-control |
 | `navi48-d2cur` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
 | `navi48-dp2nodown` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-mainnodepth` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
@@ -71,7 +71,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (189): no user document
+## Development (191): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -191,6 +191,8 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-poweroff` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-ppsmc-table-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults |
 | `navi48-ppsmc-uclk-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults |
+| `navi48-profiles` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupProfile.inc` | tools/rdna4-control |
+| `navi48-profiles-run` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_app_profile.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | tools/rdna4-control |
 | `navi48-psp` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults |
 | `navi48-quarcanary` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-row120` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scan.inc` | mesa/new-files |

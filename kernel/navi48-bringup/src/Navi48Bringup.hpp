@@ -39,6 +39,7 @@
 #include "amd/amdgpu_init.h"
 #include "Navi48DpSnapshotCopy.h"
 #include "Navi48BootCaptureGate.h"
+#include "amd/n48_app_profile_pure.h"   // 0.1.203
 #include "Navi48LiveTelemetryABI.h"
 struct Navi48Counters;
 
@@ -310,6 +311,19 @@ private:
 	void liveSay(const char *text);
 	void boostSet(uint32_t nvram, bool on, bool smart);
 	static void liveTick(thread_call_param_t, thread_call_param_t);
+	// 0.1.203: the settings of the running application (Navi48BringupProfile.inc)
+	thread_call_t profCall { nullptr };
+	n48prof::Table profTable;
+	volatile UInt32 profWant { 0 }, profReload { 0 };
+	volatile UInt64 profUntil { 0 }, profFrom { 0 };
+	uint64_t profOwned { 0 };
+	uint32_t profNow { 0 }, profSeq { 0 }, profWaiting { 0 };
+	bool profFailed { false }, profBoost { false };
+	void profileStart();
+	void profileQueue(uint32_t ms);
+	void profileSay(uint32_t slot, const char *text);
+	IOReturn profileAsk(const char *name);
+	static void profileTick(thread_call_param_t, thread_call_param_t);
 public:
 	IOReturn setProperties(OSObject *properties) override;
 };

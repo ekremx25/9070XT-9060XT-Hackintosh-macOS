@@ -14,14 +14,18 @@ static uint8_t gFanPayload[n48fan::OdBytes];
 static n48tune::Request gTuneRequest;
 static n48tune::Limits gTuneLimits;
 static bool gTuneLimitsRead;
-static uint32_t gTuneWatts;          // 0.1.200: the board's own power limit, 0 = not found
+static uint32_t gTuneWatts, gTuneMsgWatts;          // 0.1.200: the board's own power limit, 0 = not found; 0.1.203: the most a message may ask for
+// 0.1.203: the power limit goes to the firmware as a message after the start (n48_app_profile_pure.h), not as a percentage in this table. Off (as before)
+// after a start on which the firmware did not take that message: NVRAM navi48-profiles-run = 2, which RDNA4 Control clears with the next save.
+static bool gPowerByMessage, gPowerBaseInForce;
+static int gPowerBaseCut;            // the OC page's power setting, per cent below the board's limit (negative = above)
 static uint32_t gTuneMemStock, gTuneMemRoom;      // 0.1.201: the stock highest memory clock (0 = not one this driver knows) and how far above it a request may go
 static bool gTuneMemoryMissed;       // 0.1.201: this start asked for a higher memory clock and does not run at it (kernel_smu_dp_thermal.inc)
 // From this start's own capture (combo table, OverDrive table), all of it before anything is changed. The memory clock is offered on Navi 48 only.
 static void smu_tune_read_limits(const n48fan::Limits &f, const n48odprobe::Report &p) {
     gTuneLimits = n48tune::limits(f, p.samples[0].raw);
     if (card().kind != CardKind::Navi48) gTuneLimits.mem = false;
-    gTuneWatts = n48tune::boardWatts(f, p.samples[0].raw, p.samples[0].changedEnd);
+    gTuneWatts = n48tune::boardWatts(f, p.samples[0].raw, p.samples[0].changedEnd, &gTuneMsgWatts);
     gTuneMemStock = n48tune::memStock(p.samples[2].raw); gTuneMemRoom = n48tune::maxMemUp(gTuneLimits, p.samples[2].raw);
     gTuneLimitsRead = true;
 }
@@ -36,7 +40,7 @@ static int gFanLiveZero = -1;      // 0.1.202: Zero RPM as the last live read-ba
 static bool gFanLiveInForce;      // 0.1.199: the curve in gFanRequest was put in force by a live change of this SMU lifetime (kernel_smu_tune_live.inc)
 static uint32_t gTuneReason = uint32_t(n48tune::Reason::NoRequest);
 static void smu_tune_hold(n48tune::Reason why) {
-    gTuneStart = n48tune::Start::Hold; gTuneInForce = false; gTuneReason = uint32_t(why);
+    gTuneStart = n48tune::Start::Hold; gTuneInForce = false; gTuneReason = uint32_t(why); gPowerBaseCut = 0;
     const bool ok = navi48_tune_mark('2');
     SMU_LOG("tune: %s: the card stays at stock from the next start on (navi48-tune-run=2 %s)", n48tune::reasonName(why), ok ? "written" : "NOT written");
 }
@@ -44,6 +48,8 @@ static void smu_tune_hold(n48tune::Reason why) {
 void smu_tune_latch() {
     if (gTuneLatched) return;
     gTuneLatched = true;
+    char run[8] = {};
+    gPowerByMessage = !navi48_nvram_text("navi48-profiles-run", run, sizeof run - 1) || run[0] != '2';
     char t[24] = {}; const size_t tl = navi48_nvram_text("navi48-tune", t, sizeof t - 1);
     if (!tl) return;
     const auto why = n48tune::parse(t, tl, gTuneRequest);
@@ -53,6 +59,10 @@ void smu_tune_latch() {
     gTuneStart = n48tune::decide(true, m, ml);
     if (gTuneStart == n48tune::Start::Hold) { smu_tune_hold(n48tune::Reason::Held); return; }
     char words[96]; smu_tune_words(gTuneRequest, words, sizeof words);
+    if (gPowerByMessage && gTuneRequest.pptCut) {
+        gPowerBaseCut = gTuneRequest.pptCut; gTuneRequest.pptCut = 0;
+        if (!gTuneRequest.any()) { gTuneStart = n48tune::Start::None; SMU_LOG("tune: asked for: %s; a power limit alone needs no run marker", words); return; }
+    }
     if (navi48_tune_mark('1')) { SMU_LOG("tune: asked for: %s; navi48-tune-run=1 written", words); return; }
     gTuneStart = n48tune::Start::None; gTuneReason = uint32_t(n48tune::Reason::Marker);      // no marker, no tuning
     SMU_LOG("tune: not applied (%s)", n48tune::reasonName(n48tune::Reason::Marker));
@@ -198,13 +208,16 @@ void smu_tune_describe(char *out, size_t cap) {
     }
     const auto why = n48tune::Reason(gTuneReason);
     char req[128];
-    if (!gTuneRequest.any()) snprintf(req, sizeof req, "%s", why == n48tune::Reason::Format ? "setting malformed" : "stock");
+    n48tune::Request shown = gTuneRequest;      // 0.1.203: with the power limit that went out as a message
+    if (gPowerByMessage && gPowerBaseInForce) shown.pptCut = gPowerBaseCut;
+    const bool inForce = gTuneInForce || (!gTuneRequest.any() && shown.any());
+    if (!shown.any()) snprintf(req, sizeof req, "%s", why == n48tune::Reason::Format ? "setting malformed" : "stock");
     else {
-        smu_tune_words(gTuneRequest, req, sizeof req);
+        smu_tune_words(shown, req, sizeof req);
         if (gTuneMemoryMissed) { const size_t used = strlen(req); snprintf(req + used, sizeof req - used, " (memory clock not reached)"); }
     }
     snprintf(out, cap, "%s; %s; limits %s (voltage %d..0 mV, power %d..%d %%, clock %d..%d MHz, memory 0..%u MHz over %u MHz, board %u W)", req,
-             !gTuneRequest.any() ? "no tuning" : gTuneInForce ? "IN FORCE" : n48tune::reasonName(why),
+             !shown.any() ? "no tuning" : inForce ? "IN FORCE" : n48tune::reasonName(why),
              gTuneLimits.valid ? "found" : gTuneLimitsRead ? "not found" : "not read", -int(n48tune::maxUv(gTuneLimits)), -int(n48tune::maxCut(gTuneLimits)),
              int(n48tune::maxPptUp(gTuneLimits)), -int(n48tune::maxClk(gTuneLimits)), int(n48tune::maxClkUp(gTuneLimits)), gTuneMemRoom, gTuneMemStock, gTuneWatts);
 }
