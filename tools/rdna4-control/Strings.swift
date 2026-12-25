@@ -341,5 +341,23 @@ Metal driver for Safari||Safari 用 Metal ドライバー|Safari 的 Metal 驱�
 Safari's path (rc7l): the driver also has a second name where Safari's GPU process may load code from (the same files, no copy, on the Data volume): Safari draws and decodes H.264 / HEVC on the card even with authenticated-root enabled. The AV1 plug-in lives on the system volume; the installer adds it (optional) only while authenticated-root is disabled. Otherwise AV1 is decoded on the CPU.||Safari での動作 (rc7l): ドライバーは、Safari の GPU プロセスがコードを読み込める場所に 2 つ目の名前でも置かれています（同じファイルで、コピーではなく、データボリューム上）。そのため authenticated-root が有効でも、Safari は描画と H.264 / HEVC のデコードをカードで行います。AV1 プラグインはシステムボリュームにあり、インストーラーは authenticated-root が無効のときだけ（任意で）追加します。ない場合、AV1 は CPU でデコードします。|Safari 的工作方式 (rc7l)：驱动在 Safari 的 GPU 进程可以加载代码的位置还有第二个名称（同一文件，非副本，位于数据卷）：即使启用了 authenticated-root，Safari 也用显卡绘制并解码 H.264 / HEVC。AV1 插件位于系统卷；安装程序仅在 authenticated-root 停用时（可选）添加它。否则 AV1 由 CPU 解码。
 Safari: nothing to do. YouTube sends AV1 (or VP9) by itself; AV1, VP9 and H.264 / HEVC are decoded on the card.⏎Edge / Chrome: no extension is needed. YouTube picks the format (AV1 or VP9) and the card decodes both. The optional user script only makes YouTube send AV1 at the larger sizes too: install the Tampermonkey extension, open the extension page (Edge: edge://extensions, Chrome: chrome://extensions) -> Tampermonkey -> Details -> turn on "Allow user scripts", then press the button below and click Install on Tampermonkey's page.⏎YouTube live streams have no AV1; they stay VP9 (on the card too).⏎Check: right-click the video -> Stats for nerds -> the Codecs line shows av01 (or vp09).||Safari: 何もする必要はありません。YouTube が AV1（または VP9）を自動で送り、AV1、VP9、H.264 / HEVC はカードでデコードされます。⏎Edge / Chrome: 拡張機能は不要です。形式は YouTube が選び（AV1 または VP9）、どちらもカードでデコードされます。任意のユーザースクリプトは、大きいサイズでも YouTube に AV1 を送らせるためだけのものです。Tampermonkey 拡張機能をインストールし、拡張機能ページ（Edge: edge://extensions、Chrome: chrome://extensions）-> Tampermonkey -> 詳細 で "Allow user scripts" をオンにしてから、下のボタンを押し、Tampermonkey が開いたページで Install を押します。⏎YouTube のライブ配信に AV1 はなく、VP9 のままです（これもカードでデコード）。⏎確認方法: ビデオを右クリック -> Stats for nerds -> Codecs の行に av01（または vp09）。|Safari：无需任何操作。YouTube 会自动发送 AV1（或 VP9）；AV1、VP9 和 H.264 / HEVC 均由显卡解码。⏎Edge / Chrome：不需要扩展。格式由 YouTube 选择（AV1 或 VP9），显卡均可解码。可选的用户脚本只是让 YouTube 在较大尺寸下也发送 AV1：安装 Tampermonkey 扩展，打开扩展页面（Edge：edge://extensions，Chrome：chrome://extensions）-> Tampermonkey -> 详细信息，开启 "Allow user scripts"，然后点按下方按钮，并在 Tampermonkey 打开的页面中点按 Install。⏎YouTube 直播没有 AV1，保持 VP9（同样由显卡解码）。⏎检查方法：右键点按视频 -> Stats for nerds -> Codecs 一行显示 av01（或 vp09）。
 Opens the script in the default browser (GitHub, tools/youtube-av1). The script, the AV1 parser and the plug-in structure come from github.com/wh0ami7/vcn-video-decoders (MIT, DrogaBox & Izzy).||既定のブラウザーでスクリプトを開きます（GitHub、tools/youtube-av1）。スクリプト、AV1 パーサー、プラグインの構造は github.com/wh0ami7/vcn-video-decoders（MIT、DrogaBox & Izzy）によるものです。|在默认浏览器中打开脚本（GitHub，tools/youtube-av1）。脚本、AV1 解析器和插件结构来自 github.com/wh0ami7/vcn-video-decoders（MIT，DrogaBox & Izzy）。
+Menu bar|Üst menü|メニューバー|菜单栏
+What the menu bar shows|Üst menüde ne görünsün|メニューバーに表示する項目|菜单栏显示的内容
+Switch on what you want to see, drag the rows into your order and choose how each one looks.|Görmek istediklerinizi açın, satırları sürükleyerek sıralayın ve her birinin görünüşünü seçin.|表示したい項目をオンにし、行をドラッグして並べ替え、それぞれの見た目を選びます。|打开想看的项目，拖动各行调整顺序，并选择每一项的外观。
+Preview:|Önizleme:|プレビュー:|预览：
+Value|Yalnız değer|値のみ|仅数值
+With name|Adıyla|名前付き|带名称
+With symbol|Simgeyle|記号付き|带图标
+Graph|Grafik|グラフ|图表
+GPU usage|GPU kullanımı|GPU 使用率|GPU 使用率
+GPU clock|GPU hızı|GPU クロック|GPU 频率
+VRAM in use|Kullanılan VRAM|VRAM 使用量|已用显存
+Hot spot + power (two lines)|Hot spot + güç (iki satır)|ホットスポット + 電力 (2 行)|热点温度 + 功耗（两行）
+GPU usage + clock (two lines)|GPU kullanımı + hızı (iki satır)|GPU 使用率 + クロック (2 行)|GPU 使用率 + 频率（两行）
+Power, clock, usage and VRAM are read from the card every 4 seconds while they stand in the menu bar. While a video plays the card may give no reading: a dash stands there then. The profile shows only while one is in force.|Güç, hız, kullanım ve VRAM üst menüde durdukça karttan 4 saniyede bir okunur. Video oynarken kart değer vermeyebilir: o zaman yerinde çizgi durur. Profil yalnız biri devredeyken görünür.|電力、クロック、使用率、VRAM は、メニューバーに表示している間、4 秒ごとにカードから読み取ります。ビデオの再生中はカードが値を返さないことがあり、その間は線を表示します。プロファイルは有効な間だけ表示されます。|功耗、频率、使用率和显存在菜单栏中显示时，每 4 秒从显卡读取一次。播放视频时显卡可能不提供读数，此时显示横线。仅当有配置文件生效时才显示配置文件。
+Click a reading: it shows in the menu bar.|Bir değere tıklayın: üst menüde görünür.|値をクリックするとメニューバーに表示されます。|点按某个数值即可在菜单栏中显示。
+Order and look…|Sıra ve görünüş…|順序と見た目…|顺序和外观…
+Click: show it in the menu bar|Tıkla: üst menüde göster|クリック: メニューバーに表示|点按：在菜单栏中显示
+Click: take it out of the menu bar|Tıkla: üst menüden kaldır|クリック: メニューバーから外す|点按：从菜单栏移除
 """#
 }

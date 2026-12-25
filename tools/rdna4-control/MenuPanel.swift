@@ -36,7 +36,7 @@ struct MenuPanel: View {
                 LanguagePicker()
             }
             HStack {
-                Button { if !AppDelegate.raiseWindow() { openWindow(id: "main") } } label: { Label(T("Open window"), systemImage: "macwindow").frame(maxWidth: .infinity) }
+                Button { openMain() } label: { Label(T("Open window"), systemImage: "macwindow").frame(maxWidth: .infinity) }
                 Button { NSApp.terminate(nil) } label: { Label(T("Quit"), systemImage: "power").frame(maxWidth: .infinity) }
             }
         }
@@ -48,22 +48,38 @@ struct MenuPanel: View {
     // ---- readings ----
     private var readings: some View {
         let s = m.stats
-        return LazyVGrid(columns: three, spacing: 8) {
-            tile(T("Hot spot"), m.hotspot.map { "\($0) °C" }, "thermometer.medium", tempColor(m.hotspot))
-            tile(T("Fan"), m.fan.map { "\($0) rpm" }, "fanblades", .blue)
-            tile(T("Power"), s?.watts.map { "\($0) W" }, "bolt", .yellow)
-            tile(T("GPU"), s?.usage.map { "\($0) %" }, "gauge.with.dots.needle.50percent", .orange)
-            tile(T("Clock"), s?.coreMHz.map { "\($0) MHz" }, "waveform.path.ecg", .teal)
-            tile(T("VRAM"), s?.vramUsed.map { String(format: "%.1f GB", $0 / 1073741824) }, "memorychip", .purple)
+        return VStack(alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: three, spacing: 8) {
+                tile(.hotspot, T("Hot spot"), m.hotspot.map { "\($0) °C" }, "thermometer.medium", tempColor(m.hotspot))
+                tile(.fan, T("Fan"), m.fan.map { "\($0) rpm" }, "fanblades", .blue)
+                tile(.power, T("Power"), s?.watts.map { "\($0) W" }, "bolt", .yellow)
+                tile(.usage, T("GPU"), s?.usage.map { "\($0) %" }, "gauge.with.dots.needle.50percent", .orange)
+                tile(.clock, T("Clock"), s?.coreMHz.map { "\($0) MHz" }, "waveform.path.ecg", .teal)
+                tile(.vram, T("VRAM"), s?.vramUsed.map { String(format: "%.1f GB", $0 / 1073741824) }, "memorychip", .purple)
+            }
+            HStack {
+                Text(T("Click a reading: it shows in the menu bar.")).font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button(T("Order and look…")) { m.page = "menubar"; openMain() }.controlSize(.mini)
+            }
         }
     }
-    private func tile(_ name: String, _ value: String?, _ icon: String, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(name, systemImage: icon).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            Text(value ?? "–").font(.system(.callout, design: .rounded).weight(.semibold)).monospacedDigit().foregroundStyle(value == nil ? Color.secondary : tint).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.12)))
+    private func openMain() { if !AppDelegate.raiseWindow() { openWindow(id: "main") } }
+    private func tile(_ kind: BarItem.Kind, _ name: String, _ value: String?, _ icon: String, _ tint: Color) -> some View {
+        Button { m.toggleBar(kind) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 2) {
+                    Label(name, systemImage: icon).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if m.inBar(kind) { Image(systemName: "menubar.arrow.up.rectangle").font(.caption2).foregroundStyle(Color.accentColor) }
+                }
+                Text(value ?? "–").font(.system(.callout, design: .rounded).weight(.semibold)).monospacedDigit().foregroundStyle(value == nil ? Color.secondary : tint).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(m.inBar(kind) ? Color.accentColor.opacity(0.6) : Color.clear))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(m.inBar(kind) ? T("Click: take it out of the menu bar") : T("Click: show it in the menu bar"))
     }
     private var history: some View {
         let last = Array(m.samples.suffix(90))

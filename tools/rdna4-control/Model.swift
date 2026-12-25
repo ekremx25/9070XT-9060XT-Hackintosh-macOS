@@ -42,6 +42,12 @@ final class Model: ObservableObject {
     @Published var power: [PowerSample] = []
     var statsWanted: Set<String> = []      // who shows the card's readings now: the OC page, the menu bar panel
     private var statsAt = Date.distantPast
+    // what the menu bar shows (MenuBar.swift)
+    @Published var bar = BarItem.read(UserDefaults.standard.string(forKey: "menuBar")) { didSet { UserDefaults.standard.set(BarItem.text(bar), forKey: "menuBar") } }
+    @Published var usage: [Int] = []       // the last readings, for the graph
+    @Published var page = "monitor"        // the window's page
+    func inBar(_ k: BarItem.Kind) -> Bool { bar.contains { $0.kind == k && $0.shown } }
+    func toggleBar(_ k: BarItem.Kind) { if let i = bar.firstIndex(where: { $0.kind == k }) { bar[i].shown.toggle() } }
     private var waiting: (number: Int, what: String)? = nil      // a change the driver holds until the card is free
 
     private var timer: Timer?
@@ -71,24 +77,25 @@ final class Model: ObservableObject {
             if let i = samples.firstIndex(where: { $0.time >= cut }), i > 0 { samples.removeFirst(i) }
         }
         tick += 1
-        if !statsWanted.isEmpty { sampleStats() }
+        if !statsWanted.isEmpty { sampleStats(every: 2) } else if bar.contains(where: { $0.shown && $0.kind.asksCard }) { sampleStats(every: 4) }
         if tick % 5 == 0 { refreshState() }
         if let w = waiting, let a = Driver.liveAnswer(), a.number > w.number { waiting = nil; refreshState(); tell(a, what: w.what) }
     }
 
     /// Every second reading is asked for one second before it is looked at; the driver itself reads at most once a second and not while the video engine is on.
-    private func sampleStats() {
+    private func sampleStats(every seconds: Int) {
         if let s = Driver.cardStats(), s.reading != stats?.reading || stats == nil {
             if s.ok {
                 stats = s; statsAt = Date()
-                if let w = s.watts {
+                if let u = s.usage { usage = Array((usage + [u]).suffix(BarPart.kept)) }
+                if let w = s.watts, !statsWanted.isEmpty {      // the OC page's charts: what was read for the menu bar alone is not in them
                     power.append(PowerSample(time: Date(), watts: w, hotspot: s.hotspot ?? hotspot ?? 0, mhz: s.coreMHz ?? 0))
                     let cut = Date().addingTimeInterval(-Double(historySeconds))
                     if let i = power.firstIndex(where: { $0.time >= cut }), i > 0 { power.removeFirst(i) }
                 }
-            } else if stats == nil || Date().timeIntervalSince(statsAt) > 8 { stats = s }      // a short "busy" keeps the last values on the page
+            } else if stats == nil || Date().timeIntervalSince(statsAt) > Double(3 * seconds + 2) { stats = s }      // a short "busy" keeps the last values on the page
         }
-        if live, tick % 2 == 0 { _ = Driver.applyLive("stats") }
+        if live, tick % seconds == 0 { _ = Driver.applyLive("stats") }
     }
 
     func refreshState() {

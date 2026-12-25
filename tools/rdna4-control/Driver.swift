@@ -116,7 +116,7 @@ enum Driver {
     static func runAsAdmin(_ commands: [String], prompt: String) -> String? {
         let script = (commands + ["/usr/sbin/nvram -s 2>/dev/null", "/bin/sync"]).joined(separator: " && ")
         let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let p = prompt.replacingOccurrences(of: "\"", with: "'")
+        let p = prompt.replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "\"", with: "'")      // no character of a text may end the string in the script
         let source = "do shell script \"\(escaped)\" with administrator privileges with prompt \"\(p)\""
         var err: NSDictionary?
         guard let s = NSAppleScript(source: source) else { return "Could not create the AppleScript" }

@@ -15,7 +15,7 @@ struct RDNA4ControlApp: App {
         MenuBarExtra {
             MenuPanel().environmentObject(model).environmentObject(profiles)
         } label: {
-            Text((profiles.running.map { String($0.name.prefix(10)) + " · " } ?? "") + (model.hotspot.map { "\($0)° · \(model.fan ?? 0)" } ?? T("GPU")))
+            Image(nsImage: BarPicture.make(model, profiles))
         }
         .menuBarExtraStyle(.window)
     }
@@ -27,12 +27,13 @@ struct MainView: View {
     var body: some View {
         VStack(spacing: 0) {
             if p.supported { ProfileBar() }
-            TabView {
-                MonitorView().tabItem { Label(T("Monitor"), systemImage: "thermometer.medium") }
-                FanView().tabItem { Label(T("Fan"), systemImage: "fanblades") }
-                PerformanceView().tabItem { Label(T("Performance"), systemImage: "speedometer") }
-                OCView().tabItem { Label(T("OC"), systemImage: "slider.horizontal.3") }
-                VideoView().tabItem { Label(T("Video"), systemImage: "play.rectangle") }
+            TabView(selection: $m.page) {
+                MonitorView().tabItem { Label(T("Monitor"), systemImage: "thermometer.medium") }.tag("monitor")
+                FanView().tabItem { Label(T("Fan"), systemImage: "fanblades") }.tag("fan")
+                PerformanceView().tabItem { Label(T("Performance"), systemImage: "speedometer") }.tag("performance")
+                OCView().tabItem { Label(T("OC"), systemImage: "slider.horizontal.3") }.tag("oc")
+                VideoView().tabItem { Label(T("Video"), systemImage: "play.rectangle") }.tag("video")
+                MenuBarPage().tabItem { Label(T("Menu bar"), systemImage: "menubar.rectangle") }.tag("menubar")
             }
             .padding()
             FooterView()
