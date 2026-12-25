@@ -348,5 +348,6 @@ this profile, changes with it|bu profile özel, onunla değişir|このプロフ
 The minimum GPU clock is higher: with this profile the card runs at up to {0} MHz.|En düşük GPU hızı daha yüksek: bu profilde kart en çok {0} MHz'de çalışır.|最小 GPU クロックの方が高いため、このプロファイルでは最大 {0} MHz で動作します。|最低 GPU 频率更高：使用此配置文件时显卡最高运行在 {0} MHz。
 The same in every profile, in force after a restart: the card takes these only while it starts. Go in small steps, wrong values can freeze the Mac.|Her profilde aynıdır, yeniden başlatınca devreye girer: kart bunları yalnız açılırken alır. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|すべてのプロファイルで共通、再起動後に有効です。カードは起動時にしか受け付けません。不適切な値は Mac のフリーズにつながるため、少しずつ変えてください。|所有配置文件相同，重新启动后生效：显卡仅在启动时接受。请小幅调整，不当的数值可能导致 Mac 死机。
 These settings are switched off for safety: see the Default profile.|Bu ayarlar güvenlik için kapalı: Varsayılan profile bakın.|これらの設定は安全のため無効です。デフォルトのプロファイルをご覧ください。|出于安全考虑，这些设置已关闭：请查看默认配置文件。
+In force: {0}, until the video ends|Geçerli: {0}, video bitene kadar|有効: {0}（動画が終わるまで）|生效中：{0}，直到视频结束
 """#
 }

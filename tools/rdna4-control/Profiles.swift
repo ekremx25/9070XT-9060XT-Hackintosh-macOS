@@ -147,6 +147,7 @@ struct ProfileAnswer: Equatable {
         number = n; slot = k; text = p[2]
     }
     var inForce: Bool { text.hasPrefix("in force") }
+    var waits: Bool { text.hasPrefix("waiting") }
     var starting: Bool { slot == 0 && (text.hasPrefix("ready") || text.hasPrefix("waiting")) }
 }
 
@@ -169,6 +170,7 @@ final class ProfileModel: ObservableObject {
     @Published var askedSlot = 0
     @Published var dialog: ProfileDialog? = nil      // the window over the pages: new profile, rename, rules
     private var askedAt = Date.distantPast
+    private var lastInForce: String? = nil      // the name of what the driver last reported in force: it stays while a change waits
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var activity: NSObjectProtocol?
@@ -220,6 +222,14 @@ final class ProfileModel: ObservableObject {
         if a != answer { answer = a }
         let n = Driver.nvram("navi48-profiles") ?? ""
         if n != inNVRAM { inNVRAM = n }
+        if let a, a.inForce, usable || a.slot == 0 { lastInForce = running?.name ?? T("Default") }
+    }
+    /// The profile that is still in the card while the driver waits for the end of a video, when it is another one than asked for.
+    var staying: String? {
+        guard let a = answer, a.waits, a.text.contains("video"), let name = lastInForce else { return nil }
+        let all = slots(saved)
+        let wanted = all.indices.contains(a.slot - 1) ? all[a.slot - 1].profile.flatMap { id in saved.first { $0.id == id }?.name } : nil
+        return name == (wanted ?? T("Default")) ? nil : name
     }
 
     /// The slot that should be in force now; 0 = the Default settings.
@@ -514,6 +524,7 @@ struct ProfileChooser: View {
     }
     private var status: String {
         guard let a = p.answer else { return "" }
+        if let name = p.staying { return T("In force: {0}, until the video ends", name) }
         if let r = p.running {      // English shows the driver's own words
             return T("In force: {0} ({1})", r.name, AppLanguage.now == .en ? a.text.replacingOccurrences(of: "in force: ", with: "") : Self.words(r, m.tune.watts, 100 - m.tuneSaved.pptCut))
         }

@@ -140,11 +140,12 @@ final class Model: ObservableObject {
         gfxMinSaved = (try? String(contentsOfFile: "/usr/local/navi48/nb/always-gfxmin", encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// The saved busy boost is not in force, and no app or profile with a mode of its own is the reason.
+    /// The saved busy boost is not in force, and no app or profile with a mode of its own is the reason. While the driver waits for the end of a video the
+    /// profile before is still in the card, with its busy boost.
     var boostWaits: Bool {
         guard boostSaved != boostInForce else { return false }
-        let slot = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }?.slot ?? 0
-        return slot == 0
+        guard let a = Driver.bringupProperty("Navi48,Profile").flatMap({ ProfileAnswer($0) }) else { return true }
+        return a.slot == 0 && !a.waits
     }
 
     /// Settings saved but not in force yet (they need a restart).
