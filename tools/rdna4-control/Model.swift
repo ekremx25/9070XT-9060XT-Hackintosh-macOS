@@ -41,9 +41,11 @@ final class Model: ObservableObject {
     @Published var stats: CardStats? = nil
     @Published var power: [PowerSample] = []
     var statsWanted: Set<String> = []      // who shows the card's readings now: the OC page, the menu bar panel
-    private var statsAt = Date.distantPast
+    private var statsAt = Date.distantPast, askedAt = Date.distantPast
+    private var refused = false            // the last reading was turned down
+    private var activity: NSObjectProtocol?
     // what the menu bar shows (MenuBar.swift)
-    @Published var bar = BarItem.read(UserDefaults.standard.string(forKey: "menuBar")) { didSet { UserDefaults.standard.set(BarItem.text(bar), forKey: "menuBar") } }
+    @Published var bar = BarItem.read(UserDefaults.standard.string(forKey: "menuBar")) { didSet { UserDefaults.standard.set(BarItem.text(bar), forKey: "menuBar"); stayAwake() } }
     @Published var usage: [Int] = []       // the last readings, for the graph
     @Published var page = "monitor"        // the window's page
     func inBar(_ k: BarItem.Kind) -> Bool { bar.contains { $0.kind == k && $0.shown } }
@@ -59,12 +61,19 @@ final class Model: ObservableObject {
         refreshState()
         if let c = curveSaved ?? curveInForce { editCurve = c }
         editTune = tune.held ? Tune() : tuneSaved      // values that ended in a freeze are not offered again with one click
+        stayAwake()
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sample() }
         }
     }
 
+    /// Behind a game in full screen macOS slows down the timers of an app without a window (App Nap): the menu bar would stand still.
+    private func stayAwake() {
+        let on = bar.contains { $0.shown && $0.kind != .profile }
+        if on, activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "readings in the menu bar") }
+        else if !on, let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+    }
     func refreshVideo() { video = Driver.videoStatus() }
 
     func openYouTubeAV1Helper() { NSWorkspace.shared.open(Driver.youtubeAV1ScriptURL) }
@@ -85,6 +94,7 @@ final class Model: ObservableObject {
     /// Every second reading is asked for one second before it is looked at; the driver itself reads at most once a second and not while the video engine is on.
     private func sampleStats(every seconds: Int) {
         if let s = Driver.cardStats(), s.reading != stats?.reading || stats == nil {
+            refused = !s.ok
             if s.ok {
                 stats = s; statsAt = Date()
                 if let u = s.usage { usage = Array((usage + [u]).suffix(BarPart.kept)) }
@@ -93,9 +103,10 @@ final class Model: ObservableObject {
                     let cut = Date().addingTimeInterval(-Double(historySeconds))
                     if let i = power.firstIndex(where: { $0.time >= cut }), i > 0 { power.removeFirst(i) }
                 }
-            } else if stats == nil || Date().timeIntervalSince(statsAt) > Double(3 * seconds + 2) { stats = s }      // a short "busy" keeps the last values on the page
+            } else if stats == nil || Date().timeIntervalSince(statsAt) > 15 { stats = s }      // a short "busy" keeps the last values on the page
         }
-        if live, tick % seconds == 0 { _ = Driver.applyLive("stats") }
+        // by the clock, not by the ticks, which may come late; after a "busy" (nothing was sent to the card then) again after two seconds
+        if live, Date().timeIntervalSince(askedAt) > Double(refused ? 2 : seconds) - 0.5 { askedAt = Date(); _ = Driver.applyLive("stats") }
     }
 
     func refreshState() {

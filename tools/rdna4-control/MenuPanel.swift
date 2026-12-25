@@ -57,6 +57,7 @@ struct MenuPanel: View {
                 tile(.clock, T("Clock"), s?.coreMHz.map { "\($0) MHz" }, "waveform.path.ecg", .teal)
                 tile(.vram, T("VRAM"), s?.vramUsed.map { String(format: "%.1f GB", $0 / 1073741824) }, "memorychip", .purple)
             }
+            if let s, !s.ok { Text(T(s.status)).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Text(T("Click a reading: it shows in the menu bar.")).font(.caption2).foregroundStyle(.secondary)
                 Spacer()

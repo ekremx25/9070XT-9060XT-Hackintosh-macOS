@@ -392,7 +392,7 @@ struct OCView: View {
             GridRow { stat(T("Power Usage:"), wattsText(s?.watts)); stat(T("Throttling:"), throttling(s)) }
             GridRow { stat(T("Fan:"), m.fan.map { "\($0) rpm" } ?? "–"); stat(T("Settings:"), m.tune.inForce.text) }
         }
-        if let s, !s.ok { Text(T("Clock, voltage and watts: {0}.", s.status)).font(.caption).foregroundStyle(.secondary) }
+        if let s, !s.ok { Text(T("Clock, voltage and watts: {0}.", T(s.status))).font(.caption).foregroundStyle(.secondary) }
         Button { charts.toggle() } label: { Text(charts ? T("Hide historical charts") : T("Show historical charts")).frame(maxWidth: .infinity) }
         if charts {
             Chart {

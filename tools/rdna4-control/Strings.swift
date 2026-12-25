@@ -359,5 +359,8 @@ Click a reading: it shows in the menu bar.|Bir değere tıklayın: üst menüde 
 Order and look…|Sıra ve görünüş…|順序と見た目…|顺序和外观…
 Click: show it in the menu bar|Tıkla: üst menüde göster|クリック: メニューバーに表示|点按：在菜单栏中显示
 Click: take it out of the menu bar|Tıkla: üst menüden kaldır|クリック: メニューバーから外す|点按：从菜单栏移除
+no reading: the card is busy (video, a display change)|okunamıyor: kart meşgul (video ya da ekran değişimi)|読み取れません: カードが使用中です (ビデオまたは表示の変更)|无法读取：显卡正忙（视频或显示切换）
+no reading: no DisplayPort monitor holds the card's clocks|okunamıyor: kartın hızlarını tutan bir DisplayPort ekranı yok|読み取れません: カードのクロックを保持する DisplayPort モニターがありません|无法读取：没有 DisplayPort 显示器保持显卡频率
+no reading: the power firmware did not answer earlier in this session|okunamıyor: güç yazılımı bu oturumda daha önce yanıt vermedi|読み取れません: このセッションで電源ファームウェアが応答しませんでした|无法读取：电源固件在本次会话中曾未响应
 """#
 }
