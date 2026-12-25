@@ -197,7 +197,6 @@ final class Model: ObservableObject {
 
     var ownCurve: Bool { fanOwn ?? (curveSaved != nil) }
     var fanChanged: Bool { ownCurve ? editCurve != curveSaved : curveSaved != nil }
-    func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved }
     func revertFan() { fanOwn = nil; if let c = curveSaved ?? curveInForce { editCurve = c } }
     func saveFanPage() {
         if ownCurve { saveCurve() } else { saveDefaultFan() }
