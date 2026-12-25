@@ -19,11 +19,14 @@ n48prof::Change smu_app_profile_change(const DeviceContext&,const n48prof::Table
 bool smu_app_profile_needed(const n48prof::Table&,uint32_t slot);      // false: slot 0 with nothing to undo and no power limit of the OC page
 bool dal_dp_tune_live(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void dal_tune_live(const DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
-void smu_tune_live_locked(const DeviceContext&,const n48captureboot::ReadTicket&,uint32_t token,const n48tunelive::Want&,n48tunelive::Report&);
+void smu_tune_live_locked(const DeviceContext&,const n48captureboot::ReadTicket&,uint32_t token,const n48tunelive::Want&,n48tunelive::Report&,bool beside=false);
+void vcn50Profile(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);      // 0.1.208: beside a running video (vcn50_dal.inc)
 void smu_observe_mailboxes(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48MailboxObservation&);
 }
 namespace n48dcn { void tuneLive(const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&); }   // 0.1.199: under the kept DisplayPort owner
 namespace n48vcnrt {
 void tuneLive(const amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);   // 0.1.199: without a DisplayPort owner
+bool besideVideo();      // 0.1.208: the video engine is on in the bracket of the kept DisplayPort owner, where a profile can be sent without stopping it
+void tuneBeside(amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void sampleN44Sensors(const amdgpu::DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
 }

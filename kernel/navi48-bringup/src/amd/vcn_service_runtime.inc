@@ -68,6 +68,22 @@ static bool turnEnter(){
  return false;
 }
 // 0.0.950-END
+// 0.1.208: an application's profile beside a running video. It takes a turn like a picture does, so it falls between two pictures and none is lost: a few
+// messages of about 1 ms. Nothing is asked of the video engine and nothing is stopped. Busy = nothing was sent, the driver asks again.
+bool besideVideo(){return powerReserved()&&keptOwnerReservation()&&n48vcn50::window()&&!n48vcn50::requested();}
+void tuneBeside(amdgpu::DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ if(!turnBegin())return;
+ if(!turnEnter()){turnEnd();return;}
+ struct Exit {~Exit(){leave();turnEnd();}} exit;
+ for(unsigned i=0;i<20u;++i){      // a reader of the display clocks may hold them for a moment
+  if(__atomic_load_n(&closing,__ATOMIC_ACQUIRE)||__atomic_load_n(&gYield,__ATOMIC_ACQUIRE)||!besideVideo()||!state.powered||!state.reserved||state.quarantined||
+     !context||context->dev!=&dev||!amdgpu::vcnrtOwnerHeld()||n48vcn48::pending()||n48vcn48::faulted())return;
+  amdgpu::vcn50Profile(dev,ticket,want,r);
+  if(r.outcome!=n48tunelive::Outcome::Busy||r.messages)return;
+  IOSleep(1);
+ }
+}
 // VCNYIELD-BEGIN (v3): a CREATE / DECODE / ENCODE that arrives while a display change holds the VCN off waits here, at the top
 // of native() before the native session lock (nothing is held), until the display side releases the VCN: at most 10 s (the
 // yield itself expires after 15 s). 969 answered Busy instead: the bridge retries Busy for about 2 s only and gave up in the

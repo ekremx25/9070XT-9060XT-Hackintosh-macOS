@@ -74,9 +74,10 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	bool done = true, again = false;
 	if (!amdgpu::smu_app_profile_needed(self->profTable, want) && !want) snprintf(text, sizeof text, "in force: the settings of this start");
 	else if (ready && settled) {
-		// 0.1.207: a video engine that is only kept on for the next picture (or a playing video, for a profile that gives more) steps aside
+		// 0.1.208: beside a video on the DisplayPort desk the messages go out between two pictures. Where that way is not there (0.1.207): a video engine
+		// that is only kept on for the next picture (or a playing video, for a profile that gives more) steps aside
 		bool paused = false;
-		if (owned && n48vcnrt::powerReserved()) {
+		if (owned && n48vcnrt::powerReserved() && !n48vcnrt::besideVideo()) {
 			const auto video = n48vcnrt::use();
 			const uint64_t asked = __atomic_load_n(&self->profAskedS, __ATOMIC_ACQUIRE);
 			if (n48prof::mayPause(video, amdgpu::smu_app_profile_change(self->dev, self->profTable, want), now > asked ? now - asked : 0) && n48vcnrt::yieldBegin()) {
@@ -94,7 +95,7 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	if (again) {
 		if (fresh) __atomic_store_n(&self->profReload, 1u, __ATOMIC_RELEASE);
 		if (self->profWaiting != want + 1u) { self->profWaiting = want + 1u; self->profileSay(want, text); }
-		self->profileQueue(2000);
+		self->profileQueue(n48vcnrt::besideVideo() ? 250u : 2000u);
 		return;
 	}
 	self->profWaiting = 0;

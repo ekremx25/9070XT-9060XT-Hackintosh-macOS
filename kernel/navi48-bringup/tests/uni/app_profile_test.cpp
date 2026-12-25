@@ -2,6 +2,7 @@
 // watts and the clock of a slot, and every message with a busy mailbox, a "no" and no answer.
 //   tests/run_tests.sh --only app_profile_test
 #include "../../src/amd/n48_app_profile_pure.h"
+#include "../../src/amd/vcn50_pure.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -36,9 +37,57 @@ static Report go(Card &c, uint32_t w, uint32_t mhz, uint32_t now) { IO io{c}; Re
 static Report clocks(Card &c, uint32_t mhz, uint32_t floor) {
     IO io{c}; Report r; run(io, Goal{0, mhz, floor}, Clocks{c.cap == kNoCap ? 0 : c.cap, c.floor}, r); return r;
 }
+// 0.1.208: the same messages beside a running video. The readers of the display clocks (vcn50Serial / vcn60Serial: scan interrupt, present, watchdog) may
+// look at any moment, so their question is asked again before and after every step; one "no" would take the 160 Hz hold away.
+struct Beside {
+    Card &c; Goal g; Clocks now; Report r;
+    uint64_t traffic = 100, held = 100, copy = 100, before = 0; uint32_t transition = 0;
+    bool healthy = true, foreign = false, lost = false; int faults = 0, looks = 0, announced = 0;
+    bool reader() const { return (transition & 1u) ? traffic == before || traffic == before + 1 : traffic == copy; }
+    void look() { ++looks; if (!foreign) CHECK(reader(), "a reader of the display clocks never sees a stranger's traffic"); }
+    bool ready() { look(); return healthy && !(transition & 1u) && copy == held; }
+    bool owns() { look(); return c.owned; }
+    uint64_t serial() { return traffic; }
+    uint64_t receipt() { return held; }
+    void announce(uint64_t s) { look(); before = s; look(); ++transition; ++announced; look(); }
+    bool messages() {
+        struct Step {
+            Beside &b; bool noted = false;
+            bool owns() { b.look(); return b.c.owned; }
+            void message(uint32_t m, uint32_t p, Reply &o) {
+                IO io{b.c}; const int n = b.c.messages; io.message(m, p, o); note(n);
+                if (b.lost) b.c.owned = false;
+            }
+            void settle(Reply &o) { IO io{b.c}; const int n = b.c.messages; io.settle(o); note(n); }
+            void note(int n) { if (b.c.messages != n && !noted) { noted = true; ++b.traffic; } if (b.foreign) ++b.traffic; b.look(); }
+        } io{*this};
+        run(io, g, now, r); return r.outcome != Outcome::Fault;
+    }
+    void commit(uint64_t s) { look(); held = s; look(); copy = s; look(); }
+    void retire() { ++transition; if (!faults && r.outcome != Outcome::Fault && !lost) look(); }
+    void fault() { ++faults; }
+};
+static void beside() {
+    using n48vcn50::Bundle; using n48vcn50::bundle;
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Done && c.ppt == 228 && c.cap == 1500 && b.r.outcome == Outcome::Applied, "a game ends beside a video");
+      CHECK(b.traffic == 101 && b.held == 101 && b.copy == 101 && !(b.transition & 1u) && b.announced == 1 && !b.faults && b.looks > 12, "one step for all messages, committed");
+      Beside back{c, Goal{243, 0, 0}, Clocks{1500, 0}, {}}; back.traffic = back.held = back.copy = 101;
+      CHECK(bundle(back) == Bundle::Done && c.ppt == 243 && c.cap == kNoCap && back.held == 102, "a game starts beside a video"); }
+    { Card c; c.busyAt = 1; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Unsent && b.traffic == 100 && b.held == 100 && !b.faults && !(b.transition & 1u) && !c.messages, "mailbox busy: nothing sent"); }
+    { Card c; c.noAt = 2; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Done && b.r.outcome == Outcome::Rejected && c.settles == 1 && c.mailbox == 1 && b.held == 101 && !b.faults,
+      "a no: settled, counted, the video's own power message finds an OK"); }
+    for (int at = 1; at <= 4; ++at) { Card c; c.silentAt = at; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Fault && b.faults == 1 && b.held == 100 && !(b.transition & 1u), "no answer: a fault, never a receipt"); }
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; b.healthy = false; CHECK(bundle(b) == Bundle::Refused && !b.announced && !c.messages && !b.faults, "not healthy: refused"); }
+    { Card c; c.owned = false; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; CHECK(bundle(b) == Bundle::Refused && !b.announced && !c.messages, "not the owner: refused"); }
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; b.transition = 1; b.before = 100; CHECK(bundle(b) == Bundle::Refused && !c.messages, "another announcement runs: refused"); }
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; b.traffic = b.copy = 101; b.held = 100; b.foreign = true; CHECK(bundle(b) == Bundle::Refused && !c.messages && !b.faults, "someone else's traffic: refused, no fault of ours"); }
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; b.foreign = true; CHECK(bundle(b) == Bundle::Fault && b.held == 100, "traffic of someone else in between: a fault, no receipt"); }
+    { Card c; Beside b{c, Goal{228, 1500, 0}, Clocks{}, {}}; b.lost = true; CHECK(bundle(b) == Bundle::Fault && b.held == 100 && b.faults == 1, "the owner went away in between"); }
+}
 static bool ok(const char *s, Table &t) { return parse(s, std::strlen(s), t); }
 
 int main() {
+    beside();
     Table t;
     CHECK(ok("", t) && t.count == 0, "empty");
     CHECK(ok("80:2600:0,110:0:3,0:0:-", t) && t.count == 3 && t.slot[1].pct == 80 && t.slot[1].mhz == 2600 && t.slot[1].boost == 0 && t.slot[2].pct == 110 && t.slot[2].mhz == 0 &&

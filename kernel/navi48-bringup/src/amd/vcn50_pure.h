@@ -21,6 +21,23 @@ template<class E> bool transaction(E&e,bool up){
  if(!ack||after!=before+1||!e.owns())return e.fault();
  e.receipt(after);return true;
 }
+// 0.1.208: a few ordinary messages of the power firmware beside a running video (an application's profile). The bracket and its clocks stay; the bundle
+// counts as ONE step of the traffic serial, announced before the first message and committed before the announcement ends, exactly as the power message
+// above: every reader of the display clocks that runs meanwhile finds either the old receipt or the announced step. Refused = nothing was sent.
+enum class Bundle:uint32_t {Refused,Unsent,Done,Fault};
+template<class E> Bundle bundle(E&e){
+ if(!e.ready()||!e.owns())return Bundle::Refused;
+ const uint64_t before=e.serial();
+ if(before==UINT64_MAX||before!=e.receipt())return Bundle::Refused;
+ e.announce(before);
+ const bool clean=e.messages();
+ const uint64_t after=e.serial();
+ const bool good=after==before?clean:clean&&after==before+1&&e.owns();
+ if(good&&after!=before)e.commit(after);
+ e.retire();
+ if(!good){e.fault();return Bundle::Fault;}
+ return after==before?Bundle::Unsent:Bundle::Done;
+}
 inline bool expired(uint64_t start,uint64_t now,uint64_t budget){return now<start||now-start>=budget;}
 }
 // VCN50-END

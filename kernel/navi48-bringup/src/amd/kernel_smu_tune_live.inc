@@ -9,6 +9,7 @@ struct SmuTuneLiveIO {
     DpThermalCapture *dp;                    // the DisplayPort owner's guard, or nullptr = the shared path (idle or video DAL owner, taken by the caller)
     uint64_t generation, offset, end;
     static constexpr uint64_t kAnswerUs = 1000000;      // one message; the known answers take about 1 ms
+    bool beside = false, noted = false;      // 0.1.208: inside the video engine's bracket, where all messages together are one announced step of the serial
     bool slot() const {
         const auto &a = gDriverTableBootAddress;
         return a.acknowledged && a.dev == &dev && a.bar0 == dev.bar0 && a.offset == offset && a.serial && a.serial <= smu_traffic_serial() &&
@@ -20,6 +21,7 @@ struct SmuTuneLiveIO {
         if (probe_now_us() >= end || !ticket.current(&dev) || __atomic_load_n(&gSmuOwner, __ATOMIC_ACQUIRE) != current_thread() || !gSmuDepth ||
             !dev.smuOnline || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE) || __atomic_load_n(&dev.smuMetrics.generation, __ATOMIC_ACQUIRE) != generation ||
             dev.smuMetrics.activeGeneration != generation || !slot()) return false;
+        if (beside) return vcn50Owned(dev) && !vcnrtOtherSmuOwner();
         if (dp) return dp->owns();
         return !smu_dp_policy_owned() && !vcnrtOtherSmuOwner() &&
             (!n48vcnrt::powerReserved() || (!n48vcnrt::keptOwnerReservation() && vcnrtOwnerHeld()));
@@ -41,7 +43,8 @@ struct SmuTuneLiveIO {
         const bool dalIdle = dal[2] == SMUResp::OK || (!dal[0] && !dal[1] && !dal[2]);
         if (!owns() || !dalIdle || __atomic_load_n(&gPpsmcEarlyPending, __ATOMIC_ACQUIRE) || smu_traffic_serial() == UINT64_MAX) return;
         const uint64_t start = probe_now_us();
-        smu_note_traffic(); out.sent = true;
+        if (!beside || !noted) smu_note_traffic();
+        noted = true; out.sent = true;
         WREG32(dev, n48dal::kPpsmcResp, 0); WREG32(dev, n48dal::kPpsmcArg, param); WREG32(dev, n48dal::kPpsmcMsg, msg);
         uint32_t resp = 0;
         for (uint32_t i = 0; i < 1100u; ++i) { resp = RREG32(dev, n48dal::kPpsmcResp); if (resp || probe_now_us() - start >= kAnswerUs) break; IOSleep(1); }
@@ -86,7 +89,7 @@ struct SmuTuneLiveIO {
     }
 };
 // The caller holds the mailbox lock and the owner of its path (token != 0: the DisplayPort owner). r->messages is what the caller's receipt moves by.
-void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket, uint32_t token, const n48tunelive::Want &want, n48tunelive::Report &r) {
+void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket, uint32_t token, const n48tunelive::Want &want, n48tunelive::Report &r, bool beside) {
     r = n48tunelive::Report{};
     r.outcome = n48tunelive::Outcome::Busy; r.why = n48tunelive::Why::Owner;
     const auto &probe = gZeroRpmProbe;
@@ -109,6 +112,12 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
     const auto lim = want.limits ? n48tune::Limits{} : n48tune::limits(fan, probe.samples[0].raw);
     if (!want.limits) { gFanLimits = fan; smu_tune_read_limits(fan, probe); }
     N48LogQuiet quiet;      // as the temperature reading: a verbose console must not stretch the hold
+    if (beside) {      // a profile's limits only: no table goes to or comes from the card in here
+        if (!want.limits) return;
+        SmuTuneLiveIO io{dev, ticket, nullptr, a.generation, offset, end};
+        io.beside = true;
+        return limits(io);
+    }
     if (token) {
         n48dpmem::BootTables tables{};
         if (!smu_boot_dpm_copy(dev, &tables)) return;

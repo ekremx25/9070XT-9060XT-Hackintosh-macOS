@@ -45,7 +45,8 @@ bool smu_app_profile_attempt(DeviceContext &dev, const n48captureboot::ReadTicke
         if (s.floor > 0) snprintf(low, sizeof low, ", lowest clock %u MHz", g.floor); else if (!s.floor) snprintf(low, sizeof low, ", no lowest clock");
         snprintf(text, cap, "%s: %s, %s%s%s%s", ok ? "in force" : "failed", power, clock, low, ok ? "" : ": ", ok ? "" : why);
     };
-    if (smu_dp_policy_owned() ? smu_query_probe_owned() : vcnrtOtherSmuOwner()) {
+    const bool beside = smu_dp_policy_owned() && n48vcnrt::besideVideo() && !vcnrtOtherSmuOwner();      // 0.1.208: a video plays on while the messages go out
+    if (!beside && (smu_dp_policy_owned() ? smu_query_probe_owned() : vcnrtOtherSmuOwner())) {
         if (gAppProfile.any && change(g, gAppProfile.watts, gTuneWatts, gAppProfile.clocks) == Change::None) {      // 0.1.207: the same limits as now (another busy boost): nothing to send
             if (!slot) gPowerBaseInForce = gPowerBaseCut && g.watts;
             say(true, ""); *done = true; return false;
@@ -54,7 +55,8 @@ bool smu_app_profile_attempt(DeviceContext &dev, const n48captureboot::ReadTicke
     }
     Report rep; n48tunelive::Report r; n48tunelive::Want w;
     w.limits = &g; w.clocksNow = gAppProfile.clocks; w.limitsReport = &rep;
-    if (smu_dp_policy_owned()) n48dcn::tuneLive(ticket, w, r); else n48vcnrt::tuneLive(dev, ticket, w, r);
+    if (beside) n48vcnrt::tuneBeside(dev, ticket, w, r);
+    else if (smu_dp_policy_owned()) n48dcn::tuneLive(ticket, w, r); else n48vcnrt::tuneLive(dev, ticket, w, r);
     if (rep.outcome == Outcome::None || rep.outcome == Outcome::Busy) { snprintf(text, cap, "waiting: %s", name(Outcome::Busy)); return true; }
     const bool ok = rep.outcome == Outcome::Applied || rep.outcome == Outcome::Same;
     gAppProfile.clocks = rep.clocks; gAppProfile.any = true;
@@ -66,8 +68,8 @@ bool smu_app_profile_attempt(DeviceContext &dev, const n48captureboot::ReadTicke
         SMU_LOG("app profile: navi48-profiles-run=2 %s", navi48_nvram_mark("navi48-profiles-run", '2') ? "written" : "NOT written");
     }
     say(ok, name(rep.outcome));
-    SMU_LOG("app profile: slot %u: %s; %u message(s), last answer %#x, power limit read %u W before, %u W after%s", slot, text, rep.messages, rep.response, rep.before, rep.after,
-            rep.restored ? " (put back)" : "");
+    SMU_LOG("app profile: slot %u: %s; %u message(s), last answer %#x, power limit read %u W before, %u W after%s%s", slot, text, rep.messages, rep.response, rep.before, rep.after,
+            rep.restored ? " (put back)" : "", beside ? "; beside a running video" : "");
     *done = ok;
     return false;
 }

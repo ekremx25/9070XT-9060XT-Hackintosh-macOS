@@ -258,6 +258,32 @@ n48vcnrt::Code vcn50Power(const DeviceContext&dev,bool up,n48vcn50::Evidence&r){
 // VCN60-END
  return ok?Code::Ok:Code::Transport;
 }
+// 0.1.208: the messages of an application's profile while a video plays (n48vcn50::bundle). Same owner, same locks in the same order, same announcement
+// as vcn50Power; the video engine is not touched. The caller holds the runtime's turn, so no power step and no picture runs meanwhile.
+void vcn50Profile(DeviceContext&dev,const n48captureboot::ReadTicket&ticket,const n48tunelive::Want&want,n48tunelive::Report&r){
+ r=n48tunelive::Report{};r.outcome=n48tunelive::Outcome::Busy;r.why=n48tunelive::Why::Owner;
+ if(!want.limits||!want.limitsReport||!n48psp::allowOuter(n48psp::Outer::Smu)||!n48vcn50::window())return;
+ DpClockOperation op(vcn50Token());if(!op.held)return;
+ SmuTrySeq trySeq;if(!trySeq.held)return;
+ SmuSeq sequence;if(!sequence.held)return;
+ struct E {
+  DeviceContext&dev;const n48captureboot::ReadTicket&ticket;const n48tunelive::Want&want;n48tunelive::Report&r;
+  bool ready(){
+   return !__atomic_load_n(&gDpClockHealthFault,__ATOMIC_ACQUIRE)&&!n48vcn50::requested()&&!vcn50Closing()&&
+    !(__atomic_load_n(&gV50Transition,__ATOMIC_SEQ_CST)&1u)&&__atomic_load_n(&gV50Receipt,__ATOMIC_ACQUIRE)==gDpMemory.receipt&&
+    !(vcn60Active()&&(vcn60Pending()||vcn60Aborting()));
+  }
+  bool owns(){return vcn50Owned(dev);}
+  uint64_t serial(){return smu_traffic_serial();}
+  uint64_t receipt(){return gDpMemory.receipt;}
+  void announce(uint64_t s){__atomic_store_n(&gV50Before,s,__ATOMIC_RELEASE);__atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);}
+  bool messages(){smu_tune_live_locked(dev,ticket,0u,want,r,true);return r.outcome!=n48tunelive::Outcome::Fault;}
+  void commit(uint64_t s){gDpMemory.receipt=s;__atomic_store_n(&gV50Receipt,s,__ATOMIC_RELEASE);}
+  void retire(){__atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);}
+  void fault(){dp_clock_health_fault(n48dpclock::Ownership);}
+ }e{dev,ticket,want,r};
+ if(n48vcn50::bundle(e)==n48vcn50::Bundle::Fault)r.outcome=n48tunelive::Outcome::Fault;
+}
 bool vcn50Close(){
 // VCN57-BEGIN
 // VCN60-BEGIN
