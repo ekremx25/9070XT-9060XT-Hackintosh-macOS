@@ -111,7 +111,7 @@ struct MenuPanel: View {
                     .help(T("While a browser or another everyday app is in front, the GPU stays at or below {0} MHz. Every other app gets your own settings.", ProfileModel.dailyMHz))
             }
             if p.waitsForCard {
-                Text(T("The profile changes as soon as the card is free. While a video plays it cannot change.")).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(T("The profile changes as soon as the card is free.")).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -53,6 +53,7 @@ const char*sessionTable();void slotsFull(const n48v_create&);
 // closed: their firmware state cannot be carried over); replayPending() = some decoder session waits for that replay.
 bool yieldStop(amdgpu::BringupContext&);bool replayPending();
 // v3: inFirmware() = live sessions the running firmware knows; (v5: a refused replay power-up is retried with a backoff in serviceCall.)
+unsigned encoders();   // 0.1.207: live encoder sessions
 unsigned inFirmware();   // v5: replayDrop removed (a refused replay is retried with a backoff instead)
 // VCNYIELD-END
 n48vcnrt::Code backend(amdgpu::BringupContext&,const uint8_t*,size_t,uint64_t,uint32_t,const void*,uint64_t,const Transfer&,n48v_reply&);

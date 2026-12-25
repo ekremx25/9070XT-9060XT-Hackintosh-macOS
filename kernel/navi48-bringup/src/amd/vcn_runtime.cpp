@@ -107,6 +107,15 @@ void tuneLive(const amdgpu::DeviceContext &dev, const n48captureboot::ReadTicket
     amdgpu::dal_tune_live(dev, ticket, want, r);
 }
 
+n48prof::Video use() {
+    if (!powerReserved()) return n48prof::Video::Off;
+    if (!enter()) return n48prof::Video::Unknown;
+    struct Exit { ~Exit() { leave(); } } exit;
+    if (!state.powered || state.quarantined || __atomic_load_n(&closing, __ATOMIC_ACQUIRE) || __atomic_load_n(&gYield, __ATOMIC_ACQUIRE) || n48vcn50::requested() ||
+        n48vcn48::faulted()) return n48prof::Video::Unknown;
+    const uint64_t now = nowUs();
+    return n48prof::video(true, n48vcn48::encoders(), now > state.lastUs ? (now - state.lastUs) / 1000000ull : 0);
+}
 static void idleTick(thread_call_param_t,thread_call_param_t);
 static bool timerReady() {
  if(!idleCall)idleCall=thread_call_allocate(idleTick,nullptr);
@@ -130,6 +139,12 @@ void yieldSet(bool enable){
   if(!__atomic_exchange_n(&gYield,1u,__ATOMIC_ACQ_REL)){__atomic_store_n(&gYieldSince,nowUs(),__ATOMIC_RELEASE);AMDGPU_LOG("vcnrt","yield: requested by a display change");}
   armTimerSoon();
  }else if(__atomic_exchange_n(&gYield,0u,__ATOMIC_ACQ_REL)){__atomic_store_n(&gYieldReleasedUs,nowUs(),__ATOMIC_RELEASE);AMDGPU_LOG("vcnrt","yield: released");}
+}
+bool yieldBegin(){
+ uint32_t none=0;
+ if(!__atomic_compare_exchange_n(&gYield,&none,1u,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
+ __atomic_store_n(&gYieldSince,nowUs(),__ATOMIC_RELEASE);AMDGPU_LOG("vcnrt","yield: requested by a change of the profile");
+ armTimerSoon();return true;
 }
 // VCNYIELD-END
 struct Env {

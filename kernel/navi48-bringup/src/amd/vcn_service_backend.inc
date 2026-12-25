@@ -29,6 +29,7 @@ unsigned active(){return sessions.count();}
 // VCNYIELD v3: live sessions the running firmware knows (not waiting for a replay, not lost): the ring stop and the idle
 // power-down follow these, so a parked session never keeps the VCN (and the display bracket) up.
 unsigned inFirmware(){unsigned n=0;for(unsigned i=0;i<kDecodeSlots;++i)if(sessions.s[i].live&&!replay[i]&&!lost[i])++n;return n;}
+unsigned encoders(){unsigned n=0;for(unsigned i=0;i<kDecodeSlots;++i)if(sessions.s[i].live&&!lost[i]&&enc(sessions.s[i].config))++n;return n;}   // 0.1.207
 bool faulted(){return uncertain;}
 bool retained(){return uncertain||running||active();}
 void close(uint64_t owner){

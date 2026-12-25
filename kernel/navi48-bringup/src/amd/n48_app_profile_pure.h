@@ -86,6 +86,21 @@ struct Pace {
     uint32_t next(uint64_t now) { if (now != second) { second = now; count = 0; } if (count < 4) ++count; return count <= 3 ? 1u : 1000u; }
 };
 
+// 0.1.207: the video engine keeps the card's mailbox for two minutes after its last picture, so that a video comes back at once. A change of the profile
+// ends that early, the way a display change always has (VCNYIELD, vcn_runtime.cpp): the engine goes through its ordinary power-down, the messages go out,
+// and the next picture powers it up again (0.7 to 0.9 s).
+//   Rest      no picture for kRestS: nobody sees it, every change may do it
+//   Playing   a video would stand still for that second: only a change that gives the card more (a game starts beside a video), kSettleS after it was asked for
+//   Encoding  never: a recording or an export would end
+enum class Video : uint32_t { Off, Rest, Playing, Encoding, Unknown };
+enum class Change : uint32_t { None, Lower, Raise };
+constexpr uint32_t kRestS = 3, kSettleS = 4;
+inline Video video(bool powered, uint32_t encoders, uint64_t idleS) {
+    return !powered ? Video::Off : encoders ? Video::Encoding : idleS >= kRestS ? Video::Rest : Video::Playing;
+}
+inline bool mayPause(Video v, Change c, uint64_t askedS) {
+    return c != Change::None && (v == Video::Rest || (v == Video::Playing && c == Change::Raise && askedS >= kSettleS));
+}
 struct Goal { uint32_t watts = 0, mhz = 0, floor = 0; };      // watts 0 = leave the power limit alone; mhz 0 = no highest clock of ours; floor 0 = no lowest
 struct Clocks { uint32_t mhz = 0, floor = 0; };                // what this driver sent last in this life of the power firmware
 enum class Outcome : uint32_t { None, Applied, Same, Busy, Rejected, Unconfirmed, Fault };
@@ -97,6 +112,12 @@ struct Report {
     bool restored = false;
 };
 
+// What the goal is against the state this driver has sent: `watts` / `now` = what is in force (watts 0 = the board's own limit, `board`).
+inline Change change(const Goal &g, uint32_t watts, uint32_t board, const Clocks &now) {
+    const uint32_t have = watts ? watts : board, want = g.watts ? g.watts : have, capHave = now.mhz ? now.mhz : kNoCap, capWant = g.mhz ? g.mhz : kNoCap;
+    if (want > have || capWant > capHave || g.floor > now.floor) return Change::Raise;
+    return want != have || capWant != capHave || g.floor != now.floor ? Change::Lower : Change::None;
+}
 // `now` = the clocks this driver sent last in this life of the power firmware (0 = none). Every message goes out once and is never repeated. After a
 // "no" one harmless query leaves the answer register at OK for the next user; a power limit that reads back as something else is put back once.
 // The floor and the cap move in the order that keeps the floor at or below the cap at every moment: a lower floor goes first, a higher one last.

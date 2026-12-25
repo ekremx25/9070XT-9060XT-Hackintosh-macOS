@@ -317,7 +317,8 @@ private:
 	n48prof::Pace profPace;
 	volatile UInt64 profUntil { 0 }, profFrom { 0 };
 	uint64_t profOwned { 0 };
-	uint32_t profNow { 0 }, profSeq { 0 }, profWaiting { 0 };
+	uint32_t profNow { 0 }, profSeq { 0 }, profWaiting { 0 }, profPauses { 0 };
+	uint64_t profAskedS { 0 };
 	bool profFailed { false }, profBoost { false };
 	void profileStart();
 	void profileQueue(uint32_t ms);

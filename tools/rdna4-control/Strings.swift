@@ -306,7 +306,7 @@ no reading: the power firmware did not answer earlier in this session|okunamıyo
 Daily|Günlük|普段使い|日常
 Add a profile for daily use|Günlük kullanım için profil ekle|普段使いのプロファイルを追加|添加日常使用的配置文件
 While a browser or another everyday app is in front, the GPU stays at or below {0} MHz. Every other app gets your own settings.|Tarayıcı ya da başka bir günlük uygulama öndeyken GPU en çok {0} MHz'e çıkar. Diğer bütün uygulamalar kendi ayarınızı alır.|ブラウザーなど普段使いのアプリが手前にある間、GPU は {0} MHz 以下で動作します。ほかのアプリにはご自分の設定が使われます。|当浏览器或其他日常应用位于最前时，GPU 频率不超过 {0} MHz。其他应用均使用您自己的设置。
-The profile changes as soon as the card is free. While a video plays it cannot change.|Profil, kart boşalır boşalmaz değişir. Video oynarken değişemez.|カードが空き次第、プロファイルが切り替わります。ビデオの再生中は切り替えられません。|显卡空闲后立即切换配置文件。播放视频时无法切换。
+The profile changes as soon as the card is free.|Profil, kart boşalır boşalmaz değişir.|カードが空き次第、プロファイルが切り替わります。|显卡空闲后配置文件会立即切换。
 edge {0} °C|kenar {0} °C|エッジ {0} °C|边缘 {0} °C
 The profile is in force while one of these apps is in front.|Profil, bu uygulamalardan biri öndeyken devrededir.|これらのアプリのいずれかが手前にある間、プロファイルが有効です。|当其中任一应用位于最前时，此配置文件生效。
 The profile is in force while one of these apps runs.|Profil, bu uygulamalardan biri çalışırken devrededir.|これらのアプリのいずれかが実行中の間、プロファイルが有効です。|当其中任一应用运行时，此配置文件生效。

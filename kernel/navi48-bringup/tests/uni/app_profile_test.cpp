@@ -86,6 +86,17 @@ int main() {
         for (int at = 1; at <= 2; ++at) { Card s; s.cap = from ? from : kNoCap; s.floor = f0; s.silentAt = at; const int most = int(from != to) + int(f0 != f1);
           r = clocks(s, to, f1); CHECK(s.messages == (most < at ? most : at) && (most < at || r.outcome == Outcome::Fault), "no answer: nothing after it"); }
       } }
+    // 0.1.207: more or less than now, and when the video engine may be asked to step aside
+    CHECK(change(Goal{243, 0, 1500}, 228, 304, Clocks{1500, 1500}) == Change::Raise && change(Goal{228, 1500, 1500}, 243, 304, Clocks{0, 1500}) == Change::Lower, "daily and back");
+    CHECK(change(Goal{243, 0, 1500}, 243, 304, Clocks{0, 1500}) == Change::None && change(Goal{0, 0, 0}, 0, 304, Clocks{}) == Change::None, "nothing to send");
+    CHECK(change(Goal{243, 0, 0}, 0, 304, Clocks{}) == Change::Lower && change(Goal{334, 0, 0}, 0, 304, Clocks{}) == Change::Raise && change(Goal{0, 2600, 0}, 0, 304, Clocks{}) == Change::Lower, "against the board's own limit");
+    CHECK(change(Goal{228, 0, 1500}, 243, 304, Clocks{1500, 1500}) == Change::Raise && change(Goal{243, 1500, 600}, 243, 304, Clocks{1500, 1500}) == Change::Lower &&
+          change(Goal{243, 1500, 1500}, 243, 304, Clocks{1500, 600}) == Change::Raise, "one part up is up; the floor counts");
+    CHECK(video(false, 1, 0) == Video::Off && video(true, 1, 99) == Video::Encoding && video(true, 0, 3) == Video::Rest && video(true, 0, 2) == Video::Playing, "what the engine does");
+    for (uint32_t v = 0; v <= 4; ++v) for (uint32_t c = 0; c <= 2; ++c) for (uint64_t s : {0, 3, 4, 100}) {
+        const bool want = c != 0 && (Video(v) == Video::Rest || (Video(v) == Video::Playing && Change(c) == Change::Raise && s >= 4));
+        CHECK(mayPause(Video(v), Change(c), s) == want, "may pause");
+    }
     for (uint32_t o = 0; o <= 6; ++o) CHECK(name(Outcome(o))[0] != '?', "name");
     std::printf("app profile: %d checks, %d failed\n", checks, fails);
     return fails != 0;

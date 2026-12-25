@@ -15,6 +15,7 @@ bool smu_tune_live_attempt(DeviceContext&,const n48captureboot::ReadTicket&,bool
 // 0.1.203 (n48_app_profile_pure.h, kernel_smu_app_profile.inc): one switch to a slot of navi48-profiles. true = busy, nothing sent, ask again.
 bool smu_app_profile_attempt(DeviceContext&,const n48captureboot::ReadTicket&,const n48prof::Table&,uint32_t slot,bool*done,char*text,size_t cap);
 bool smu_app_profile_current(const DeviceContext&);      // the last switch still holds (the power firmware was not started again since)
+n48prof::Change smu_app_profile_change(const DeviceContext&,const n48prof::Table&,uint32_t slot);      // 0.1.207
 bool smu_app_profile_needed(const n48prof::Table&,uint32_t slot);      // false: slot 0 with nothing to undo and no power limit of the OC page
 bool dal_dp_tune_live(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void dal_tune_live(const DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);

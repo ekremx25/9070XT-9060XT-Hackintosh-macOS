@@ -1,6 +1,7 @@
 #pragma once
 #include "vcn_dp4k_pure.h"
 #include "vcn_runtime_pure.h"
+#include "n48_app_profile_pure.h"
 // VCN45-BEGIN
 #include "psp_owner.h"
 // VCN45-END
@@ -21,6 +22,10 @@ bool keptOwnerReservation();
 // VCN48-END
 bool reserved();
 bool close();
+// 0.1.207, for a change of the application's profile (n48_app_profile_pure.h): what the engine is doing, and the request of a display change
+// (yieldSet) made by somebody else than a display change: false = a display change has asked already, nothing was done.
+n48prof::Video use();
+bool yieldBegin();
 void yieldSet(bool on);   // VCNYIELD (vcn_runtime.cpp)
 void yieldWait(uint32_t op);   // VCNYIELD v3 (vcn_service_runtime.inc): a call that meets a display change waits, no lock held
 void control(IOService &, amdgpu::BringupContext &, const uint8_t *,size_t,uint64_t,uint64_t *);

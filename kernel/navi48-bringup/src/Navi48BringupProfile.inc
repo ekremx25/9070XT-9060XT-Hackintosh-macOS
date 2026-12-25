@@ -73,7 +73,23 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	if (ready && !settled) snprintf(text, sizeof text, "waiting: the displays are still starting");
 	bool done = true, again = false;
 	if (!amdgpu::smu_app_profile_needed(self->profTable, want) && !want) snprintf(text, sizeof text, "in force: the settings of this start");
-	else if (ready && settled) again = amdgpu::smu_app_profile_attempt(self->dev, ticket, self->profTable, want, &done, text, sizeof text);
+	else if (ready && settled) {
+		// 0.1.207: a video engine that is only kept on for the next picture (or a playing video, for a profile that gives more) steps aside
+		bool paused = false;
+		if (owned && n48vcnrt::powerReserved()) {
+			const auto video = n48vcnrt::use();
+			const uint64_t asked = __atomic_load_n(&self->profAskedS, __ATOMIC_ACQUIRE);
+			if (n48prof::mayPause(video, amdgpu::smu_app_profile_change(self->dev, self->profTable, want), now > asked ? now - asked : 0) && n48vcnrt::yieldBegin()) {
+				paused = true;
+				unsigned waited = 0;
+				while (n48vcnrt::powerReserved() && waited < 3000u) { IOSleep(10); waited += 10u; }
+				if (++self->profPauses <= 32u) N48LOG("app profile: the video engine (%s) %s after %u ms for slot %u", video == n48prof::Video::Playing ? "playing" : "resting",
+				                                      n48vcnrt::powerReserved() ? "is STILL ON" : "is off", waited, want);
+			}
+		}
+		again = amdgpu::smu_app_profile_attempt(self->dev, ticket, self->profTable, want, &done, text, sizeof text);
+		if (paused) n48vcnrt::yieldSet(false);
+	}
 	else again = true;
 	if (again) {
 		if (fresh) __atomic_store_n(&self->profReload, 1u, __ATOMIC_RELEASE);
@@ -110,6 +126,6 @@ IOReturn Navi48Bringup::profileAsk(const char *name) {
 	if (!profCall) return kIOReturnNotReady;
 	__atomic_store_n(&profUntil, navi48_uptime_s() + n48prof::kHoldS, __ATOMIC_RELEASE);
 	const uint32_t before = __atomic_exchange_n(&profWant, uint32_t(slot), __ATOMIC_ACQ_REL);
-	if (before != uint32_t(slot)) { profFailed = false; profileQueue(profPace.next(navi48_uptime_s())); }
+	if (before != uint32_t(slot)) { __atomic_store_n(&profAskedS, navi48_uptime_s(), __ATOMIC_RELEASE); profFailed = false; profileQueue(profPace.next(navi48_uptime_s())); }
 	return kIOReturnSuccess;
 }
