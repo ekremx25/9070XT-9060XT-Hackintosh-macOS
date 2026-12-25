@@ -361,5 +361,9 @@ Click: take it out of the menu bar|Tıkla: üst menüden kaldır|クリック: �
 no reading: the card is busy (video, a display change)|okunamıyor: kart meşgul (video ya da ekran değişimi)|読み取れません: カードが使用中です (ビデオまたは表示の変更)|无法读取：显卡正忙（视频或显示切换）
 no reading: no DisplayPort monitor holds the card's clocks|okunamıyor: kartın hızlarını tutan bir DisplayPort ekranı yok|読み取れません: カードのクロックを保持する DisplayPort モニターがありません|无法读取：没有 DisplayPort 显示器保持显卡频率
 no reading: the power firmware did not answer earlier in this session|okunamıyor: güç yazılımı bu oturumda daha önce yanıt vermedi|読み取れません: このセッションで電源ファームウェアが応答しませんでした|无法读取：电源固件在本次会话中曾未响应
+Daily|Günlük|普段使い|日常
+Add a profile for daily use|Günlük kullanım için profil ekle|普段使いのプロファイルを追加|添加日常使用的配置文件
+While a browser or another everyday app is in front, the GPU stays at or below {0} MHz. Every other app gets your own settings.|Tarayıcı ya da başka bir günlük uygulama öndeyken GPU en çok {0} MHz'e çıkar. Diğer bütün uygulamalar kendi ayarınızı alır.|ブラウザーなど普段使いのアプリが手前にある間、GPU は {0} MHz 以下で動作します。ほかのアプリにはご自分の設定が使われます。|当浏览器或其他日常应用位于最前时，GPU 频率不超过 {0} MHz。其他应用均使用您自己的设置。
+The profile changes as soon as the card is free. While a video plays it cannot change.|Profil, kart boşalır boşalmaz değişir. Video oynarken değişemez.|カードが空き次第、プロファイルが切り替わります。ビデオの再生中は切り替えられません。|显卡空闲后立即切换配置文件。播放视频时无法切换。
 """#
 }

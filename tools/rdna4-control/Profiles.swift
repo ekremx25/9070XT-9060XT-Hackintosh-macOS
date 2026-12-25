@@ -13,10 +13,13 @@ import UniformTypeIdentifiers
 
 /// What runs now, by every name a person may know it by.
 enum Processes {
+    private static var lastFront: pid_t = 0
     struct Item { let pid: pid_t; let names: [String]; let front: Bool }
 
     static func apps() -> [Item] {
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // this app's own window or panel in front is no change of what the user works with: the app before it counts
+        if let f = NSWorkspace.shared.frontmostApplication?.processIdentifier, f != getpid() { lastFront = f }
+        let front = lastFront
         return NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { a -> Item in
             let names: [String?] = [a.localizedName, a.executableURL?.lastPathComponent, a.bundleURL?.lastPathComponent, a.bundleURL?.deletingPathExtension().lastPathComponent, a.bundleIdentifier]
             return Item(pid: a.processIdentifier, names: names.compactMap { $0 }, front: a.processIdentifier == front)
@@ -319,6 +322,29 @@ final class ProfileModel: ObservableObject {
         edited = before + new
         if save() { edited = kept + new } else { edited = kept }
     }
+    /// 1.14.0: for daily work. Everyday apps need no 3 GHz: what the card draws above its idle there comes from short bursts at the highest clock and voltage.
+    /// Only while one of these is in front, so a game gets the user's own settings as soon as it comes to the front. Those that are on this Mac go into the rules.
+    static let dailyMHz = 1500
+    private static let dailyApps = ["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.Notes", "com.apple.iCal", "com.apple.Preview",
+        "com.apple.TextEdit", "com.apple.Terminal", "com.apple.systempreferences", "com.apple.Music", "com.spotify.client", "net.whatsapp.WhatsApp", "ru.keepcoder.Telegram",
+        "com.hnc.Discord", "com.anthropic.claudefordesktop", "com.openai.chat", "com.microsoft.VSCode"]
+    var canAddDaily: Bool { saved.count < AppProfile.most && !saved.contains { $0.name == T("Daily") || $0.maxMHz == Self.dailyMHz } }
+    func addDaily() {
+        guard canAddDaily else { return }
+        var x = AppProfile(name: T("Daily"), percent: AppProfile.percents.lowerBound, maxMHz: Self.dailyMHz)
+        for id in Self.dailyApps {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { continue }
+            var rule = ProfileRule(); rule.kind = .front; rule.name = url.deletingPathExtension().lastPathComponent; x.rules.append(rule)
+        }
+        let before = saved, kept = edited
+        edited = before + [x]      // the last one: a profile whose own app runs comes first
+        guard save() else { edited = kept; return }
+        edited = kept + [x]
+        chooseAutomatic()
+    }
+    /// The driver has a change it cannot send yet.
+    var waitsForCard: Bool { answer.map { $0.text.hasPrefix("waiting") && !$0.text.contains("starting") && !$0.text.contains("not ready") } ?? false }
     /// Saves what the driver needs without the changes of the profiles that are still being edited.
     private func saveKeepingEdits() -> Bool {
         let kept = edited

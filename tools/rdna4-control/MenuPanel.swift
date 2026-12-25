@@ -106,6 +106,13 @@ struct MenuPanel: View {
             if !p.missingModes.isEmpty {
                 Button(T("Add ready-made modes: {0}", p.missingModes.map { $0.name }.joined(separator: ", "))) { p.addModes() }.controlSize(.small)
             }
+            if p.canAddDaily {
+                Button(T("Add a profile for daily use")) { p.addDaily() }.controlSize(.small)
+                    .help(T("While a browser or another everyday app is in front, the GPU stays at or below {0} MHz. Every other app gets your own settings.", ProfileModel.dailyMHz))
+            }
+            if p.waitsForCard {
+                Text(T("The profile changes as soon as the card is free. While a video plays it cannot change.")).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
     private func mode(_ name: String, _ note: String, _ icon: String, on: Bool, _ act: @escaping () -> Void) -> some View {
