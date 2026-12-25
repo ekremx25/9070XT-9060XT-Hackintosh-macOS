@@ -28,6 +28,7 @@ struct DpThermalCapture {
     const volatile uint32_t*pinnedMmio=dev.rmmio;
     const uint64_t pinnedBarBytes=dev.bar0Size,pinnedMmioBytes=dev.rmmioSize;
     bool beside=false,noted=false;      // 0.1.209: inside the video engine's bracket (vcn50Beside), where the messages together are one step of the serial
+    bool tables() const { return beside?smu_boot_dpm_current_held(dev,epoch):smu_boot_dpm_current(dev,epoch); }      // 0.1.210
     bool otherOwner() const { return beside?vcnrtOtherSmuOwner()||!vcn50Owned(dev):smu_query_probe_owned(); }
     // After timeout the command epoch is invalid. Only the lifetime-pinned
     // mappings may still be read under the same sequence owner. This predicate
@@ -53,7 +54,7 @@ struct DpThermalCapture {
         if(probe_now_us()>=end)return 1;
         if(__atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread()||!gSmuDepth)return 2;
         if(!dal_dp_thermal_owned(dev,token))return 3;
-        if(!smu_boot_dpm_current(dev,epoch))return 4;
+        if(!tables())return 4;
         if(__atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)!=generation)return 5;
         if(dev.smuMetrics.activeGeneration!=generation)return 6;
         if(!dev.smuOnline)return 7;
@@ -71,7 +72,7 @@ struct DpThermalCapture {
     bool owns() const {
         return probe_now_us()<end &&
             __atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)==current_thread() && gSmuDepth &&
-            dal_dp_thermal_owned(dev,token) && smu_boot_dpm_current(dev,epoch) &&
+            dal_dp_thermal_owned(dev,token) && tables() &&
             __atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)==generation &&
             dev.smuMetrics.activeGeneration==generation && dev.smuOnline &&
             smu_boot_clock_policy_known(dev) && !otherOwner() &&
@@ -324,7 +325,7 @@ bool smu_dp_thermal_monitor(const DeviceContext&dev,uint32_t token,n48tmon::Read
     g.owner=token!=0;g.owned=true;g.phaseHeld=true;g.serialMatches=true;   // the phase and the receipt are dal_dp_thermal_monitor's checks
     g.samplerFaulted=(gDpThermal.stopped&&gDpThermal.reason==n48thermal::Reason::Transport)||
         __atomic_load_n(&gLiveMetricsFault,__ATOMIC_ACQUIRE)!=0u;
-    g.policyKnown=smu_boot_dpm_copy(dev,&tables)&&tables.firmware==0x685000&&tables.driverIf==0x33&&smu_zero_rpm_policy(&zeroOn,&fanEpoch)&&
+    g.policyKnown=smu_boot_dpm_copy(dev,&tables,beside)&&tables.firmware==0x685000&&tables.driverIf==0x33&&smu_zero_rpm_policy(&zeroOn,&fanEpoch)&&
         fanEpoch==__atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)&&
         dev.vramBase<=UINT64_MAX-kSMUDriverTableVRAMOffset;
     out->zeroRpmOn=zeroOn?1u:0u;

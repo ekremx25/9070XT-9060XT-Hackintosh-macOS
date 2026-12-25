@@ -11,6 +11,10 @@ uint32_t thermalMonitorRead(Navi48ThermalReading*out){
  if(n48vcnrt::besideVideo()){
   n48tmon::Reading v{};
   const bool ok=n48vcnrt::readBeside(*gDcn.dev,&v);
+  static uint32_t lines;      // why the page shows dashes: the first refusals, and the first reading that worked
+  static bool seen;
+  if(!ok&&v.refusal!=static_cast<uint32_t>(n48tmon::Refusal::TooSoon)&&lines<16u){++lines;N48LOG("thermal reading beside a video: refused: %s",n48tmon::refusal_name(static_cast<n48tmon::Refusal>(v.refusal)));}
+  if(ok&&!seen){seen=true;N48LOG("thermal reading beside a video: read, %llu us after the first message",(unsigned long long)(v.copiedUs>v.sentUs?v.copiedUs-v.sentUs:0));}
   return thermalMonitorFill(out,v,ok);
  }
  if(!dpOperationAcquire()){out->rc=2;out->refusal=static_cast<uint32_t>(n48tmon::Refusal::Busy);return 0;}

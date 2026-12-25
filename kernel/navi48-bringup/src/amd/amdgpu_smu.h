@@ -110,7 +110,7 @@ bool smu_boot_uclk_receipt(const DeviceContext&,n48dpmem::BootFloor*);
 // 688: the power-notifier state, for logging only.
 void smu_boot_dpm_power_report(uint32_t *changed, uint32_t *message, uint32_t *flags,
                                uint32_t *from, uint32_t *to, uint32_t *ignored);
-bool smu_boot_dpm_copy(const DeviceContext &, n48dpmem::BootTables *);
+bool smu_boot_dpm_copy(const DeviceContext &, n48dpmem::BootTables *, bool beside = false);
 bool smu_boot_dpm_current(const DeviceContext &, uint64_t epoch);
 // REVIEW 934-BEGIN
 // The same question for the HELD DisplayPort owner (dp_memory_capabilities_current): identical, except that the owner's own

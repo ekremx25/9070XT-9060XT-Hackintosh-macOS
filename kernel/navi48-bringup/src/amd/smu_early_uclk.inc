@@ -87,15 +87,17 @@ bool smu_boot_dpm_current_held(const DeviceContext &dev, uint64_t epoch)
 }
 
 // REVIEW 934-END
-bool smu_boot_dpm_copy(const DeviceContext &dev, n48dpmem::BootTables *out)
+bool smu_boot_dpm_copy(const DeviceContext &dev, n48dpmem::BootTables *out, bool beside)
 {
+    // 0.1.210: beside a running video the engine's own reservation does not count, as everywhere in its bracket (REVIEW 934)
+    const auto current = [&](uint64_t e) { return beside ? smu_boot_dpm_current_held(dev, e) : smu_boot_dpm_current(dev, e); };
     if (!out) return false;
     *out = n48dpmem::BootTables{};
     if (!__atomic_load_n(&gBootDpmReady, __ATOMIC_ACQUIRE)) return false;
     const auto epoch = gBootDpmTables.epoch;
-    if (!smu_boot_dpm_current(dev, epoch)) return false;
+    if (!current(epoch)) return false;
     *out = gBootDpmTables;
-    if (!smu_boot_dpm_current(dev, epoch)) {
+    if (!current(epoch)) {
         *out = n48dpmem::BootTables{};
         return false;
     }
