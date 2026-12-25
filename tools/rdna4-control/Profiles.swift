@@ -578,7 +578,7 @@ struct AppPicker: View {
                     if installed.loading { ProgressView().controlSize(.small).padding(6) }
                 }
             }
-            Button("Choose another file…") { if let n = Self.choose() { pick(n) } }
+            Button("Browse…") { if let n = Self.choose() { pick(n) } }
         }
         .padding(12).frame(width: 340, height: 420)
         .onAppear { running = Self.runningNow(); installed.load() }
@@ -609,9 +609,9 @@ struct AppPicker: View {
     }
     private static func choose() -> String? {
         let o = NSOpenPanel()
-        o.allowedContentTypes = [.application]; o.directoryURL = URL(fileURLWithPath: "/Applications"); o.allowsMultipleSelection = false
+        o.allowedContentTypes = [.application, .unixExecutable]; o.directoryURL = URL(fileURLWithPath: "/Applications"); o.allowsMultipleSelection = false
         guard o.runModal() == .OK, let u = o.url else { return nil }
-        return u.deletingPathExtension().lastPathComponent
+        return u.pathExtension.lowercased() == "app" ? u.deletingPathExtension().lastPathComponent : u.lastPathComponent      // a plain program is known by its file name
     }
 }
 
