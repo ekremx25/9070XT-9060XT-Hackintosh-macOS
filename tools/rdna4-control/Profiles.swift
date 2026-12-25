@@ -472,6 +472,7 @@ struct ProfilePicker: View {
 /// Under the busy boost of the OC page: apps that bring their own mode, without a profile.
 struct BoostApps: View {
     @EnvironmentObject var p: ProfileModel
+    @State private var choosing = false
     var body: some View {
         HStack(alignment: .top) {
             Text("For apps:").frame(width: 110, alignment: .leading)
@@ -486,11 +487,11 @@ struct BoostApps: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    Menu("Add an app") {
-                        ForEach(RunningApps.names(), id: \.self) { n in Button(n) { p.addBoost(n, mode: .smart) } }
-                        Divider()
-                        Button("Choose from the Applications folder…") { if let n = RunningApps.choose() { p.addBoost(n, mode: .smart) } }
-                    }.fixedSize()
+                    Button { choosing = true } label: { Label("Add an app", systemImage: "plus") }
+                        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                            // the administrator dialog comes after the list has closed
+                            AppPicker { n in choosing = false; Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); p.addBoost(n, mode: .smart) } }
+                        }
                     Text(p.boosts.isEmpty ? "An app here has its own busy boost while it runs, without a profile." : "In force while the app runs; a profile's own busy boost comes first.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -500,17 +501,117 @@ struct BoostApps: View {
     }
 }
 
-enum RunningApps {
-    static func names() -> [String] {
-        let own = ProcessInfo.processInfo.processIdentifier
-        let all = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own }.compactMap { $0.localizedName }
-        return Array(Set(all)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+struct AppEntry: Identifiable, Hashable, Sendable {
+    let name: String      // the bundle's file name: one of the names a running app is known by (Processes.apps)
+    let path: String
+    var id: String { path }
+}
+
+/// The apps on this Mac: the Applications folders and the games of every Steam library. Read when the list opens, away from the window's thread.
+@MainActor
+final class InstalledApps: ObservableObject {
+    static let shared = InstalledApps()
+    @Published var entries: [AppEntry] = []
+    @Published var loading = false
+
+    func load() {
+        guard !loading else { return }
+        loading = true
+        Task { @MainActor in
+            let found = await Task.detached(priority: .userInitiated) { InstalledApps.scan() }.value
+            self.entries = found
+            self.loading = false
+        }
     }
-    @MainActor static func choose() -> String? {
+    nonisolated static func scan() -> [AppEntry] {
+        let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser
+        var roots: [(url: URL, depth: Int)] = [
+            (URL(fileURLWithPath: "/Applications"), 3), (home.appendingPathComponent("Applications"), 3), (URL(fileURLWithPath: "/System/Applications"), 2),
+        ]
+        for library in steamLibraries(home) { roots.append((library.appendingPathComponent("steamapps/common"), 3)) }
+        var byName: [String: AppEntry] = [:]
+        func look(_ folder: URL, _ depth: Int) {
+            guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return }
+            for u in items {
+                if u.pathExtension.lowercased() == "app" {
+                    let name = u.deletingPathExtension().lastPathComponent
+                    if byName[name.lowercased()] == nil { byName[name.lowercased()] = AppEntry(name: name, path: u.path) }
+                } else if depth > 1, (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                    look(u, depth - 1)
+                }
+            }
+        }
+        for r in roots { look(r.url, r.depth) }
+        return byName.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    /// Steam's own folder and the libraries on other disks (steamapps/libraryfolders.vdf: lines  "path"  "/Volumes/Games/SteamLibrary").
+    nonisolated private static func steamLibraries(_ home: URL) -> [URL] {
+        let own = home.appendingPathComponent("Library/Application Support/Steam")
+        var out = [own]
+        guard let text = try? String(contentsOf: own.appendingPathComponent("steamapps/libraryfolders.vdf"), encoding: .utf8) else { return out }
+        for line in text.split(separator: "\n") {
+            let parts = line.components(separatedBy: "\"")
+            if parts.count >= 5, parts[1] == "path" {
+                let u = URL(fileURLWithPath: parts[3])
+                if !out.contains(where: { $0.path == u.path }) { out.append(u) }
+            }
+        }
+        return out
+    }
+}
+
+/// A list to search: what runs now first, then every app on this Mac.
+struct AppPicker: View {
+    let pick: (String) -> Void
+    @ObservedObject private var installed = InstalledApps.shared
+    @State private var search = ""
+    @State private var running: [AppEntry] = []
+    init(pick: @escaping (String) -> Void) { self.pick = pick }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    part("Running now", running)
+                    part("On this Mac", installed.entries.filter { e in !running.contains { $0.name.lowercased() == e.name.lowercased() } })
+                    if installed.loading { ProgressView().controlSize(.small).padding(6) }
+                }
+            }
+            Button("Choose another file…") { if let n = Self.choose() { pick(n) } }
+        }
+        .padding(12).frame(width: 340, height: 420)
+        .onAppear { running = Self.runningNow(); installed.load() }
+    }
+    @ViewBuilder private func part(_ title: String, _ all: [AppEntry]) -> some View {
+        let shown = search.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        if !shown.isEmpty {
+            Text(title).font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+            ForEach(shown) { e in
+                Button { pick(e.name) } label: {
+                    HStack(spacing: 8) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: e.path)).resizable().frame(width: 20, height: 20)
+                        Text(e.name).lineLimit(1)
+                        Spacer()
+                    }.padding(.vertical, 3).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+    private static func runningNow() -> [AppEntry] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        var out: [AppEntry] = []
+        for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular && a.processIdentifier != own {
+            guard let name = a.localizedName else { continue }
+            if !out.contains(where: { $0.name == name }) { out.append(AppEntry(name: name, path: (a.bundleURL ?? a.executableURL)?.path ?? "/" + name)) }
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    private static func choose() -> String? {
         let o = NSOpenPanel()
         o.allowedContentTypes = [.application]; o.directoryURL = URL(fileURLWithPath: "/Applications"); o.allowsMultipleSelection = false
         guard o.runModal() == .OK, let u = o.url else { return nil }
-        return u.deletingPathExtension().lastPathComponent      // the bundle's name is one of the names a running app is known by
+        return u.deletingPathExtension().lastPathComponent
     }
 }
 
@@ -615,6 +716,8 @@ struct ProfileRulesDialog: View {
 struct RuleRow: View {
     @Binding var rule: ProfileRule
     let remove: () -> Void
+    @State private var choosing = false
+    init(rule: Binding<ProfileRule>, remove: @escaping () -> Void) { _rule = rule; self.remove = remove }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -623,14 +726,13 @@ struct RuleRow: View {
                 Button(action: remove) { Image(systemName: "minus") }.help("Remove Rule")
             }
             HStack {
-                Text("Process Name:").frame(width: 140, alignment: .leading)
+                Text("Process Name:").frame(width: 170, alignment: .leading)
                 TextField("Euro Truck Simulator 2", text: $rule.name).textFieldStyle(.roundedBorder)
-                Menu {
-                    ForEach(RunningApps.names(), id: \.self) { n in Button(n) { rule.name = n } }
-                } label: { Image(systemName: "list.bullet") }.fixedSize().help("Choose from the apps that run now")
+                Button { choosing = true } label: { Image(systemName: "list.bullet") }.help("Choose from the apps on this Mac")
+                    .popover(isPresented: $choosing, arrowEdge: .trailing) { AppPicker { n in rule.name = n; choosing = false } }
             }
             HStack {
-                Toggle("Arguments Contain:", isOn: $rule.filterArguments).toggleStyle(.checkbox).frame(width: 140, alignment: .leading)
+                Toggle("Arguments Contain:", isOn: $rule.filterArguments).toggleStyle(.checkbox).lineLimit(1).frame(width: 170, alignment: .leading)
                 TextField("", text: $rule.arguments).textFieldStyle(.roundedBorder).disabled(!rule.filterArguments)
             }
         }
