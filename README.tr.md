@@ -61,7 +61,7 @@ Sürüm sayfasından **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** v
 - **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
 - **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
 
-0.10.9 (çizim başına çok daha az iş yapan OpenGL, XFX kartlarda HDMI) ve 0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
+**0.10.10 ile gelen yeniliklerin tam listesi [değişiklik günlüğünde](CHANGELOG.md#01010).** 0.10.9 (çizim başına çok daha az iş yapan OpenGL, XFX kartlarda HDMI) ve 0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
 
 ## Gereksinimler
 

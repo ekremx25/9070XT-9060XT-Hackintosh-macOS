@@ -63,7 +63,7 @@ Download **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** and **SHA256S
 - **Known issues** — Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there. Too low a voltage or too high a clock can freeze the Mac; it froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps. The screen can go black for a moment when HDR is turned on.
 - **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
 
-What came with 0.10.9 (OpenGL with far less work per draw, HDMI on XFX cards) and 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) is in the [changelog](CHANGELOG.md).
+**The full list of what is new in 0.10.10 is in the [changelog](CHANGELOG.md#01010).** What came with 0.10.9 (OpenGL with far less work per draw, HDMI on XFX cards) and 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) is in the [changelog](CHANGELOG.md).
 
 ## Requirements
 

@@ -7,33 +7,180 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ### English
 
-- **Overclocking page in RDNA4 Control** — Set the card's power limit (in percent or watts), highest GPU clock, highest VRAM clock (RX 9070 family) and a lower voltage, and see clocks, voltage, watts and temperatures on the same page. The driver takes nothing outside the card's own limits. The power limit applies at once; voltage, clocks and VRAM after a restart. If the Mac freezes or is forced off, the card starts at its stock values next time.
-- **Profiles that switch with the app** — Up to eight profiles, each with its own power limit, highest and lowest GPU clock and busy boost. A profile takes over when its app starts and ends with it. With a DisplayPort main monitor above 60 Hz this also works while a video plays, and the video goes on; at 60 Hz the change can wait for the video. RDNA4 Control must be running. The idea and the layout come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux; the code is our own.
-- **Smart busy boost** — A third setting beside Off and Always: games and heavy programs keep the card at full clock, browsers and video do not. An update keeps your setting; choose Smart on the Overclocking page. It no longer needs a restart.
+**Overclocking and undervolting (RDNA4 Control -> Overclocking)**
+
+- **Live readings** — Voltage, target and real GPU clock, VRAM clock, GPU load, VRAM in use, watts, fan speed, three temperatures (edge, hot spot, VRAM) and what holds the card back. "Show charts" draws the last minutes.
+- **Power limit** — In percent or in watts, up and down inside the card's own limits (70 to 110 % on our RX 9070 XT). Applies at once.
+- **GPU clock** — Highest clock from 500 MHz below to 300 MHz above stock, and a lowest clock from 300 to 2000 MHz.
+- **VRAM clock** — Up to 2800 MHz (RX 9070 family). If the card does not reach the chosen clock, that session has no high refresh rate and the next start uses stock values.
+- **Voltage** — Up to 120 mV below stock. Above stock is not possible.
+- **Ready-made modes** — Stock, Eco, Medium, Mild and Turbo with one click. Every value can also be typed in or moved one by one with - and +.
+- **Apply and Revert** — Nothing changes until you press Apply. Voltage, clocks and VRAM apply after a restart.
+- **Protection after a freeze** — If the Mac froze or was forced off, the card starts at its stock values and the page says so. To go back by hand: `sudo nvram navi48-tune=0:0`, then restart.
+
+**Profiles that switch with the app**
+
+- **Up to eight profiles** — Each has its own power limit, highest and lowest GPU clock and busy boost. They change at once when the app starts, and back when it ends.
+- **Rules** — "An app is running" or "an app is in front", one or several, all or any of them. Choose the app from a list of the apps and Steam games on the Mac, or with Browse.
+- **Daily** — A ready-made profile for everyday work: at most 1500 MHz and a lower power limit while a browser or another everyday app is in front.
+- **Manage** — Copy settings from another profile, rename, change the order, export to a file and import. The menu and the pages show the profile the card is using.
+- **Values for the start** — Every profile keeps its own voltage, clock offset and VRAM clock. You choose which profile's values the card gets at the next start.
+- **While a video plays** — With a DisplayPort main monitor above 60 Hz the profile changes and the video goes on. At 60 Hz the change can wait for the video.
+- RDNA4 Control must be running. When it is closed, the card goes back to Default within about two minutes.
+
+**Busy boost**
+
+- **Smart** — New setting beside Off and Always: games and heavy programs keep the card at full clock; browsers, video and window drawing do not. An update keeps the setting you have.
+- **For single apps** — An app can have its own busy boost without a profile.
+- **No restart** — A change applies at once.
+
+**Window, menu bar and fan**
+
+- **New window** — Profile, pages, Apply and Revert on the left, the settings on the right. A double click at the top enlarges it.
+- **Panel in the menu bar** — Readings, profiles, busy boost, fan modes and Zero RPM with one click.
+- **Menu bar readings** — You choose what is shown, in which order and how. They go on behind a full-screen game.
+- **Opens at login** — Can be switched off in the panel.
+- **Fan** — The card's own fan control or your own curve, and a Zero RPM switch. Applies after a restart.
+- **Languages** — English, Turkish, Japanese and Simplified Chinese.
+
+**Driver (kernel driver 0.1.210)**
+
 - **Metal speed** — Since the versions of 6 December, window drawing made the card rest between two bursts of work, which cost about 5 % in Geekbench 7. That is fixed.
-- **RDNA4 Control 1.18.5** — New window, a panel in the menu bar with the readings you choose, a Zero RPM switch, and Turkish, Japanese and Chinese texts beside English. Fan changes apply after a restart.
-- **Known issues** — Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there. Too low a voltage or too high a clock can freeze the Mac; it froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps. The screen can go black for a moment when HDR is turned on.
-- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
+- **Readings during video** — Clocks, voltage, watts and load are read while a video plays too, with a DisplayPort main monitor above 60 Hz.
+- **Sleep** — The driver ends its background work on the card completely before the card goes to sleep.
+- The Metal driver (311), the Vulkan driver and all other files are those of 0.10.9.
+
+**Known issues**
+
+- Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there.
+- Too low a voltage or too high a clock can freeze the Mac. It froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps.
+- The screen can go black for a moment when HDR is turned on.
+
+**Installation**
+
+- Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart.
+- The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one.
+- Adobe AMD Fix 1.2 is optional and unchanged.
+
+The idea and the layout of the Overclocking page and the profiles come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux, the idea of the menu bar panel from [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils). No code of either is used.
 
 ### Türkçe
 
-- **RDNA4 Control'da Overclocking sayfası** — Kartın güç sınırını (yüzde ya da watt), en yüksek GPU hızını, en yüksek VRAM hızını (RX 9070 ailesi) ve daha düşük bir voltajı ayarlayın; hız, voltaj, watt ve sıcaklık aynı sayfada görünür. Sürücü kartın kendi sınırlarının dışında bir değer kabul etmez. Güç sınırı hemen, voltaj, hızlar ve VRAM yeniden başlatınca geçerli olur. Mac donarsa ya da zorla kapatılırsa kart bir sonraki açılışta fabrika değerleriyle başlar.
-- **Uygulamayla değişen profiller** — En çok sekiz profil; her birinin kendi güç sınırı, en yüksek ve en düşük GPU hızı ve busy boost ayarı var. Profil, uygulaması açılınca devreye girer, kapanınca biter. Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse bu, video oynarken de olur ve video durmaz; 60 Hz'de değişiklik videoyu bekleyebilir. RDNA4 Control açık olmalıdır. Fikir ve yerleşim Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan geliyor; kod bize ait.
-- **Akıllı busy boost** — Off ve Always'in yanında üçüncü seçenek: oyunlar ve ağır programlar kartı en yüksek hızda tutar, tarayıcı ve video tutmaz. Güncelleme sizin ayarınızı değiştirmez; Overclocking sayfasında Smart'ı seçin. Artık yeniden başlatma gerekmiyor.
+**Hız aşırtma ve voltaj düşürme (RDNA4 Control -> Overclocking)**
+
+- **Anlık değerler** — Voltaj, hedef ve gerçek GPU hızı, VRAM hızı, GPU yükü, kullanılan VRAM, watt, fan devri, üç sıcaklık (kenar, en sıcak nokta, VRAM) ve kartı neyin sınırladığı. "Show charts" son dakikaların grafiğini çizer.
+- **Güç sınırı** — Yüzde ya da watt olarak, kartın kendi sınırları içinde aşağı ve yukarı (bizim RX 9070 XT'de %70-110). Hemen geçerli olur.
+- **GPU hızı** — En yüksek hız fabrika değerinin 500 MHz altından 300 MHz üstüne kadar, en düşük hız 300-2000 MHz arasında ayarlanır.
+- **VRAM hızı** — 2800 MHz'e kadar (RX 9070 ailesi). Kart seçilen hıza ulaşamazsa o oturumda yüksek yenileme hızı olmaz, sonraki açılış fabrika değerleriyle yapılır.
+- **Voltaj** — Fabrika değerinin en çok 120 mV altı. Fabrika değerinin üstüne çıkılamaz.
+- **Hazır modlar** — Stock, Eco, Medium, Mild ve Turbo tek tıkla. Her değer elle yazılabilir ya da - ve + ile tek tek değiştirilebilir.
+- **Apply ve Revert** — Apply'a basana kadar hiçbir şey değişmez. Voltaj, hızlar ve VRAM yeniden başlatınca geçerli olur.
+- **Donmadan sonra koruma** — Mac donduysa ya da zorla kapatıldıysa kart fabrika değerleriyle açılır, sayfa da bunu söyler. Elle geri almak için: `sudo nvram navi48-tune=0:0`, sonra yeniden başlatın.
+
+**Uygulamayla değişen profiller**
+
+- **En çok sekiz profil** — Her birinin kendi güç sınırı, en yüksek ve en düşük GPU hızı ve busy boost ayarı var. Uygulama açılınca hemen geçer, kapanınca geri döner.
+- **Kurallar** — "Uygulama çalışıyor" ya da "uygulama önde"; bir ya da birkaç kural, hepsi ya da herhangi biri. Uygulamayı Mac'teki uygulamaların ve Steam oyunlarının listesinden ya da Browse ile seçin.
+- **Daily** — Günlük işler için hazır profil: tarayıcı ya da başka bir günlük uygulama öndeyken en çok 1500 MHz ve daha düşük güç sınırı.
+- **Yönetim** — Başka bir profilden ayar kopyalama, yeniden adlandırma, sıralama, dosyaya aktarma ve dosyadan alma. Menü ve sayfalar kartın o an kullandığı profili gösterir.
+- **Açılış değerleri** — Her profil kendi voltajını, hız farkını ve VRAM hızını saklar. Kartın sonraki açılışta hangi profilin değerlerini alacağını siz seçersiniz.
+- **Video oynarken** — Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse profil değişir, video durmaz. 60 Hz'de değişiklik videoyu bekleyebilir.
+- RDNA4 Control açık olmalıdır. Kapatılırsa kart yaklaşık iki dakika içinde Default'a döner.
+
+**Busy boost**
+
+- **Smart** — Off ve Always'in yanında yeni seçenek: oyunlar ve ağır programlar kartı en yüksek hızda tutar; tarayıcı, video ve pencere çizimi tutmaz. Güncelleme sizin ayarınızı değiştirmez.
+- **Tek uygulama için** — Bir uygulamaya profil açmadan kendi busy boost'u verilebilir.
+- **Yeniden başlatma yok** — Değişiklik hemen geçerli olur.
+
+**Pencere, menü çubuğu ve fan**
+
+- **Yeni pencere** — Solda profil, sayfalar, Apply ve Revert; sağda ayarlar. Üst kısmına çift tıklayınca büyür.
+- **Menü çubuğu paneli** — Değerler, profiller, busy boost, fan modları ve Zero RPM tek tıkla.
+- **Menü çubuğundaki değerler** — Neyin, hangi sırayla ve nasıl görüneceğini siz seçersiniz. Tam ekran oyunun arkasında da güncellenir.
+- **Girişte açılır** — Panelden kapatılabilir.
+- **Fan** — Kartın kendi fan denetimi ya da kendi eğriniz, ayrıca Zero RPM düğmesi. Yeniden başlatınca geçerli olur.
+- **Diller** — İngilizce, Türkçe, Japonca ve Basitleştirilmiş Çince.
+
+**Sürücü (çekirdek sürücüsü 0.1.210)**
+
 - **Metal hızı** — 6 Aralık sürümlerinden beri pencere çizimi, kartı iki iş arasında dinlenmeye geçiriyor ve Geekbench 7'de yaklaşık %5 kaybettiriyordu. Düzeltildi.
-- **RDNA4 Control 1.18.5** — Yeni pencere, seçtiğiniz değerleri gösteren menü çubuğu paneli, Zero RPM düğmesi ve İngilizcenin yanında Türkçe, Japonca ve Çince. Fan değişiklikleri yeniden başlatınca geçerli olur.
-- **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+- **Video oynarken değerler** — Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse hız, voltaj, watt ve yük video oynarken de okunur.
+- **Uyku** — Kart uykuya geçmeden önce sürücü karttaki arka plan işini tamamen bitirir.
+- Metal sürücüsü (311), Vulkan sürücüsü ve diğer bütün dosyalar 0.10.9'dakilerle aynıdır.
+
+**Bilinen sorunlar**
+
+- Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır.
+- Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir. Testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin.
+- HDR açılırken ekran kısa süre kararabilir.
+
+**Kurulum**
+
+- Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin.
+- Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun.
+- İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+
+Overclocking sayfasının ve profillerin fikri ve yerleşimi Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan, menü çubuğu panelinin fikri [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils)'tan geliyor. İkisinin de kodu kullanılmadı.
 
 ### 简体中文
 
-- **RDNA4 Control 的 Overclocking 页面** — 可设置显卡的功耗上限（百分比或瓦特）、最高 GPU 频率、最高显存频率（RX 9070 系列）以及更低的电压，并在同一页面查看频率、电压、功耗和温度。驱动不接受超出显卡自身限制的数值。功耗上限立即生效；电压、频率和显存在重启后生效。如果 Mac 死机或被强制关机，显卡下次启动时会使用出厂值。
-- **随应用切换的配置文件** — 最多八个配置文件，各有自己的功耗上限、最高和最低 GPU 频率以及 busy boost。应用启动时配置文件生效，应用结束时恢复。主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能切换，视频不会中断；在 60 Hz 下，切换可能要等视频结束。RDNA4 Control 必须保持运行。思路和布局来自 Linux 上的 [LACT](https://github.com/ilya-zlobintsev/LACT)，代码由本项目自行编写。
-- **智能 busy boost** — 在 Off 和 Always 之外新增第三个选项：游戏和高负载程序让显卡保持最高频率，浏览器和视频则不会。更新会保留您的设置；请在 Overclocking 页面选择 Smart。现在无需重启。
+**超频与降压（RDNA4 Control -> Overclocking）**
+
+- **实时读数** — 电压、目标与实际 GPU 频率、显存频率、GPU 负载、已用显存、功耗、风扇转速、三个温度（边缘、热点、显存）以及当前的限制原因。“Show charts”显示最近几分钟的曲线。
+- **功耗上限** — 以百分比或瓦特设置，在显卡自身限制内可升可降（我们的 RX 9070 XT 为 70 至 110 %）。立即生效。
+- **GPU 频率** — 最高频率可比出厂值低 500 MHz 至高 300 MHz；最低频率可设为 300 至 2000 MHz。
+- **显存频率** — 最高 2800 MHz（RX 9070 系列）。如果显卡达不到所选频率，本次启动没有高刷新率，下次启动使用出厂值。
+- **电压** — 最多比出厂值低 120 mV，不能高于出厂值。
+- **预设模式** — Stock、Eco、Medium、Mild 和 Turbo，一键选择。所有数值都可以直接输入，或用 - 和 + 逐一调整。
+- **Apply 与 Revert** — 点击 Apply 之前不会有任何改变。电压、频率和显存在重启后生效。
+- **死机后的保护** — 如果 Mac 死机或被强制关机，显卡会以出厂值启动，页面上会有说明。手动恢复：`sudo nvram navi48-tune=0:0`，然后重启。
+
+**随应用切换的配置文件**
+
+- **最多八个配置文件** — 各有自己的功耗上限、最高和最低 GPU 频率以及 busy boost。应用启动时立即切换，应用结束时恢复。
+- **规则** — “应用正在运行”或“应用在最前面”，可设一条或多条，满足全部或任意一条。可从本机应用和 Steam 游戏的列表中选择，或用 Browse 选择。
+- **Daily** — 日常使用的现成配置：浏览器或其他日常应用在最前面时，最高 1500 MHz，功耗上限更低。
+- **管理** — 从其他配置文件复制设置、重命名、调整顺序、导出到文件和导入。菜单和页面显示显卡当前使用的配置文件。
+- **启动时的数值** — 每个配置文件保存自己的电压、频率偏移和显存频率。由您选择显卡下次启动时使用哪个配置文件的数值。
+- **播放视频时** — 主显示器使用 DisplayPort 且高于 60 Hz 时，配置文件会切换，视频不会中断。在 60 Hz 下，切换可能要等视频结束。
+- RDNA4 Control 必须保持运行。关闭后，显卡会在约两分钟内回到 Default。
+
+**Busy boost**
+
+- **Smart** — 在 Off 和 Always 之外的新选项：游戏和高负载程序让显卡保持最高频率；浏览器、视频和窗口绘制则不会。更新会保留您现有的设置。
+- **单个应用** — 无需配置文件，也可以为某个应用单独设置 busy boost。
+- **无需重启** — 更改立即生效。
+
+**窗口、菜单栏和风扇**
+
+- **全新窗口** — 左侧是配置文件、页面、Apply 和 Revert，右侧是设置。双击顶部可放大窗口。
+- **菜单栏面板** — 读数、配置文件、busy boost、风扇模式和 Zero RPM，一键操作。
+- **菜单栏读数** — 显示哪些内容、顺序和样式都由您决定。全屏游戏时也会继续更新。
+- **登录时打开** — 可在面板中关闭。
+- **风扇** — 使用显卡自身的风扇控制或自定义曲线，另有 Zero RPM 开关。重启后生效。
+- **语言** — 英语、土耳其语、日语和简体中文。
+
+**驱动（内核驱动 0.1.210）**
+
 - **Metal 性能** — 自 12 月 6 日的版本起，窗口绘制会让显卡在两段工作之间进入休息状态，Geekbench 7 因此损失约 5 %。现已修复。
-- **RDNA4 Control 1.18.5** — 全新窗口、可自选读数的菜单栏面板、Zero RPM 开关，除英语外还有土耳其语、日语和中文。风扇设置在重启后生效。
-- **已知问题** — 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。电压过低或频率过高会使 Mac 死机；我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。开启 HDR 时屏幕可能短暂变黑。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.10.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.10.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
+- **播放视频时的读数** — 主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能读取频率、电压、功耗和负载。
+- **睡眠** — 显卡进入睡眠之前，驱动会完全结束其在显卡上的后台工作。
+- Metal 驱动（311）、Vulkan 驱动和其他所有文件与 0.10.9 相同。
+
+**已知问题**
+
+- 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。
+- 电压过低或频率过高会使 Mac 死机。我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。
+- 开启 HDR 时屏幕可能短暂变黑。
+
+**安装**
+
+- 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.10.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.10.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。
+- 新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。
+- 可选工具 Adobe AMD Fix 1.2 保持不变。
+
+Overclocking 页面和配置文件的思路与布局来自 Linux 上的 [LACT](https://github.com/ilya-zlobintsev/LACT)，菜单栏面板的思路来自 [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils)。两者的代码均未使用。
 
 ## 0.10.9
 
