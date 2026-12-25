@@ -329,7 +329,7 @@ Power Usage|Güç kullanımı|消費電力|功耗
 Fan Speed|Fan hızı|ファン回転数|风扇转速
 hot spot {0} °C|hot spot {0} °C|ホットスポット {0} °C|热点 {0} °C
 Power Usage Limit|Güç sınırı|電力制限|功耗限制
-Power limit (%)|Güç sınırı (%)|電力制限 (%)|功耗上限 (%)
+Power limit|Güç sınırı|電力制限|功耗上限
 Your own values|Kendi değerleriniz|独自の値|自定义数值
 Coolest, scores and FPS are lower|En serini, puan ve FPS daha düşük|最も低温、スコアと FPS は低め|温度最低，跑分和 FPS 较低
 Games and heavy apps only|Yalnız oyun ve ağır uygulamalar|ゲームと重いアプリのみ|仅游戏和高负载应用

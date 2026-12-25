@@ -220,31 +220,34 @@ struct NumberBox: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     let step: Int
+    let unit: String
+    let move: ((Int) -> Int)?      // what a press on - (-1) or + (1) gives, where that is not one step more or less
     @State private var text: String
     @FocusState private var typing: Bool
-    init(value: Binding<Int>, range: ClosedRange<Int>, step: Int) {
-        _value = value; self.range = range; self.step = step
+    init(value: Binding<Int>, range: ClosedRange<Int>, step: Int, unit: String = "", move: ((Int) -> Int)? = nil) {
+        _value = value; self.range = range; self.step = step; self.unit = unit; self.move = move
         _text = State(initialValue: Self.shown(value.wrappedValue, range))
     }
     var body: some View {
         HStack(spacing: 0) {
             TextField("", text: $text)
-                .textFieldStyle(.plain).font(.system(size: 14, weight: .medium)).monospacedDigit().padding(.leading, 11).frame(width: 64)
+                .textFieldStyle(.plain).font(.system(size: 14, weight: .medium)).monospacedDigit().padding(.leading, 11).frame(width: unit.isEmpty ? 64 : 46)
                 .focused($typing)
                 .onSubmit { finish() }
                 .onChange(of: typing) { _, now in if now { takeAll() } else { finish() } }
                 .onChange(of: text) { _, now in if typing, let n = number(now), range.contains(n) { value = n } }
                 .onChange(of: value) { _, now in if !typing || number(text) != now { text = Self.shown(now, range) } }
-            press("minus", value - step, value <= range.lowerBound)
-            press("plus", value + step, value >= range.upperBound)
+            if !unit.isEmpty { Text(unit).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18, alignment: .leading) }
+            press("minus", -1, value <= range.lowerBound)
+            press("plus", 1, value >= range.upperBound)
         }
         .frame(height: 32)
         .background(RoundedRectangle(cornerRadius: 8).fill(Look.control))
     }
-    private func press(_ symbol: String, _ next: Int, _ end: Bool) -> some View {
+    private func press(_ symbol: String, _ way: Int, _ end: Bool) -> some View {
         HStack(spacing: 0) {
             Rectangle().fill(Color.white.opacity(0.10)).frame(width: 1)
-            Button { value = inside(next) } label: {
+            Button { value = inside(move?(way) ?? value + way * step) } label: {
                 Image(systemName: symbol).font(.system(size: 12, weight: .bold)).frame(width: 33, height: 32).contentShape(Rectangle())
             }.buttonStyle(.plain).buttonRepeatBehavior(.enabled).disabled(end)
         }
@@ -301,6 +304,40 @@ struct SettingRow: View {
         let n = from + Int(((v - Double(from)) / Double(step)).rounded()) * step
         return min(max(n, range.lowerBound), range.upperBound)
     }
+}
+
+/// 1.18.5: the power limit in per cent of the card's own limit and in watts, either can be typed. The driver takes whole per cent, so the watts go in the
+/// steps these make (3 W on a 304 W card): what stands there is what the card gets.
+struct PowerRow: View {
+    let note: String
+    @Binding var percent: Int
+    let range: ClosedRange<Int>
+    let board: Int      // the card's own limit in watts, 0 = not known
+    var body: some View {
+        HStack(spacing: 16) {
+            RowName(name: T("Power limit"), note: note)
+            if range.upperBound > range.lowerBound {
+                Track(value: Binding(get: { Double(percent) }, set: { percent = inside(Int($0.rounded())) }), range: Double(range.lowerBound)...Double(range.upperBound))
+                HStack(spacing: 8) {
+                    NumberBox(value: $percent, range: range, step: 1, unit: "%")
+                    if board > 0 {
+                        NumberBox(value: Binding(get: { watts(percent) }, set: { percent = inside(near($0)) }), range: watts(range.lowerBound)...watts(range.upperBound), step: 1, unit: "W",
+                                  move: { way in watts(inside(percent + way)) })
+                    }
+                }
+            } else {
+                Text(T("not supported by this card or driver")).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+        }.rowSpace()
+    }
+    private func watts(_ p: Int) -> Int { board * p / 100 }
+    /// The per cent whose watts come nearest: the first that gives as much, or the one below it.
+    private func near(_ w: Int) -> Int {
+        let up = (w * 100 + board - 1) / board
+        return abs(watts(up - 1) - w) < abs(watts(up) - w) ? up - 1 : up
+    }
+    private func inside(_ p: Int) -> Int { min(max(p, range.lowerBound), range.upperBound) }
 }
 
 /// A choice between a few words; none is chosen when `on` is nil.

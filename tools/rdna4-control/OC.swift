@@ -107,8 +107,8 @@ struct DefaultSettings: View {
             Button(T("Reset")) { m.editTune.pptCut = 0 }.disabled(m.editTune.pptCut == 0)
         } content: {
             Rows {
-                SettingRow(name: T("Power limit (%)"), note: Self.watts(t, 100 - m.editTune.pptCut),
-                           value: Binding(get: { 100 - m.editTune.pptCut }, set: { m.editTune.pptCut = 100 - $0 }), range: (100 - t.maxCut)...(100 + t.pptUp))
+                PowerRow(note: Self.watts(t, 100 - m.editTune.pptCut),
+                         percent: Binding(get: { 100 - m.editTune.pptCut }, set: { m.editTune.pptCut = 100 - $0 }), range: (100 - t.maxCut)...(100 + t.pptUp), board: t.watts)
             }
         }
     }
@@ -295,8 +295,8 @@ struct ProfileSettings: View {
             Button(T("As Default")) { p.change(profile.id) { $0.percent = nil } }.disabled(profile.percent == nil)
         } content: {
             Rows {
-                SettingRow(name: T("Power limit (%)"), note: profile.percent == nil ? T("As Default") + " · " + watts : watts,
-                           value: Binding(get: { percent }, set: { v in p.change(profile.id) { $0.percent = v } }), range: AppProfile.percents)
+                PowerRow(note: profile.percent == nil ? T("As Default") + " · " + watts : watts,
+                         percent: Binding(get: { percent }, set: { v in p.change(profile.id) { $0.percent = v } }), range: AppProfile.percents, board: m.tune.watts)
             }
         }
     }
