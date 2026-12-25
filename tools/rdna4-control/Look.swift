@@ -214,7 +214,8 @@ struct Track: View {
 }
 
 /// The number beside a slider, typed or stepped; a button held down goes on. Where a range ends at stock ("−120 ... 0"), "80" and "-80" mean the same.
-/// What is typed counts as soon as it is inside the range, so Apply can be pressed without Return.
+/// What is typed counts as soon as it is inside the range, so Apply can be pressed without Return. 1.18.4: a click into the box takes the whole number, as a
+/// click put the cursor behind it and "-30" typed there became "0-30", which was thrown away without a word; such a text now counts from its last sign on.
 struct NumberBox: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
@@ -223,7 +224,7 @@ struct NumberBox: View {
     @FocusState private var typing: Bool
     init(value: Binding<Int>, range: ClosedRange<Int>, step: Int) {
         _value = value; self.range = range; self.step = step
-        _text = State(initialValue: String(value.wrappedValue))
+        _text = State(initialValue: Self.shown(value.wrappedValue, range))
     }
     var body: some View {
         HStack(spacing: 0) {
@@ -231,9 +232,9 @@ struct NumberBox: View {
                 .textFieldStyle(.plain).font(.system(size: 14, weight: .medium)).monospacedDigit().padding(.leading, 11).frame(width: 64)
                 .focused($typing)
                 .onSubmit { finish() }
-                .onChange(of: typing) { _, now in if !now { finish() } }
+                .onChange(of: typing) { _, now in if now { takeAll() } else { finish() } }
                 .onChange(of: text) { _, now in if typing, let n = number(now), range.contains(n) { value = n } }
-                .onChange(of: value) { _, now in if !typing || number(text) != now { text = String(now) } }
+                .onChange(of: value) { _, now in if !typing || number(text) != now { text = Self.shown(now, range) } }
             press("minus", value - step, value <= range.lowerBound)
             press("plus", value + step, value >= range.upperBound)
         }
@@ -250,12 +251,28 @@ struct NumberBox: View {
     }
     private func inside(_ n: Int) -> Int { min(max(n, range.lowerBound), range.upperBound) }
     private func number(_ s: String) -> Int? {
-        guard let n = Int(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "−", with: "-")), (-99_999...99_999).contains(n) else { return nil }
+        var t = s.filter { !$0.isWhitespace }
+        for dash in ["−", "–", "—"] { t = t.replacingOccurrences(of: dash, with: "-") }
+        if let i = t.lastIndex(where: { $0 == "-" || $0 == "+" }) { t = String(t[i...]) }
+        guard let n = Int(t), (-99_999...99_999).contains(n) else { return nil }
         return range.upperBound == 0 ? -abs(n) : n
     }
     private func finish() {
         if let n = number(text) { value = inside(n) }
-        text = String(value)
+        text = Self.shown(value, range)
+    }
+    /// "+194" where a value can be on either side of stock: above and below must not look alike.
+    private static func shown(_ n: Int, _ range: ClosedRange<Int>) -> String { n > 0 && range.lowerBound < 0 ? "+\(n)" : String(n) }
+    /// Once the mouse button is up again, and not where a part of the number was marked with it.
+    private func takeAll() {
+        Task { @MainActor in
+            for _ in 0..<60 {
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                if NSEvent.pressedMouseButtons == 0 { break }
+            }
+            guard typing, let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.selectedRange().length == 0 else { return }
+            field.selectAll(nil)
+        }
     }
 }
 
