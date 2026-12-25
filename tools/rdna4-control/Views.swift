@@ -320,6 +320,8 @@ struct OCView: View {
             Text(powerText(t, m.editTune.pptCut)).monospacedDigit().frame(width: 110, alignment: .leading)
             if t.maxCut > 0 {
                 Slider(value: Binding(get: { Double(100 - m.editTune.pptCut) }, set: { m.editTune.pptCut = 100 - Int($0.rounded()) }), in: Double(100 - t.maxCut)...Double(100 + t.pptUp))
+                NumberBox(value: Binding(get: { 100 - m.editTune.pptCut }, set: { m.editTune.pptCut = 100 - $0 }), range: (100 - t.maxCut)...(100 + t.pptUp), step: 1)
+                Text("%").foregroundStyle(.secondary)
                 Button("Default") { m.editTune.pptCut = 0 }.disabled(m.editTune.pptCut == 0)
             } else { Text("not supported by this card").foregroundStyle(.secondary); Spacer() }
         }
@@ -344,21 +346,21 @@ struct OCView: View {
         title("Clockspeed and Voltage")
         Text("Warning: values above stock make the card hotter, and they, like too low a voltage, can break the picture, close a game or freeze the Mac. Every card is different: small steps.")
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        setting("Maximum GPU Clock Offset (MHz)", value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp, step: 25)
+        setting("Maximum GPU Clock Offset (MHz)", value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp, step: 1)
         setting("Maximum VRAM Clock (MHz)", value: Binding(get: { 2 * (t.memStock + m.editTune.memUp) }, set: { m.editTune.memUp = $0 / 2 - t.memStock }),
-                range: 2 * t.memStock...2 * (t.memStock + t.memRoom), step: 10)
+                range: 2 * t.memStock...2 * (t.memStock + t.memRoom), step: 2)      // the firmware counts in halves of what is shown
         if t.memRoom > 0 {
             Text(t.memoryMissed ? "The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values."
                                 : "The displays hold the VRAM clock while they run; go up in small steps.")
                 .font(.callout).foregroundStyle(t.memoryMissed ? Color.orange : Color.secondary)
         }
-        setting("GPU voltage offset (mV)", value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0, step: 5)
+        setting("GPU voltage offset (mV)", value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0, step: 1)
         HStack {
             Button("Reset", role: .destructive) { m.saveTune(Tune()) }.tint(.red).disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
             Text("In force: \(t.inForce.text) · saved: \(m.tuneSaved.text)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Revert") { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
-            Button(m.liveTune ? "Apply" : "Save") { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }.keyboardShortcut(.defaultAction)
+            Button(m.liveTune ? "Apply" : "Save") { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }      // no Return shortcut: Return ends the typing in a number box
                 .disabled(m.busy || !t.allows(m.editTune) || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
         }
         .confirmationDialog("Save \(m.editTune.text)?", isPresented: $confirmBold) {
