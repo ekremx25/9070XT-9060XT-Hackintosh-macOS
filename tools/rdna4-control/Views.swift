@@ -13,27 +13,11 @@ struct RDNA4ControlApp: App {
         }
         .windowResizability(.contentMinSize)
         MenuBarExtra {
-            MenuContent().environmentObject(model).environmentObject(profiles)
+            MenuPanel().environmentObject(model).environmentObject(profiles)
         } label: {
-            Text((profiles.running == nil ? "" : "▸ ") + (model.hotspot.map { "\($0)° · \(model.fan ?? 0)" } ?? "GPU"))
+            Text((profiles.running.map { String($0.name.prefix(10)) + " · " } ?? "") + (model.hotspot.map { "\($0)° · \(model.fan ?? 0)" } ?? "GPU"))
         }
-    }
-}
-
-struct MenuContent: View {
-    @EnvironmentObject var m: Model
-    @EnvironmentObject var p: ProfileModel
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        Text("Hot spot: \(m.hotspot.map { "\($0) °C" } ?? "–")")
-        Text("Fan: \(m.fan.map { "\($0) rpm" } ?? "–")")
-        Text("Busy boost: \(m.boostInForce.name.lowercased())")
-        if !m.tune.inForce.isStock { Text("OC settings: \(m.tune.inForce.text)") }
-        if let r = p.running { Text("Profile: \(r.name)") }
-        if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))") }
-        Divider()
-        Button("Open window") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
-        Button("Quit") { NSApp.terminate(nil) }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -321,8 +305,8 @@ struct OCView: View {
                 }
             }.padding(.trailing, 10)
         }
-        .onAppear { m.statsWanted = true }
-        .onDisappear { m.statsWanted = false }
+        .onAppear { m.statsWanted.insert("page") }
+        .onDisappear { m.statsWanted.remove("page") }
     }
 
     @ViewBuilder private func powerSection(_ t: TuneState) -> some View {
@@ -352,6 +336,12 @@ struct OCView: View {
                 ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
             if m.boostWaits { Button("Apply now") { m.saveBoost(m.boostSaved) }.disabled(m.busy).help("Saved elsewhere (Terminal) and not in force yet") }
+        }
+        if p.quickBoost != nil {
+            HStack {
+                Text("The menu bar has chosen the busy boost: this row and the apps below wait.").font(.caption).foregroundStyle(.orange)
+                Button("Use this page") { p.setQuickBoost(nil) }
+            }
         }
         if p.supported { BoostApps() }
     }

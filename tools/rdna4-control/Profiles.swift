@@ -122,18 +122,17 @@ struct Slot: Equatable {
     var profile: UUID?
     var boost: Int?
     var text: String
-    /// The profiles in their order, then what the apps with their own busy boost need: each used mode alone and with every profile that leaves it open.
-    static func all(_ profiles: [AppProfile], _ apps: [BoostApp]) -> [Slot] {
+    /// The profiles in their order, then what the apps with their own busy boost and the menu bar need: each used mode alone and with the profiles.
+    static func all(_ profiles: [AppProfile], _ apps: [BoostApp], _ quick: [Int]) -> [Slot] {
         var out = profiles.map { Slot(profile: $0.id, boost: nil, text: $0.nvramValue) }
-        var modes: [Int] = []
+        var modes: [Int] = quick.filter { BoostMode(rawValue: $0) != nil }
         for a in apps where BoostMode(rawValue: a.mode) != nil && !modes.contains(a.mode) { modes.append(a.mode) }
         for m in modes { out.append(Slot(profile: nil, boost: m, text: "0:0:\(m)")) }
-        for p in profiles where p.boost == nil {
-            for m in modes { var q = p; q.boost = m; out.append(Slot(profile: p.id, boost: m, text: q.nvramValue)) }
+        for p in profiles {
+            for m in modes where p.boost != m && (p.boost == nil || quick.contains(m)) { var q = p; q.boost = m; out.append(Slot(profile: p.id, boost: m, text: q.nvramValue)) }
         }
         return Array(out.prefix(AppProfile.most))
     }
-    static func nvram(_ profiles: [AppProfile], _ apps: [BoostApp]) -> String { all(profiles, apps).map { $0.text }.joined(separator: ",") }
 }
 
 /// "12 2 in force: power limit 243 W (80 %), highest clock 2600 MHz"
@@ -150,11 +149,13 @@ struct ProfileAnswer: Equatable {
 
 @MainActor
 final class ProfileModel: ObservableObject {
-    struct File: Codable { var autoSwitch: Bool = true; var chosen: UUID? = nil; var profiles: [AppProfile] = []; var boosts: [BoostApp]? = nil }
+    struct File: Codable { var autoSwitch: Bool = true; var chosen: UUID? = nil; var profiles: [AppProfile] = []; var boosts: [BoostApp]? = nil; var quick: [Int]? = nil; var quickBoost: Int? = nil }
 
     @Published var saved: [AppProfile] = []
     @Published var edited: [AppProfile] = []
     @Published var boosts: [BoostApp] = []      // apps with their own busy boost, saved at once
+    @Published var quickBoost: Int? = nil       // the busy boost chosen in the menu bar, before everything else; nil = "Auto"
+    private var quickModes: [Int] = []          // the modes that were chosen there once: their slots are saved, choosing them again needs no password
     @Published var autoSwitch = true
     @Published var chosen: UUID? = nil       // the profile in force without automatic switching; nil = Default
     @Published var shown: UUID? = nil        // the profile the pages show; nil = Default
@@ -175,10 +176,11 @@ final class ProfileModel: ObservableObject {
         if let d = try? Data(contentsOf: Self.url), let f = try? JSONDecoder().decode(File.self, from: d) {
             saved = Array(f.profiles.prefix(AppProfile.most)).map { $0.checked }
             autoSwitch = f.autoSwitch; chosen = f.chosen; boosts = f.boosts ?? []
+            quickModes = f.quick ?? []; quickBoost = f.quickBoost
         }
         edited = saved
         if !autoSwitch { shown = chosen }
-        atLogin = SMAppService.mainApp.status == .enabled
+        startAtLogin()
         refresh()
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didActivateApplicationNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
@@ -190,16 +192,18 @@ final class ProfileModel: ObservableObject {
     }
 
     var supported: Bool { answer != nil }
-    var dirty: Bool { edited != saved || Slot.nvram(edited, boosts) != inNVRAM }
+    private func slots(_ list: [AppProfile]) -> [Slot] { Slot.all(list, boosts, quickModes) }
+    private func text(_ list: [AppProfile]) -> String { slots(list).map { $0.text }.joined(separator: ",") }
+    var dirty: Bool { edited != saved || text(edited) != inNVRAM }
     /// The driver's slots are the saved list in its order; as long as the two differ no number means anything.
-    private var usable: Bool { supported && !(saved.isEmpty && boosts.isEmpty) && Slot.nvram(saved, boosts) == inNVRAM }
+    private var usable: Bool { supported && !(saved.isEmpty && boosts.isEmpty && quickModes.isEmpty) && text(saved) == inNVRAM }
     private var slotNow: Slot? {
         guard let a = answer, a.inForce, usable else { return nil }
-        let all = Slot.all(saved, boosts)
+        let all = slots(saved)
         return all.indices.contains(a.slot - 1) ? all[a.slot - 1] : nil
     }
     var running: AppProfile? { slotNow?.profile.flatMap { id in saved.first { $0.id == id } } }
-    /// The mode an app of the list has put in force, nil = none has.
+    /// The mode an app of the list or the menu bar has put in force, nil = none has.
     var boostByApp: BoostMode? { slotNow?.boost.flatMap { BoostMode(rawValue: $0) } }
     var shownProfile: AppProfile? { shown.flatMap { id in edited.first { $0.id == id } } }
     var shownName: String { shownProfile?.name ?? "Default" }
@@ -217,14 +221,15 @@ final class ProfileModel: ObservableObject {
         var cached: [Processes.Item]? = nil
         let all: () -> [Processes.Item] = { if let c = cached { return c }; let c = Processes.everything(); cached = c; return c }
         let profile: AppProfile? = autoSwitch ? saved.first { $0.fits(apps: apps, all: all) } : saved.first { $0.id == chosen }
-        var mode: Int? = nil
-        if profile?.boost == nil {      // a profile's own busy boost comes first
+        var mode: Int? = quickBoost      // the menu bar first, then a profile's own busy boost, then the list of apps
+        if mode == nil, profile?.boost == nil {
             for b in boosts {
                 var rule = ProfileRule(); rule.name = b.name
                 if rule.fits(apps: apps, all: all) { mode = b.mode; break }
             }
         }
-        let slots = Slot.all(saved, boosts)
+        if mode == profile?.boost { mode = nil }
+        let slots = self.slots(saved)
         if let i = slots.firstIndex(where: { $0.profile == profile?.id && $0.boost == mode }) { return i + 1 }
         if let id = profile?.id, let i = slots.firstIndex(where: { $0.profile == id }) { return i + 1 }      // no room for both: the profile
         return 0
@@ -289,7 +294,39 @@ final class ProfileModel: ObservableObject {
         if shownProfile == nil { shown = nil }
     }
     /// Names and rules alone need no password: nothing the driver reads changes.
-    func saveIfFree() { if Slot.nvram(edited.map { $0.checked }, boosts) == inNVRAM { save() } }
+    func saveIfFree() { if text(edited.map { $0.checked }) == inNVRAM { save() } }
+
+    // ---- the menu bar: nothing here asks for a password once the values are saved ----
+    /// nil = Default. By hand: automatic switching goes off until "Automatic" is chosen.
+    func choose(_ id: UUID?) { autoSwitch = false; chosen = id; shown = id; write(); look() }
+    func chooseAutomatic() { autoSwitch = true; write(); look() }
+    func setQuickBoost(_ mode: Int?) {
+        if let mode, !quickModes.contains(mode) {
+            quickModes.append(mode)
+            if text(saved) != inNVRAM, !saveKeepingEdits() { quickModes.removeAll { $0 == mode }; return }
+        }
+        quickBoost = mode
+        write(); look()
+    }
+    static let readyMade: [(name: String, percent: Int)] = [("Eco", 70), ("Medium", 85), ("Turbo", 110)]
+    var missingModes: [(name: String, percent: Int)] {
+        let room = AppProfile.most - saved.count
+        return Array(Self.readyMade.filter { x in !saved.contains { $0.percent == x.percent && $0.maxMHz == nil } }.prefix(max(room, 0)))
+    }
+    func addModes() {
+        let new = missingModes.map { AppProfile(name: $0.name, percent: $0.percent) }, before = saved, kept = edited
+        guard !new.isEmpty else { return }
+        edited = before + new
+        if save() { edited = kept + new } else { edited = kept }
+    }
+    /// Saves what the driver needs without the changes of the profiles that are still being edited.
+    private func saveKeepingEdits() -> Bool {
+        let kept = edited
+        edited = saved
+        let ok = save()
+        edited = kept
+        return ok
+    }
 
     // ---- apps with their own busy boost: every change is saved at once; the password is asked for only when the list uses other modes than before ----
     func addBoost(_ name: String, mode: BoostMode) {
@@ -299,14 +336,13 @@ final class ProfileModel: ObservableObject {
     func setBoost(_ id: UUID, _ mode: Int) { storeBoosts(boosts.map { b -> BoostApp in var c = b; if c.id == id { c.mode = mode }; return c }) }
     func removeBoost(_ id: UUID) { storeBoosts(boosts.filter { $0.id != id }) }
     private func storeBoosts(_ list: [BoostApp]) {
-        let before = boosts, kept = edited
-        boosts = list; edited = saved      // changes of the profiles that are not saved yet stay as they are
-        if !save() { boosts = before }
-        edited = kept
+        let before = boosts
+        boosts = list
+        if !saveKeepingEdits() { boosts = before }
     }
 
     @discardableResult func save() -> Bool {
-        let list = edited.map { $0.checked }, text = Slot.nvram(list, boosts)
+        let list = edited.map { $0.checked }, text = self.text(list)
         message = nil
         if text != inNVRAM {
             let set = text.isEmpty ? "( /usr/sbin/nvram -d navi48-profiles 2>/dev/null || /usr/bin/true )" : "/usr/sbin/nvram navi48-profiles=\(text)"
@@ -327,7 +363,7 @@ final class ProfileModel: ObservableObject {
     @discardableResult private func write() -> Bool {
         do {
             try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(File(autoSwitch: autoSwitch, chosen: chosen, profiles: saved, boosts: boosts)).write(to: Self.url, options: .atomic)
+            try JSONEncoder().encode(File(autoSwitch: autoSwitch, chosen: chosen, profiles: saved, boosts: boosts, quick: quickModes, quickBoost: quickBoost)).write(to: Self.url, options: .atomic)
             return true
         } catch { return false }
     }
@@ -346,7 +382,17 @@ final class ProfileModel: ObservableObject {
         var y = x.checked; y.id = UUID()
         edited.append(y); shown = y.id
     }
+    /// RDNA4 Control opens at login unless that was switched off here; in System Settings it stays as chosen there (requiresApproval). An update of the app can
+    /// lose the entry, so every start looks.
+    private func startAtLogin() {
+        let wanted = UserDefaults.standard.object(forKey: "openAtLogin") as? Bool ?? true
+        let status = SMAppService.mainApp.status
+        if wanted, status != .enabled, status != .requiresApproval { try? SMAppService.mainApp.register() }
+        atLogin = SMAppService.mainApp.status == .enabled
+    }
     func setAtLogin(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "openAtLogin")
+        if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems(); return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             message = nil
@@ -355,14 +401,35 @@ final class ProfileModel: ObservableObject {
     }
 }
 
-/// Started as a login item only the menu bar item shows; when the app ends, the card goes back to the OC page's settings.
+/// The app lives in the menu bar: no Dock icon (LSUIElement) unless its window is open. Started as a login item only the menu bar item shows. When it
+/// ends, the card goes back to the Default settings.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static func windows() -> [NSWindow] { NSApp.windows.filter { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) } }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let e = NSAppleEventManager.shared().currentAppleEvent
         // 'oapp' with 'prdt' = 'lgit': launched as a login item (AERegistry.h)
-        guard e?.eventID == 0x6f617070, e?.paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6c676974 else { return }
-        Task { @MainActor in for w in NSApp.windows where w.canBecomeMain { w.close() } }
+        let atLogin = e?.eventID == 0x6f617070 && e?.paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6c676974
+        NotificationCenter.default.addObserver(self, selector: #selector(windowCloses(_:)), name: NSWindow.willCloseNotification, object: nil)
+        Task { @MainActor in
+            if atLogin { for w in AppDelegate.windows() { w.close() } } else { AppDelegate.showInDock() }
+        }
     }
+    @objc private func windowCloses(_ n: Notification) {
+        guard let w = n.object as? NSWindow, w.canBecomeMain else { return }
+        Task { @MainActor in if AppDelegate.windows().isEmpty { NSApp.setActivationPolicy(.accessory) } }
+    }
+    @MainActor static func showInDock() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    /// Brings the window forward; false = there is none, the caller opens one.
+    @MainActor static func raiseWindow() -> Bool {
+        showInDock()
+        guard let w = windows().first else { return false }
+        w.deminiaturize(nil); w.makeKeyAndOrderFront(nil)
+        return true
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { AppDelegate.showInDock(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { _ = Driver.applyLive("profile:0") }
 }
@@ -423,7 +490,7 @@ struct ProfileBar: View {
     private var status: String {
         guard let a = p.answer else { return "" }
         if let r = p.running { return "In force: \(r.name) (\(a.text.replacingOccurrences(of: "in force: ", with: "")))" }
-        if let b = p.boostByApp { return "In force: Default, busy boost \(b.name.lowercased()) for a running app" }
+        if let b = p.boostByApp { return "In force: Default, busy boost \(b.name.lowercased()) " + (p.quickBoost == nil ? "for a running app" : "from the menu bar") }
         if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? "In force: Default" : "Default: \(a.text)" }
         return a.text
     }

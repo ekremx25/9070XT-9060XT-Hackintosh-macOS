@@ -39,7 +39,7 @@ final class Model: ObservableObject {
     // the OC page: the card is asked for a reading only while that page is open
     @Published var stats: CardStats? = nil
     @Published var power: [PowerSample] = []
-    var statsWanted = false
+    var statsWanted: Set<String> = []      // who shows the card's readings now: the OC page, the menu bar panel
     private var statsAt = Date.distantPast
     private var waiting: (number: Int, what: String)? = nil      // a change the driver holds until the card is free
 
@@ -70,7 +70,7 @@ final class Model: ObservableObject {
             if let i = samples.firstIndex(where: { $0.time >= cut }), i > 0 { samples.removeFirst(i) }
         }
         tick += 1
-        if statsWanted { sampleStats() }
+        if !statsWanted.isEmpty { sampleStats() }
         if tick % 5 == 0 { refreshState() }
         if let w = waiting, let a = Driver.liveAnswer(), a.number > w.number { waiting = nil; refreshState(); tell(a, what: w.what) }
     }
