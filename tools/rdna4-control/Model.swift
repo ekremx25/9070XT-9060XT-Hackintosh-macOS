@@ -33,6 +33,9 @@ final class Model: ObservableObject {
     @Published var editCurve = FanCurve("56:30,66:37,76:46,84:62,90:85")!
     @Published var editTune = Tune()
     @Published var editGfxMin: Int? = nil    // nil = no floor
+    @Published var startID = UserDefaults.standard.string(forKey: "startProfile").flatMap { UUID(uuidString: $0) }      // the profile whose start settings are saved, nil = Default
+    @Published var editStart: UUID? = nil
+    private var storedDefault = UserDefaults.standard.data(forKey: "defaultCard").flatMap { try? JSONDecoder().decode(CardSet.self, from: $0) }
     @Published var fanOwn: Bool? = nil       // the fan mode just chosen (true = a curve), nil = as saved
     nonisolated static let gfxFloor = 300...2000
     @Published var message: String? = nil
@@ -63,7 +66,7 @@ final class Model: ObservableObject {
         let v = Driver.versions(); kernelVersion = v.kernel; metalVersion = v.metal
         refreshState()
         if let c = curveSaved ?? curveInForce { editCurve = c }
-        editTune = tuneStart; editGfxMin = gfxMinSaved
+        revertOC()
         stayAwake()
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -176,14 +179,22 @@ final class Model: ObservableObject {
         return (n.uvMv > 50 && n.uvMv > now.uvMv + 20) || n.pptCut < min(now.pptCut, 0) || n.clkCut < min(now.clkCut, 0) || n.memUp > now.memUp
     }
 
-    // ---- what the page has changed and Apply would save ----
-    /// The saved values; those that ended in a freeze are not offered again with one click.
-    var tuneStart: Tune { tune.held && !tuneCleared ? Tune() : tuneSaved }
-    var tuneChanged: Bool { tune.known && (editTune != tuneSaved || (!tune.status.isEmpty && !tuneCleared)) }
-    /// What a profile's page shows of them: all but the power limit, which every profile can have for itself. A change of Default's limit waits on Default's page.
-    var tuneShared: Tune { var t = editTune; t.pptCut = tuneSaved.pptCut; return t }
-    var sharedChanged: Bool { tune.known && !tune.held && (tuneShared != tuneSaved || editGfxMin != gfxMinSaved) }
-    func revertShared() { let limit = editTune.pptCut; revertOC(); editTune.pptCut = limit }
+    // ---- whose voltage, clock offset and VRAM clock the driver finds at the next start (nil = Default's) ----
+    /// NVRAM holds one set. While it is a profile's, Default's own is kept here; the power limit in NVRAM is always Default's.
+    func commitStart(_ id: UUID?, own: CardSet) {
+        startID = id; editStart = id
+        storedDefault = id == nil ? nil : own
+        UserDefaults.standard.set(id?.uuidString, forKey: "startProfile")
+        UserDefaults.standard.set(storedDefault.flatMap { try? JSONEncoder().encode($0) }, forKey: "defaultCard")
+    }
+    /// Default's saved settings.
+    var tuneDefault: Tune { startID == nil ? tuneSaved : tuneSaved.with(storedDefault ?? tuneSaved.card) }
+    /// What the Default page starts from; values that ended in a freeze are not offered again with one click.
+    var tuneStart: Tune { startID == nil && tune.held && !tuneCleared ? Tune() : tuneDefault }
+    /// The driver looked at the saved values and did not take them, and nobody has saved them again since.
+    var tuneRefused: Bool { tune.known && !tune.status.isEmpty && !tuneCleared }
+    func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved; editStart = startID }
+
     var ownCurve: Bool { fanOwn ?? (curveSaved != nil) }
     var fanChanged: Bool { ownCurve ? editCurve != curveSaved : curveSaved != nil }
     func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved }
@@ -192,21 +203,22 @@ final class Model: ObservableObject {
         if ownCurve { saveCurve() } else { saveDefaultFan() }
         if ownCurve ? editCurve == curveSaved : curveSaved == nil { fanOwn = nil }      // else it was cancelled: the page keeps what was chosen
     }
-    /// With one password: the card's settings and the lowest GPU clock, each only if it was changed.
+    /// With one password: the card's settings and, from Default's page, the lowest GPU clock, each only if it is another one than saved. False = cancelled or failed.
     /// `again`: saved values that are switched off or refused are saved once more, which lets the driver try them.
-    func saveOC(_ t: Tune, again: Bool) {
+    func saveOC(_ t: Tune, again: Bool, floor: Bool) -> Bool {
         var commands: [String] = [], what: [String] = []
         if tune.known, t != tuneSaved || again {
-            guard tune.allows(t) else { return }
+            guard tune.allows(t) else { return false }
             commands.append(Self.tuneCommand(t)); what.append(Self.tuneWords(t))
         }
-        if editGfxMin != gfxMinSaved { commands += Self.gfxMinCommands(editGfxMin); what.append(editGfxMin.map { T("GPU clock floor ({0} MHz)", $0) } ?? T("GPU clock floor (off)")) }
-        if !commands.isEmpty { save(commands, what: what.joined(separator: ", ")) }
+        if floor, editGfxMin != gfxMinSaved { commands += Self.gfxMinCommands(editGfxMin); what.append(editGfxMin.map { T("GPU clock floor ({0} MHz)", $0) } ?? T("GPU clock floor (off)")) }
+        guard !commands.isEmpty else { message = T("Saved."); return true }
+        return save(commands, what: what.joined(separator: ", "))
     }
 
     // ---- saving ----
     /// `now`: the name the driver knows this setting by when it can take it at once (kernel 0.1.199 or newer); it is saved for every start as well.
-    private func save(_ commands: [String], what: String, now: String? = nil) {
+    @discardableResult private func save(_ commands: [String], what: String, now: String? = nil) -> Bool {
         busy = true; message = nil; waiting = nil
         let name = live && now == "boost" ? now : nil      // OC and fan settings are for the next start: sent while the displays run they stop the card
         let err = Driver.runAsAdmin(commands, prompt: name != nil ? T("RDNA4 Control will apply and save: {0}.", what) : T("RDNA4 Control will save: {0} (takes effect after a restart).", what))
@@ -215,6 +227,7 @@ final class Model: ObservableObject {
         if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? T("Cancelled, nothing changed.") : T("Could not save: {0}", err) }
         else if let name { applyNow(name, what: what) }
         else { message = T("{0} saved. It takes effect after a restart.", what) }
+        return err == nil
     }
 
     private func applyNow(_ name: String, what: String) {

@@ -30,6 +30,7 @@ void Navi48Bringup::profileStart() {
 	if (!profCall) return;
 	__atomic_store_n(&profReload, 1u, __ATOMIC_RELEASE);
 	__atomic_store_n(&profFrom, navi48_uptime_s(), __ATOMIC_RELEASE);
+	setProperty("Navi48,ProfileFields", "percent:MHz:boost:floor");      // 0.1.206: RDNA4 Control saves a fourth field only for a driver that reads it
 	setProperty("Navi48,Profile", "0 0 ready: the settings of this start");
 	profileQueue(5000);      // the power limit of the OC page goes out as soon as the displays' own start is over
 }
@@ -39,7 +40,7 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	if (self->isInactive() || __atomic_load_n(&self->liveHeld, __ATOMIC_ACQUIRE)) return;
 	bool fresh = false;      // the values behind the slot may be new ones
 	if (__atomic_exchange_n(&self->profReload, 0u, __ATOMIC_ACQ_REL)) {
-		char t[128] = {}; const size_t n = ::navi48_nvram_text("navi48-profiles", t, sizeof t - 1);
+		char t[160] = {}; const size_t n = ::navi48_nvram_text("navi48-profiles", t, sizeof t - 1);
 		const bool ok = n48prof::parse(t, n, self->profTable);      // a wrong text: no slot at all
 		fresh = true;
 		char line[64]; snprintf(line, sizeof line, ok ? "%u saved" : "navi48-profiles malformed: no profile", self->profTable.count);

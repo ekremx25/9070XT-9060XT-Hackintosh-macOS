@@ -346,8 +346,14 @@ While the app runs, without a profile|Uygulama çalışırken, profilsiz|アプ�
 Fan Control|Fan denetimi|ファン制御|风扇控制
 this profile, changes with it|bu profile özel, onunla değişir|このプロファイル専用、同時に変わります|仅此配置文件，随其更改
 The minimum GPU clock is higher: with this profile the card runs at up to {0} MHz.|En düşük GPU hızı daha yüksek: bu profilde kart en çok {0} MHz'de çalışır.|最小 GPU クロックの方が高いため、このプロファイルでは最大 {0} MHz で動作します。|最低 GPU 频率更高：使用此配置文件时显卡最高运行在 {0} MHz。
-The same in every profile, in force after a restart: the card takes these only while it starts. Go in small steps, wrong values can freeze the Mac.|Her profilde aynıdır, yeniden başlatınca devreye girer: kart bunları yalnız açılırken alır. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|すべてのプロファイルで共通、再起動後に有効です。カードは起動時にしか受け付けません。不適切な値は Mac のフリーズにつながるため、少しずつ変えてください。|所有配置文件相同，重新启动后生效：显卡仅在启动时接受。请小幅调整，不当的数值可能导致 Mac 死机。
-These settings are switched off for safety: see the Default profile.|Bu ayarlar güvenlik için kapalı: Varsayılan profile bakın.|これらの設定は安全のため無効です。デフォルトのプロファイルをご覧ください。|出于安全考虑，这些设置已关闭：请查看默认配置文件。
 In force: {0}, until the video ends|Geçerli: {0}, video bitene kadar|有効: {0}（動画が終わるまで）|生效中：{0}，直到视频结束
+Loaded at the next start|Sonraki açılışta yüklenen|次回の起動時に読み込む|下次启动时载入
+voltage, VRAM and clock offset of this profile|bu profilin voltajı, VRAM'i ve hız farkı|このプロファイルの電圧・VRAM・クロックオフセット|此配置文件的电压、显存和频率偏移
+The values of this page wait: at the next start the card loads those of {0}.|Bu sayfadaki değerler bekliyor: sonraki açılışta {0} profilininkiler yüklenir.|このページの値は待機中です。次回の起動時には {0} の値が読み込まれます。|此页面的数值处于等待状态：下次启动时将载入 {0} 的数值。
+Clockspeed|Hız|クロック|频率
+of its own from kernel driver 0.1.206 on|çekirdek sürücüsü 0.1.206 ile profile özel olur|カーネルドライバー 0.1.206 以降で個別設定|内核驱动 0.1.206 起可单独设置
+Voltage and VRAM|Voltaj ve VRAM|電圧と VRAM|电压与显存
+Every profile keeps its own values. The card takes them only while the Mac starts, so one profile's are loaded then: choose which. Go in small steps, wrong values can freeze the Mac.|Her profil kendi değerlerini saklar. Kart bunları yalnız Mac açılırken alır, bu yüzden açılışta tek profilinki yüklenir: hangisi olacağını seçin. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|値はプロファイルごとに保存されます。カードは Mac の起動時にしか受け付けないため、読み込まれるのは一つのプロファイルの値だけです。どれにするか選んでください。不適切な値はフリーズにつながるため、少しずつ変えてください。|每个配置文件保存各自的数值。显卡仅在 Mac 启动时接受，因此届时只载入一个配置文件的数值：请选择哪一个。请小幅调整，不当的数值可能导致 Mac 死机。
+at least {0} MHz|en az {0} MHz|最低 {0} MHz|至少 {0} MHz
 """#
 }

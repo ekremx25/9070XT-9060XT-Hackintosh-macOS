@@ -273,6 +273,13 @@ struct Tune: Equatable {
     ] }
 }
 
+/// The part of them the card takes only while it starts: every profile keeps its own set, one set is saved for the driver.
+struct CardSet: Codable, Equatable { var uvMv = 0, clkCut = 0, memUp = 0 }
+extension Tune {
+    var card: CardSet { CardSet(uvMv: uvMv, clkCut: clkCut, memUp: memUp) }
+    func with(_ c: CardSet) -> Tune { Tune(uvMv: c.uvMv, pptCut: pptCut, clkCut: c.clkCut, memUp: c.memUp) }
+}
+
 // "Navi48,Tune" (0.1.201): "voltage -50 mV, power +10 %, clock +100 MHz, memory +40 MHz; IN FORCE; limits found (voltage -120..0 mV, power -30..10 %,
 // clock -500..300 MHz, memory 0..141 MHz over 1259 MHz, board 304 W)". Older kernels: without the memory, with reductions only ("power 0..30 %").
 struct TuneState: Equatable {

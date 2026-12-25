@@ -4,7 +4,8 @@
 //
 // The values are saved in NVRAM (navi48-profiles, macOS asks for the administrator's password); the driver is only told the number of a saved profile
 // ("Navi48,Apply" = "profile:N") and goes back to the Default settings when nobody asks for 100 s. Names and rules stay in
-// ~/Library/Application Support/RDNA4 Control/profiles.json. Voltage, VRAM clock and fan are the same in every profile: the card takes them at a start only.
+// ~/Library/Application Support/RDNA4 Control/profiles.json. The card takes voltage, clock offset, VRAM clock and fan at a start only: every profile keeps its
+// own values for the first three, and one profile (Default at first) is chosen whose values are saved for the start (Model.commitStart). The fan is one for all.
 import SwiftUI
 import AppKit
 import Darwin
@@ -96,15 +97,19 @@ struct AppProfile: Codable, Identifiable, Equatable {
     var percent: Int? = nil      // of the card's own power limit; nil = as in Default
     var maxMHz: Int? = nil       // nil = no limit
     var boost: Int? = nil        // BoostMode; nil = as in Default
+    var minMHz: Int? = nil       // the lowest GPU clock (kernel 0.1.206); 0 = none, nil = as in Default
+    var card: CardSet? = nil     // its voltage, clock offset and VRAM clock, loaded at a start if this profile is chosen for it; nil = as in Default
+    static var floors = false    // the driver reads a lowest clock in a slot ("Navi48,ProfileFields")
     var matchAll = false         // all rules, else any of them
     var rules: [ProfileRule] = []
-    var nvramValue: String { "\(percent ?? 0):\(maxMHz ?? 0):\(boost.map { String($0) } ?? "-")" }
+    var nvramValue: String { "\(percent ?? 0):\(maxMHz ?? 0):\(boost.map { String($0) } ?? "-")" + (Self.floors ? minMHz.map { ":\($0)" } ?? "" : "") }
     /// What a file from elsewhere may hold is brought into the range the driver takes.
     var checked: AppProfile {
         var p = self
         if let v = p.percent { p.percent = min(max(v, Self.percents.lowerBound), Self.percents.upperBound) }
         if let v = p.maxMHz { p.maxMHz = min(max(v, Self.clocks.lowerBound), Self.clocks.upperBound) }
         if let b = p.boost, BoostMode(rawValue: b) == nil { p.boost = nil }
+        if let v = p.minMHz, v != 0 { p.minMHz = min(max(v, Model.gfxFloor.lowerBound), Model.gfxFloor.upperBound) }
         return p
     }
     func fits(apps: [Processes.Item], all: () -> [Processes.Item]) -> Bool {
@@ -218,6 +223,7 @@ final class ProfileModel: ObservableObject {
     var shownName: String { shownProfile?.name ?? T("Default") }
 
     func refresh() {
+        if !AppProfile.floors { AppProfile.floors = Driver.bringupProperty("Navi48,ProfileFields")?.contains("floor") ?? false }
         let a = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }
         if a != answer { answer = a }
         let n = Driver.nvram("navi48-profiles") ?? ""
@@ -519,6 +525,7 @@ struct ProfileChooser: View {
         let percent = x.percent ?? standard
         var out = [watts > 0 ? T("power limit {0} W", watts * percent / 100) : T("power {0} %", percent)]
         if let v = x.maxMHz { out.append(T("GPU clock up to {0} MHz", v)) }
+        if let v = x.minMHz, v > 0, AppProfile.floors { out.append(T("at least {0} MHz", v)) }
         if let b = x.boost.flatMap({ BoostMode(rawValue: $0) }) { out.append(T("busy boost {0}", b.name.lowercased())) }
         return out.joined(separator: ", ")
     }

@@ -156,18 +156,32 @@ struct PageButton: View {
     }
 }
 
-/// Saves what the open page has changed (macOS asks for the password), or takes it back.
+/// Saves what was changed (macOS asks for the password where the driver has to know it), or takes it back.
 struct ApplyButtons: View {
     @EnvironmentObject var m: Model
     @EnvironmentObject var p: ProfileModel
     @State private var confirm = false
-    private enum Work { case nothing, card, profile, fan, profiles }
+    private enum Work { case nothing, card, fan, profiles }
+
+    private var onCard: Bool { Page.of(m.page) == .oc && p.shownProfile == nil }      // Default's Overclocking page
+    /// The profile whose start settings are asked for; one that was deleted does not count.
+    private var begin: UUID? { m.editStart.flatMap { id in p.edited.contains { $0.id == id } ? id : nil } }
+    /// What the driver should find at the next start: Default's power limit with the start settings of that profile.
+    private var target: Tune {
+        let base = onCard ? m.editTune : m.tuneDefault
+        guard let id = begin, let set = p.edited.first(where: { $0.id == id })?.card else { return base }
+        return base.with(set)
+    }
+    private var cardWaits: Bool { m.tune.known && (target != m.tuneSaved || begin != m.startID) }
+    /// Values the driver did not take can be saved once more, on the page they stand on.
+    private var again: Bool { m.tuneRefused && (onCard || (Page.of(m.page) == .oc && p.shownProfile?.id == begin)) }
 
     private var work: Work {
         switch Page.of(m.page) {
         case .oc:
-            if p.shownProfile != nil { return p.dirty || m.sharedChanged ? .profile : .nothing }
-            if m.tuneChanged || m.editGfxMin != m.gfxMinSaved { return .card }
+            if onCard {
+                if m.editGfxMin != m.gfxMinSaved || cardWaits || again || (m.tune.known && m.editTune != m.tuneDefault) { return .card }
+            } else if cardWaits || again { return .profiles }
         case .fan: if m.fanChanged { return .fan }
         default: break
         }
@@ -177,30 +191,31 @@ struct ApplyButtons: View {
         guard !m.busy else { return false }
         switch work {
         case .nothing: return false
-        case .card: return !m.tuneChanged || m.tune.allows(m.editTune)
         case .fan: return !m.ownCurve || m.editCurve.problem(m.limits) == nil
-        case .profile: return !m.sharedChanged || m.tune.allows(m.tuneShared)
-        case .profiles: return true
+        case .card, .profiles: return !m.tune.known || target == m.tuneSaved || m.tune.allows(target)
         }
     }
     private var canRevert: Bool {
+        let profiles = p.edited != p.saved || m.editStart != m.startID
         switch work {
         case .nothing: return false
-        case .card: return m.editTune != m.tuneStart || m.editGfxMin != m.gfxMinSaved
+        case .card: return profiles || m.editTune != m.tuneStart || m.editGfxMin != m.gfxMinSaved
         case .fan: return true
-        case .profile: return p.edited != p.saved || m.sharedChanged
-        case .profiles: return p.edited != p.saved
+        case .profiles: return profiles
         }
     }
-    private var above: Bool { p.dirty && (work == .profile || work == .profiles) && p.edited.contains { ($0.percent ?? 0) > 100 } }
-    private var bold: Bool { work == .card ? m.tuneChanged && m.isBold(m.editTune) : work == .profile && m.sharedChanged && m.tuneShared != m.tuneSaved && m.isBold(m.tuneShared) }
+    private var above: Bool { p.dirty && work != .fan && p.edited.contains { ($0.percent ?? 0) > 100 } }
+    private var bold: Bool {
+        guard m.tune.known, work == .card || work == .profiles else { return false }
+        return target != m.tuneSaved ? m.isBold(target) : again && !target.isStock
+    }
 
     var body: some View {
         VStack(spacing: 6) {
             Button(T("Apply")) { if above || bold { confirm = true } else { apply() } }.buttonStyle(SoftButton(kind: .main, wide: true)).disabled(!ready)      // no Return shortcut: Return ends the typing in a number box
             Button(T("Revert")) { revert() }.buttonStyle(SoftButton(wide: true)).disabled(!canRevert)
         }
-        .confirmationDialog(above ? T("Save a power limit above 100 %?") : T("Save {0}?", (work == .card ? m.editTune : m.tuneShared).text), isPresented: $confirm) {
+        .confirmationDialog(above ? T("Save a power limit above 100 %?") : T("Save {0}?", target.text), isPresented: $confirm) {
             Button(T("Save it"), role: .destructive) { apply() }
             Button(T("Cancel"), role: .cancel) {}
         } message: { Text(warning) }
@@ -212,26 +227,20 @@ struct ApplyButtons: View {
         return out.joined(separator: "\n")
     }
     private func apply() {
-        switch work {
-        case .nothing: break
-        case .card: m.saveOC(m.editTune, again: m.tuneChanged)
-        case .fan: m.saveFanPage()
-        case .profiles: p.save()
-        case .profile:
-            if m.sharedChanged {
-                m.saveOC(m.tuneShared, again: false)
-                if m.sharedChanged { return }      // cancelled or refused: nothing else either
-            }
-            if p.dirty { p.save() }
-        }
+        let now = work
+        if now == .nothing { return }
+        if now == .fan { m.saveFanPage(); return }
+        let wanted = target, id = begin, retry = again, own = onCard ? m.editTune.card : m.tuneDefault.card      // read before anything is saved
+        if p.dirty, !p.save() { return }
+        guard now == .card || (m.tune.known && (wanted != m.tuneSaved || id != m.startID || retry)) else { return }
+        if m.saveOC(wanted, again: retry, floor: now == .card) { m.commitStart(id, own: own) }      // else it was cancelled: the page keeps what was chosen
     }
     private func revert() {
         switch work {
         case .nothing: break
-        case .card: m.revertOC()
         case .fan: m.revertFan()
-        case .profiles: p.revert()
-        case .profile: p.revert(); m.revertShared()
+        case .card: p.revert(); m.revertOC()
+        case .profiles: p.revert(); m.editStart = m.startID
         }
     }
 }

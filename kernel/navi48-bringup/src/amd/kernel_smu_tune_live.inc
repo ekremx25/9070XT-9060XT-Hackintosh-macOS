@@ -59,10 +59,10 @@ struct SmuTuneLiveIO {
     bool answered() const { return RREG32(dev, n48dal::kPpsmcResp) == SMUResp::OK; }
     void exportTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableSmu2Dram, 8, o); }
     void importTable(n48tunelive::Reply &o) { o = {}; if (answered()) send(PPSMC::TransferTableDram2Smu, 8, o); }
-    // 0.1.203: the three messages of an application's profile and nothing else (the parameters come from n48prof::run)
+    // 0.1.203: the messages of an application's profile and nothing else (the parameters come from n48prof::run); 0.1.206: SetSoftMin, for the GFX clock alone
     void message(uint32_t msg, uint32_t param, n48prof::Reply &o) {
         o = {};
-        if ((msg != n48prof::kMsgGetPpt && msg != n48prof::kMsgSetPpt && msg != n48prof::kMsgSetSoftMax) || !answered()) return;
+        if ((msg != n48prof::kMsgGetPpt && msg != n48prof::kMsgSetPpt && msg != n48prof::kMsgSetSoftMax && (msg != n48prof::kMsgSetSoftMin || param > n48prof::kFloorHi)) || !answered()) return;
         n48tunelive::Reply r; send(msg, param, r); o.sent = r.sent; o.response = r.response; o.value = r.value;
     }
     void settle(n48prof::Reply &o) { n48tunelive::Reply r; settle(r); o.sent = r.sent; o.response = r.response; o.value = r.value; }
@@ -99,7 +99,7 @@ void smu_tune_live_locked(const DeviceContext &dev, const n48captureboot::ReadTi
         dev.vramBase > UINT64_MAX - kSMUDriverTableVRAMOffset || gLiveMetricsActive || gDpThermalActive) return;
     const uint64_t start = probe_now_us(), offset = dev.vramBase + kSMUDriverTableVRAMOffset, end = start + 4 * SmuTuneLiveIO::kAnswerUs;
     auto limits = [&](SmuTuneLiveIO &io) {      // 0.1.203
-        n48prof::run(io, *want.limits, want.mhzNow, *want.limitsReport);
+        n48prof::run(io, *want.limits, want.clocksNow, *want.limitsReport);
         const auto o = want.limitsReport->outcome;
         r.messages = want.limitsReport->messages; r.response = want.limitsReport->response;
         r.outcome = o == n48prof::Outcome::Fault ? n48tunelive::Outcome::Fault : o == n48prof::Outcome::Busy ? n48tunelive::Outcome::Busy : n48tunelive::Outcome::Same;

@@ -10,7 +10,7 @@ static int checks = 0, fails = 0;
 using namespace n48prof;
 
 struct Card {
-    uint32_t ppt = 304, cap = kNoCap, mailbox = 1; int messages = 0, settles = 0, busyAt = 0, silentAt = 0, noAt = 0;
+    uint32_t ppt = 304, cap = kNoCap, floor = 0, mailbox = 1; int messages = 0, settles = 0, busyAt = 0, silentAt = 0, noAt = 0;
     bool ignoreSet = false; uint32_t roundTo = 1; bool owned = true; std::vector<uint32_t> log;
 };
 struct IO {
@@ -20,17 +20,22 @@ struct IO {
         r = Reply{};
         if (c.mailbox != 1 || c.busyAt == c.messages + 1) return;
         ++c.messages; r.sent = true; c.log.push_back(m);
-        CHECK(m == kMsgSetPpt || m == kMsgGetPpt || m == kMsgSetSoftMax, "only the three messages");
+        CHECK(m == kMsgSetPpt || m == kMsgGetPpt || m == kMsgSetSoftMax || m == kMsgSetSoftMin, "only these messages");
         if (c.silentAt == c.messages) { c.mailbox = 0; return; }
         if (c.noAt == c.messages) { c.mailbox = r.response = 0xff; return; }
         r.response = 1;
         if (m == kMsgGetPpt) { CHECK(p == 0, "AC"); r.value = c.ppt; }
         if (m == kMsgSetPpt) { CHECK(p >= 200 && p <= 340, "watts inside the board's range"); if (!c.ignoreSet) c.ppt = p / c.roundTo * c.roundTo; }
         if (m == kMsgSetSoftMax) { CHECK(p == kNoCap || (p >= kMinMHz && p <= kMaxMHz), "clock"); c.cap = p; }
+        if (m == kMsgSetSoftMin) { CHECK(p == 0 || (p >= kFloorLo && p <= kFloorHi), "floor"); c.floor = p; }
+        CHECK(c.floor <= c.cap, "the floor is never above the cap");
     }
     void settle(Reply &r) { r = Reply{}; ++c.messages; ++c.settles; r.sent = true; if (c.silentAt == c.messages) { c.mailbox = 0; return; } c.mailbox = r.response = 1; }
 };
-static Report go(Card &c, uint32_t w, uint32_t mhz, uint32_t now) { IO io{c}; Report r; run(io, Goal{w, mhz}, now, r); return r; }
+static Report go(Card &c, uint32_t w, uint32_t mhz, uint32_t now) { IO io{c}; Report r; run(io, Goal{w, mhz, 0}, Clocks{now, 0}, r); return r; }
+static Report clocks(Card &c, uint32_t mhz, uint32_t floor) {
+    IO io{c}; Report r; run(io, Goal{0, mhz, floor}, Clocks{c.cap == kNoCap ? 0 : c.cap, c.floor}, r); return r;
+}
 static bool ok(const char *s, Table &t) { return parse(s, std::strlen(s), t); }
 
 int main() {
@@ -41,9 +46,12 @@ int main() {
     CHECK(parse("80:0:0\0", 7, t) && t.count == 1, "the closing 0 of NVRAM text");
     CHECK(ok("70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:3500:2", t) && t.count == 8, "eight slots");
     for (const char *bad : {"70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:1000:2,70:0:2", "69:0:0", "111:0:0", "80:999:0", "80:3501:0", "80:0:1", "80:0:4", "80:0", "80", ":0:0",
-                            "80:0:0,", ",80:0:0", "80:0:0;80:0:0", "80:0:0 ", "-80:0:0", "80:99999:0", "80:0:--", "80:0:-1", "a", "080000:0:0"}) {
+                            "80:0:0,", ",80:0:0", "80:0:0;80:0:0", "80:0:0 ", "80:0:0:", "80:0:0:299", "80:0:0:2001", "80:0:0:-", "80:0:-:600:1", "80:0:0:600:", "-80:0:0", "80:99999:0", "80:0:--", "80:0:-1", "a", "080000:0:0"}) {
         t.count = 5; CHECK(!ok(bad, t) && t.count == 0, bad);
     }
+    CHECK(ok("75:1500:-:600,0:0:3,110:0:2:0", t) && t.count == 3 && t.slot[1].floor == 600 && t.slot[1].boost == -1 && t.slot[2].floor == -1 && t.slot[3].floor == 0 && t.slot[0].floor == -1, "the lowest clock");
+    { const char *most = "110:3500:3:2000,110:3500:3:2000,110:3500:3:2000,110:3500:3:2000,110:3500:3:2000,110:3500:3:2000,110:3500:3:2000,110:3500:3:2000";
+      CHECK(std::strlen(most) < 160 && ok(most, t) && t.count == 8 && t.slot[8].floor == 2000, "the longest text fits the driver's buffer"); }
     CHECK(asked("profile:0") == 0 && asked("profile:8") == 8, "asked");
     for (const char *bad : {"profile:9", "profile:", "profile:10", "profile", "tune", "", "profile:-1", "Profile:1"}) CHECK(asked(bad) == -1, bad);
     CHECK(asked(nullptr) == -1, "null");
@@ -52,21 +60,32 @@ int main() {
     CHECK(!watts(0, 340, 80) && !watts(304, 0, 80) && !watts(304, 340, 0) && !watts(304, 340, 69) && !watts(304, 340, 111), "no watts");
     CHECK(cap(0, 1500) == 0 && cap(2600, 1500) == 2600 && cap(1000, 1500) == 1500 && cap(1000, 0) == 1000, "cap over the floor");
 
-    { Card c; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == 2600 && r.before == 304 && r.after == 243 && r.mhz == 2600 && r.messages == 4, "both");
+    { Card c; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == 2600 && r.before == 304 && r.after == 243 && r.clocks.mhz == 2600 && r.messages == 4, "both");
       r = go(c, 243, 2600, 2600); CHECK(r.outcome == Outcome::Same && r.messages == 1, "the same again sends one query");
-      r = go(c, 304, 0, 2600); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && c.cap == kNoCap && r.mhz == 0, "back"); }
+      r = go(c, 304, 0, 2600); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && c.cap == kNoCap && r.clocks.mhz == 0, "back"); }
     { Pace p; CHECK(p.next(5) == 1 && p.next(5) == 1 && p.next(5) == 1 && p.next(5) == 1000 && p.next(5) == 1000 && p.next(6) == 1, "three changes a second at once, then slowly"); }
     { Card c; auto r = go(c, 0, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && r.messages == 1, "no power message without a known limit"); }
     { Card c; auto r = go(c, 0, 0, 0); CHECK(r.outcome == Outcome::Same && c.messages == 0, "nothing to do sends nothing"); }
     { Card c; c.owned = false; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Busy && c.messages == 0, "not ours"); }
-    { Card c; c.ignoreSet = true; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Unconfirmed && c.ppt == 304 && r.restored && c.cap == kNoCap && r.mhz == 0, "ignored: put back, no clock sent"); }
+    { Card c; c.ignoreSet = true; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Unconfirmed && c.ppt == 304 && r.restored && c.cap == kNoCap && r.clocks.mhz == 0, "ignored: put back, no clock sent"); }
     { Card c; c.roundTo = 10; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Unconfirmed && !r.restored && c.ppt == 300, "a value that cannot be put back is said"); }
     for (int at = 1; at <= 4; ++at) {
         { Card c; c.busyAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.messages == uint32_t(at - 1) && r.outcome == (at <= 2 ? Outcome::Busy : Outcome::Unconfirmed), "busy"); }
         { Card c; c.silentAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Fault && r.messages == uint32_t(at) && c.settles == 0 && c.messages == at, "silent: nothing after it"); }
-        { Card c; c.noAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Rejected && c.settles == 1 && c.mailbox == 1 && r.messages == uint32_t(at + 1) && r.mhz == 0, "no: one settle, nothing after it"); }
+        { Card c; c.noAt = at; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Rejected && c.settles == 1 && c.mailbox == 1 && r.messages == uint32_t(at + 1) && r.clocks.mhz == 0, "no: one settle, nothing after it"); }
     }
     { Card c; c.noAt = 1; c.silentAt = 2; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Fault, "no answer to the settle"); }
+    // the floor and the cap from every state to every other: right at the end, never crossed on the way (checked in the card), one message for each that changes
+    { const uint32_t caps[] = {0, 1000, 1500, 2000, 3500}, floors[] = {0, 300, 1000, 1500, 2000};
+      for (uint32_t c0 : caps) for (uint32_t f0 : floors) for (uint32_t c1 : caps) for (uint32_t f1 : floors) {
+        const uint32_t from = cap(c0, f0), to = cap(c1, f1);
+        Card c; c.cap = from ? from : kNoCap; c.floor = f0;
+        auto r = clocks(c, to, f1);
+        CHECK(c.cap == (to ? to : kNoCap) && c.floor == f1 && r.clocks.mhz == to && r.clocks.floor == f1 && c.messages == int(from != to) + int(f0 != f1), "from any clocks to any others");
+        CHECK(r.outcome == (from == to && f0 == f1 ? Outcome::Same : Outcome::Applied), "said");
+        for (int at = 1; at <= 2; ++at) { Card s; s.cap = from ? from : kNoCap; s.floor = f0; s.silentAt = at; const int most = int(from != to) + int(f0 != f1);
+          r = clocks(s, to, f1); CHECK(s.messages == (most < at ? most : at) && (most < at || r.outcome == Outcome::Fault), "no answer: nothing after it"); }
+      } }
     for (uint32_t o = 0; o <= 6; ++o) CHECK(name(Outcome(o))[0] != '?', "name");
     std::printf("app profile: %d checks, %d failed\n", checks, fails);
     return fails != 0;

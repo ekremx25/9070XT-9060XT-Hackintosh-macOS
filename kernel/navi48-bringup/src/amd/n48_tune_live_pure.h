@@ -30,7 +30,7 @@ struct Want {
     n48fan::Request points;                            // points.curve when curve
     int zero = -1;                                     // with fan: Zero RPM 0 off, 1 on, -1 as it is
     // 0.1.203: instead of all that, the power limit and the highest clock of an application (n48_app_profile_pure.h) under the same owners: no table at all
-    const n48prof::Goal *limits = nullptr; uint32_t mhzNow = 0; n48prof::Report *limitsReport = nullptr;
+    const n48prof::Goal *limits = nullptr; n48prof::Clocks clocksNow; n48prof::Report *limitsReport = nullptr;
     bool any() const { return tune || fan; }
 };
 

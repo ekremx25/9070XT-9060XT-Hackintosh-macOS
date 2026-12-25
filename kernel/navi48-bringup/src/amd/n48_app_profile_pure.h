@@ -5,7 +5,8 @@
 // which profile is decided in RDNA4 Control; the driver knows numbered slots only.
 //
 // What a profile can hold is what this firmware takes by a message of its own, as Linux sends it (smu_v14_0.c):
-//   SetPptLimit 0x32 (watts), GetPptLimit 0x33 (parameter: power source << 16, AC = 0), SetSoftMaxByFreq 0x1A (clock id << 16 | MHz, 0xffff = the firmware's own)
+//   SetPptLimit 0x32 (watts), GetPptLimit 0x33 (parameter: power source << 16, AC = 0), SetSoftMaxByFreq 0x1A (clock id << 16 | MHz, 0xffff = the firmware's own),
+//   0.1.206: SetSoftMinByFreq 0x19 (the same; 0 = the firmware's own), the message the start sends for navi48-gfxmin
 // None of them is an OverDrive import, so the firmware's clock policy, which holds the displays at 160 Hz, stays (Navi48BringupLive.inc, 0.1.202).
 // The voltage and the fan curve exist in the OverDrive table only: they are the same for every application and change at a start.
 //
@@ -14,21 +15,23 @@
 //
 // NVRAM navi48-profiles = up to eight slots "percent:MHz:boost", separated by ',': percent of the board's own power limit (70 .. 110, 0 = as the OC
 // page), the highest GPU clock (1000 .. 3500, 0 = no limit), the busy boost (0 off, 2 always, 3 smart, - as saved). "80:2600:0,110:0:3".
+// 0.1.206: and, if the profile has its own, the lowest GPU clock (300 .. 2000, 0 = none): "75:1500:-:600". Without it the one of this start.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
 
 namespace n48prof {
 
-constexpr uint32_t kSlots = 8, kMinPct = 70, kMaxPct = 110, kMinMHz = 1000, kMaxMHz = 3500, kNoCap = 0xffff;
-constexpr uint32_t kMsgSetSoftMax = 0x1A, kMsgSetPpt = 0x32, kMsgGetPpt = 0x33, kParamGetAc = 0;
+constexpr uint32_t kSlots = 8, kMinPct = 70, kMaxPct = 110, kMinMHz = 1000, kMaxMHz = 3500, kNoCap = 0xffff, kFloorLo = 300, kFloorHi = 2000;
+constexpr uint32_t kMsgSetSoftMin = 0x19, kMsgSetSoftMax = 0x1A, kMsgSetPpt = 0x32, kMsgGetPpt = 0x33, kParamGetAc = 0;
 constexpr uint32_t kHoldS = 100;      // a profile that nobody asks for again goes back to slot 0 after this long (RDNA4 Control asks every 30 s)
 
-struct Slot { uint32_t pct = 0, mhz = 0; int boost = -1; };
+struct Slot { uint32_t pct = 0, mhz = 0; int boost = -1, floor = -1; };      // floor -1 = the one of this start
 struct Table { uint32_t count = 0; Slot slot[kSlots + 1]; };      // slot[0] = the settings of this start
 
 inline bool validPct(uint32_t p) { return p == 0 || (p >= kMinPct && p <= kMaxPct); }
 inline bool validMHz(uint32_t m) { return m == 0 || (m >= kMinMHz && m <= kMaxMHz); }
+inline bool validFloor(uint32_t m) { return m == 0 || (m >= kFloorLo && m <= kFloorHi); }
 
 // One wrong slot makes the whole text wrong: the numbers of the others would mean something else.
 inline bool parse(const char *s, size_t n, Table &t) {
@@ -50,6 +53,7 @@ inline bool parse(const char *s, size_t n, Table &t) {
         if (!number(x.mhz) || !validMHz(x.mhz) || i >= n || s[i++] != ':') return false;
         if (i < n && s[i] == '-') { x.boost = -1; ++i; }
         else { if (!number(b) || (b != 0 && b != 2 && b != 3)) return false; x.boost = int(b); }
+        if (i < n && s[i] == ':') { ++i; if (!number(b) || !validFloor(b)) return false; x.floor = int(b); }
         r.slot[++r.count] = x;
         if (i == n) break;
         if (s[i++] != ',') return false;
@@ -72,7 +76,7 @@ inline uint32_t watts(uint32_t board, uint32_t most, uint32_t pct) {
     const uint32_t w = board * pct / 100;
     return w > most ? most : w;
 }
-// The highest clock must stay above the floor of this start (NVRAM navi48-gfxmin): a maximum below the minimum is not a request to send.
+// The highest clock must stay above the floor in force with it: a maximum below the minimum is not a request to send.
 inline uint32_t cap(uint32_t mhz, uint32_t floor) { return !mhz ? 0 : mhz < floor ? floor : mhz; }
 
 // 0.1.205: how long a change of the slot waits, in ms. Three in one second go out at once; more wait a second, so that a program that asks in a loop does
@@ -82,19 +86,22 @@ struct Pace {
     uint32_t next(uint64_t now) { if (now != second) { second = now; count = 0; } if (count < 4) ++count; return count <= 3 ? 1u : 1000u; }
 };
 
-struct Goal { uint32_t watts = 0, mhz = 0; };      // watts 0 = leave the power limit alone; mhz 0 = no highest clock of ours
+struct Goal { uint32_t watts = 0, mhz = 0, floor = 0; };      // watts 0 = leave the power limit alone; mhz 0 = no highest clock of ours; floor 0 = no lowest
+struct Clocks { uint32_t mhz = 0, floor = 0; };                // what this driver sent last in this life of the power firmware
 enum class Outcome : uint32_t { None, Applied, Same, Busy, Rejected, Unconfirmed, Fault };
 struct Reply { bool sent = false; uint32_t response = 0, value = 0; };
 struct Report {
     Outcome outcome = Outcome::None;
-    uint32_t messages = 0, response = 0, before = 0, after = 0, mhz = 0;      // before / after: the firmware's own answers in watts; mhz: the cap in force
+    uint32_t messages = 0, response = 0, before = 0, after = 0;      // before / after: the firmware's own answers in watts
+    Clocks clocks;      // in force now
     bool restored = false;
 };
 
-// `mhzNow` = the cap this driver sent last in this life of the power firmware (0 = none). Every message goes out once and is never repeated. After a
+// `now` = the clocks this driver sent last in this life of the power firmware (0 = none). Every message goes out once and is never repeated. After a
 // "no" one harmless query leaves the answer register at OK for the next user; a power limit that reads back as something else is put back once.
-template<class IO> void run(IO &io, const Goal &g, uint32_t mhzNow, Report &r) {
-    r = Report{}; r.mhz = mhzNow;
+// The floor and the cap move in the order that keeps the floor at or below the cap at every moment: a lower floor goes first, a higher one last.
+template<class IO> void run(IO &io, const Goal &g, const Clocks &now, Report &r) {
+    r = Report{}; r.clocks = now;
     if (!io.owns()) { r.outcome = Outcome::Busy; return; }
     bool changed = false;
     // true = OK; else r.outcome is set
@@ -126,10 +133,13 @@ template<class IO> void run(IO &io, const Goal &g, uint32_t mhzNow, Report &r) {
             }
         }
     }
-    if (g.mhz != mhzNow) {
-        if (!send(kMsgSetSoftMax, g.mhz ? g.mhz : kNoCap, nullptr)) return;      // clock id 0 = GFXCLK
-        r.mhz = g.mhz; changed = true;
+    auto floor = [&] { if (!send(kMsgSetSoftMin, g.floor, nullptr)) return false; r.clocks.floor = g.floor; changed = true; return true; };      // clock id 0 = GFXCLK
+    if (g.floor < now.floor && !floor()) return;
+    if (g.mhz != now.mhz) {
+        if (!send(kMsgSetSoftMax, g.mhz ? g.mhz : kNoCap, nullptr)) return;
+        r.clocks.mhz = g.mhz; changed = true;
     }
+    if (g.floor > now.floor && !floor()) return;
     r.outcome = changed ? Outcome::Applied : Outcome::Same;
 }
 inline const char *name(Outcome o) {
