@@ -175,6 +175,8 @@ final class ProfileModel: ObservableObject {
     @Published var askedSlot = 0
     @Published var dialog: ProfileDialog? = nil      // the window over the pages: new profile, rename, rules
     private var askedAt = Date.distantPast
+    private var followed: String? = nil         // the profile the pages went to by themselves last; nil = go to the one in force
+    var unsaved: @MainActor () -> Bool = { false }         // Default's own settings are changed and not saved yet (MainView)
     private var lastInForce: String? = nil      // the name of what the driver last reported in force: it stays while a change waits
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
@@ -197,7 +199,7 @@ final class ProfileModel: ObservableObject {
                 Task { @MainActor in self?.look() }
             })
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.refresh(); self?.look() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.refresh(); self?.look(); self?.follow() } }
         look()
         // open -a "RDNA4 Control" --args -addDaily YES : the same as the button in the panel (for a script; it is asked for the password as well)
         if UserDefaults.standard.bool(forKey: "addDaily") {
@@ -238,6 +240,20 @@ final class ProfileModel: ObservableObject {
         return name == (wanted ?? T("Default")) ? nil : name
     }
 
+    /// 1.18.3: with automatic switching the pages go to the profile the card has now, as LACT's profile menu does. A change that is not saved yet and an open
+    /// window keep their page, and a profile opened by hand stays until the next switch. The driver must have what was asked for: saving asks for Default in between.
+    func follow(again: Bool = false) {
+        if again { followed = nil }
+        guard autoSwitch, let a = answer, a.slot == askedSlot else { return }
+        guard a.inForce ? (usable || a.slot == 0) : (a.slot == 0 && a.text.hasPrefix("ready")) else { return }
+        let now = running?.id, name = now?.uuidString ?? "Default"
+        guard followed != name else { return }
+        followed = name
+        if shown != now, dialog == nil, edited == saved, !unsaved() { shown = now }
+    }
+    /// The pages show another profile than the one the card has.
+    var elsewhere: Bool { answer?.inForce == true && (usable || answer?.slot == 0) && running?.id != shownProfile?.id }
+
     /// The slot that should be in force now; 0 = the Default settings.
     private func wanted() -> Int {
         let apps = Processes.apps()
@@ -271,13 +287,16 @@ final class ProfileModel: ObservableObject {
         }
         let slot = wanted()
         guard slot != askedSlot || (slot != 0 && Date().timeIntervalSince(askedAt) >= 30) else { return }
-        if Driver.applyLive("profile:\(slot)") { askedSlot = slot; askedAt = Date(); stayAwake(slot != 0) }
+        let new = slot != askedSlot
+        guard Driver.applyLive("profile:\(slot)") else { return }
+        askedSlot = slot; askedAt = Date(); stayAwake(slot != 0)
+        if new { Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 1_000_000_000); self?.refresh(); self?.follow() } }      // the window need not wait for the timer
     }
 
     // ---- the Profile button ----
     func setAutoSwitch(_ on: Bool) {
         autoSwitch = on
-        if !on { chosen = shown }
+        if on { followed = nil } else { chosen = shown }
         write(); look()
     }
     /// Without automatic switching a click puts the profile in force; with it, it only opens the profile on the pages.
@@ -325,7 +344,7 @@ final class ProfileModel: ObservableObject {
     // ---- the menu bar: nothing here asks for a password once the values are saved ----
     /// nil = Default. By hand: automatic switching goes off until "Automatic" is chosen.
     func choose(_ id: UUID?) { autoSwitch = false; chosen = id; shown = id; write(); look() }
-    func chooseAutomatic() { autoSwitch = true; write(); look() }
+    func chooseAutomatic() { autoSwitch = true; followed = nil; write(); look() }
     func setQuickBoost(_ mode: Int?) {
         if let mode, !quickModes.contains(mode) {
             quickModes.append(mode)
@@ -509,6 +528,7 @@ struct ProfileChooser: View {
             .popover(isPresented: $open, arrowEdge: .bottom) { ProfilePicker(show: show).environmentObject(p) }
             Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").font(.system(size: 12)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(p.running == nil ? Color.secondary : Color.green).padding(.horizontal, 4)
+            if p.elsewhere { Text(T("The pages show {0}", p.shownName)).font(.system(size: 12)).foregroundStyle(Look.amber).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
         }
         .sheet(item: $p.dialog) { d in
             switch d {

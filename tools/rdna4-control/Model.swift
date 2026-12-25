@@ -193,6 +193,8 @@ final class Model: ObservableObject {
     var tuneStart: Tune { startID == nil && tune.held && !tuneCleared ? Tune() : tuneDefault }
     /// The driver looked at the saved values and did not take them, and nobody has saved them again since.
     var tuneRefused: Bool { tune.known && !tune.status.isEmpty && !tuneCleared }
+    /// Default's Overclocking page has a change that is not saved.
+    var editsOC: Bool { (tune.known && editTune != tuneStart) || editGfxMin != gfxMinSaved || editStart != startID }
     func revertOC() { editTune = tuneStart; editGfxMin = gfxMinSaved; editStart = startID }
 
     var ownCurve: Bool { fanOwn ?? (curveSaved != nil) }

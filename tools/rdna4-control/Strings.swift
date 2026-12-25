@@ -156,6 +156,7 @@ The card gets hotter and louder in that profile. It stays inside the card's own 
 In force: {0} ({1})|Geçerli: {0} ({1})|有効: {0}（{1}）|生效：{0}（{1}）
 In force: Default, busy boost {0} for a running app|Geçerli: Varsayılan, çalışan uygulama için Busy boost: {0}|有効: デフォルト、実行中のアプリ用ビジーブースト: {0}|生效：默认，运行中的应用使用忙时加速：{0}
 In force: Default, busy boost {0} from the menu bar|Geçerli: Varsayılan, menü çubuğundan Busy boost: {0}|有効: デフォルト、メニューバーで選んだビジーブースト: {0}|生效：默认，菜单栏选定忙时加速：{0}
+The pages show {0}|Sayfalarda açık olan: {0}|ページの表示: {0}|页面显示：{0}
 In force: Default|Geçerli: Varsayılan|有効: デフォルト|生效：默认
 Default: {0}|Varsayılan: {0}|デフォルト: {0}|默认：{0}
 power limit {0} W|güç sınırı {0} W|電力制限 {0} W|功耗限制 {0} W

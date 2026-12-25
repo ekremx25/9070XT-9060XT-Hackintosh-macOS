@@ -50,6 +50,7 @@ enum Page: String, CaseIterable, Identifiable {
 
 struct MainView: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     var body: some View {
         HStack(spacing: 0) {
             Sidebar()
@@ -62,6 +63,11 @@ struct MainView: View {
             .background(Look.window.ignoresSafeArea())
         }
         .id(m.language)      // every text again in the new language
+        .onAppear {
+            let model = m
+            p.unsaved = { [weak model] in model?.editsOC ?? false }
+            p.follow(again: true)
+        }
         .buttonStyle(SoftButton()).groupBoxStyle(CardBox()).tint(Look.blue)
         .preferredColorScheme(.dark)
     }
