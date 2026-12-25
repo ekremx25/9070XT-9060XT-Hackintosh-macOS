@@ -96,7 +96,6 @@ struct AppProfile: Codable, Identifiable, Equatable {
     var matchAll = false         // all rules, else any of them
     var rules: [ProfileRule] = []
     var nvramValue: String { "\(percent ?? 0):\(maxMHz ?? 0):\(boost.map { String($0) } ?? "-")" }
-    static func nvramText(_ all: [AppProfile]) -> String { all.map { $0.nvramValue }.joined(separator: ",") }
     /// What a file from elsewhere may hold is brought into the range the driver takes.
     var checked: AppProfile {
         var p = self
@@ -109,6 +108,32 @@ struct AppProfile: Codable, Identifiable, Equatable {
         guard !rules.isEmpty else { return false }
         return matchAll ? rules.allSatisfy { $0.fits(apps: apps, all: all) } : rules.contains { $0.fits(apps: apps, all: all) }
     }
+}
+
+/// 1.8.1: an app with its own busy boost, without a profile: while it runs its mode is in force, afterwards the saved one again.
+struct BoostApp: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var name = ""
+    var mode = BoostMode.smart.rawValue
+}
+
+/// One numbered slot of the driver: a profile, a busy boost for an app, or both together.
+struct Slot: Equatable {
+    var profile: UUID?
+    var boost: Int?
+    var text: String
+    /// The profiles in their order, then what the apps with their own busy boost need: each used mode alone and with every profile that leaves it open.
+    static func all(_ profiles: [AppProfile], _ apps: [BoostApp]) -> [Slot] {
+        var out = profiles.map { Slot(profile: $0.id, boost: nil, text: $0.nvramValue) }
+        var modes: [Int] = []
+        for a in apps where BoostMode(rawValue: a.mode) != nil && !modes.contains(a.mode) { modes.append(a.mode) }
+        for m in modes { out.append(Slot(profile: nil, boost: m, text: "0:0:\(m)")) }
+        for p in profiles where p.boost == nil {
+            for m in modes { var q = p; q.boost = m; out.append(Slot(profile: p.id, boost: m, text: q.nvramValue)) }
+        }
+        return Array(out.prefix(AppProfile.most))
+    }
+    static func nvram(_ profiles: [AppProfile], _ apps: [BoostApp]) -> String { all(profiles, apps).map { $0.text }.joined(separator: ",") }
 }
 
 /// "12 2 in force: power limit 243 W (80 %), highest clock 2600 MHz"
@@ -125,10 +150,11 @@ struct ProfileAnswer: Equatable {
 
 @MainActor
 final class ProfileModel: ObservableObject {
-    struct File: Codable { var autoSwitch: Bool = true; var chosen: UUID? = nil; var profiles: [AppProfile] = [] }
+    struct File: Codable { var autoSwitch: Bool = true; var chosen: UUID? = nil; var profiles: [AppProfile] = []; var boosts: [BoostApp]? = nil }
 
     @Published var saved: [AppProfile] = []
     @Published var edited: [AppProfile] = []
+    @Published var boosts: [BoostApp] = []      // apps with their own busy boost, saved at once
     @Published var autoSwitch = true
     @Published var chosen: UUID? = nil       // the profile in force without automatic switching; nil = Default
     @Published var shown: UUID? = nil        // the profile the pages show; nil = Default
@@ -147,7 +173,7 @@ final class ProfileModel: ObservableObject {
     init() {
         if let d = try? Data(contentsOf: Self.url), let f = try? JSONDecoder().decode(File.self, from: d) {
             saved = Array(f.profiles.prefix(AppProfile.most)).map { $0.checked }
-            autoSwitch = f.autoSwitch; chosen = f.chosen
+            autoSwitch = f.autoSwitch; chosen = f.chosen; boosts = f.boosts ?? []
         }
         edited = saved
         if !autoSwitch { shown = chosen }
@@ -163,13 +189,17 @@ final class ProfileModel: ObservableObject {
     }
 
     var supported: Bool { answer != nil }
-    var dirty: Bool { edited != saved || AppProfile.nvramText(edited) != inNVRAM }
+    var dirty: Bool { edited != saved || Slot.nvram(edited, boosts) != inNVRAM }
     /// The driver's slots are the saved list in its order; as long as the two differ no number means anything.
-    private var usable: Bool { supported && !saved.isEmpty && AppProfile.nvramText(saved) == inNVRAM }
-    var running: AppProfile? {
-        guard let a = answer, a.inForce, usable, saved.indices.contains(a.slot - 1) else { return nil }
-        return saved[a.slot - 1]
+    private var usable: Bool { supported && !(saved.isEmpty && boosts.isEmpty) && Slot.nvram(saved, boosts) == inNVRAM }
+    private var slotNow: Slot? {
+        guard let a = answer, a.inForce, usable else { return nil }
+        let all = Slot.all(saved, boosts)
+        return all.indices.contains(a.slot - 1) ? all[a.slot - 1] : nil
     }
+    var running: AppProfile? { slotNow?.profile.flatMap { id in saved.first { $0.id == id } } }
+    /// The mode an app of the list has put in force, nil = none has.
+    var boostByApp: BoostMode? { slotNow?.boost.flatMap { BoostMode(rawValue: $0) } }
     var shownProfile: AppProfile? { shown.flatMap { id in edited.first { $0.id == id } } }
     var shownName: String { shownProfile?.name ?? "Default" }
 
@@ -182,15 +212,20 @@ final class ProfileModel: ObservableObject {
 
     /// The slot that should be in force now; 0 = the Default settings.
     private func wanted() -> Int {
-        guard autoSwitch else {
-            guard let id = chosen, let i = saved.firstIndex(where: { $0.id == id }) else { return 0 }
-            return i + 1
-        }
-        guard saved.contains(where: { !$0.rules.isEmpty }) else { return 0 }
         let apps = Processes.apps()
         var cached: [Processes.Item]? = nil
         let all: () -> [Processes.Item] = { if let c = cached { return c }; let c = Processes.everything(); cached = c; return c }
-        for (i, p) in saved.enumerated() where p.fits(apps: apps, all: all) { return i + 1 }
+        let profile: AppProfile? = autoSwitch ? saved.first { $0.fits(apps: apps, all: all) } : saved.first { $0.id == chosen }
+        var mode: Int? = nil
+        if profile?.boost == nil {      // a profile's own busy boost comes first
+            for b in boosts {
+                var rule = ProfileRule(); rule.name = b.name
+                if rule.fits(apps: apps, all: all) { mode = b.mode; break }
+            }
+        }
+        let slots = Slot.all(saved, boosts)
+        if let i = slots.firstIndex(where: { $0.profile == profile?.id && $0.boost == mode }) { return i + 1 }
+        if let id = profile?.id, let i = slots.firstIndex(where: { $0.profile == id }) { return i + 1 }      // no room for both: the profile
         return 0
     }
     func matchesNow(_ x: AppProfile) -> Bool { x.fits(apps: Processes.apps(), all: { Processes.everything() }) }
@@ -244,16 +279,30 @@ final class ProfileModel: ObservableObject {
         if shownProfile == nil { shown = nil }
     }
     /// Names and rules alone need no password: nothing the driver reads changes.
-    func saveIfFree() { if AppProfile.nvramText(edited.map { $0.checked }) == inNVRAM { save() } }
+    func saveIfFree() { if Slot.nvram(edited.map { $0.checked }, boosts) == inNVRAM { save() } }
 
-    func save() {
-        let list = edited.map { $0.checked }, text = AppProfile.nvramText(list)
+    // ---- apps with their own busy boost: every change is saved at once; the password is asked for only when the list uses other modes than before ----
+    func addBoost(_ name: String, mode: BoostMode) {
+        guard !name.isEmpty, !boosts.contains(where: { $0.name == name }) else { return }
+        storeBoosts(boosts + [BoostApp(name: name, mode: mode.rawValue)])
+    }
+    func setBoost(_ id: UUID, _ mode: Int) { storeBoosts(boosts.map { b -> BoostApp in var c = b; if c.id == id { c.mode = mode }; return c }) }
+    func removeBoost(_ id: UUID) { storeBoosts(boosts.filter { $0.id != id }) }
+    private func storeBoosts(_ list: [BoostApp]) {
+        let before = boosts, kept = edited
+        boosts = list; edited = saved      // changes of the profiles that are not saved yet stay as they are
+        if !save() { boosts = before }
+        edited = kept
+    }
+
+    @discardableResult func save() -> Bool {
+        let list = edited.map { $0.checked }, text = Slot.nvram(list, boosts)
         message = nil
         if text != inNVRAM {
             let set = text.isEmpty ? "( /usr/sbin/nvram -d navi48-profiles 2>/dev/null || /usr/bin/true )" : "/usr/sbin/nvram navi48-profiles=\(text)"
             if let err = Driver.runAsAdmin([set, "/usr/sbin/nvram navi48-profiles-run=0"], prompt: "RDNA4 Control will save the settings profiles.") {
                 message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)"
-                return
+                return false
             }
             _ = Driver.applyLive("profile:0"); askedSlot = 0
             _ = Driver.applyLive("profiles")
@@ -263,11 +312,12 @@ final class ProfileModel: ObservableObject {
         refresh()
         message = write() ? "Saved." : "The values are saved, but the names and rules could not be written."
         look()
+        return true
     }
     @discardableResult private func write() -> Bool {
         do {
             try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(File(autoSwitch: autoSwitch, chosen: chosen, profiles: saved)).write(to: Self.url, options: .atomic)
+            try JSONEncoder().encode(File(autoSwitch: autoSwitch, chosen: chosen, profiles: saved, boosts: boosts)).write(to: Self.url, options: .atomic)
             return true
         } catch { return false }
     }
@@ -364,8 +414,9 @@ struct ProfileBar: View {
     private var status: String {
         guard let a = p.answer else { return "" }
         if let r = p.running { return "In force: \(r.name) (\(a.text.replacingOccurrences(of: "in force: ", with: "")))" }
+        if let b = p.boostByApp { return "In force: Default, busy boost \(b.name.lowercased()) for a running app" }
         if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? "In force: Default" : "Default: \(a.text)" }
-        return "\(p.saved.indices.contains(a.slot - 1) ? p.saved[a.slot - 1].name : "Profile \(a.slot)"): \(a.text)"
+        return a.text
     }
 }
 
@@ -416,6 +467,51 @@ struct ProfilePicker: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(p.shown == x?.id ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.10)))
     }
     private func active(_ x: AppProfile?) -> Bool { p.running?.id == x?.id }
+}
+
+/// Under the busy boost of the OC page: apps that bring their own mode, without a profile.
+struct BoostApps: View {
+    @EnvironmentObject var p: ProfileModel
+    var body: some View {
+        HStack(alignment: .top) {
+            Text("For apps:").frame(width: 110, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(p.boosts) { b in
+                    HStack {
+                        Text(b.name).lineLimit(1).frame(width: 200, alignment: .leading)
+                        Picker("", selection: Binding(get: { b.mode }, set: { v in p.setBoost(b.id, v) })) {
+                            ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0.rawValue) }
+                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                        Button { p.removeBoost(b.id) } label: { Image(systemName: "minus") }.help("Remove this app")
+                    }
+                }
+                HStack(spacing: 10) {
+                    Menu("Add an app") {
+                        ForEach(RunningApps.names(), id: \.self) { n in Button(n) { p.addBoost(n, mode: .smart) } }
+                        Divider()
+                        Button("Choose from the Applications folder…") { if let n = RunningApps.choose() { p.addBoost(n, mode: .smart) } }
+                    }.fixedSize()
+                    Text(p.boosts.isEmpty ? "An app here has its own busy boost while it runs, without a profile." : "In force while the app runs; a profile's own busy boost comes first.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+        }
+    }
+}
+
+enum RunningApps {
+    static func names() -> [String] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let all = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own }.compactMap { $0.localizedName }
+        return Array(Set(all)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+    @MainActor static func choose() -> String? {
+        let o = NSOpenPanel()
+        o.allowedContentTypes = [.application]; o.directoryURL = URL(fileURLWithPath: "/Applications"); o.allowsMultipleSelection = false
+        guard o.runModal() == .OK, let u = o.url else { return nil }
+        return u.deletingPathExtension().lastPathComponent      // the bundle's name is one of the names a running app is known by
+    }
 }
 
 struct NewProfileDialog: View {
@@ -530,7 +626,7 @@ struct RuleRow: View {
                 Text("Process Name:").frame(width: 140, alignment: .leading)
                 TextField("Euro Truck Simulator 2", text: $rule.name).textFieldStyle(.roundedBorder)
                 Menu {
-                    ForEach(names(), id: \.self) { n in Button(n) { rule.name = n } }
+                    ForEach(RunningApps.names(), id: \.self) { n in Button(n) { rule.name = n } }
                 } label: { Image(systemName: "list.bullet") }.fixedSize().help("Choose from the apps that run now")
             }
             HStack {
@@ -539,11 +635,6 @@ struct RuleRow: View {
             }
         }
         .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.10)))
-    }
-    private func names() -> [String] {
-        let own = ProcessInfo.processInfo.processIdentifier
-        let all = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own }.compactMap { $0.localizedName }
-        return Array(Set(all)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 }
 

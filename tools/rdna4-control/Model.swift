@@ -120,12 +120,19 @@ final class Model: ObservableObject {
         gfxMinSaved = (try? String(contentsOfFile: "/usr/local/navi48/nb/always-gfxmin", encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
+    /// The saved busy boost is not in force, and no app or profile with a mode of its own is the reason.
+    var boostWaits: Bool {
+        guard boostSaved != boostInForce else { return false }
+        let slot = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }?.slot ?? 0
+        return slot == 0
+    }
+
     /// Settings saved but not in force yet (they need a restart).
     var pendingChanges: [String] {
         var out: [String] = []
         if curveSaved != curveInForce { out.append("Fan curve") }
         if let z = zeroSaved, z != zeroInForce { out.append("Zero RPM") }
-        if boostSaved != boostInForce { out.append("Busy boost") }
+        if boostWaits { out.append("Busy boost") }
         // a setting the driver looked at and did not take (held, refused) does not come with one more restart
         if tune.known, tuneSaved != tune.inForce, !powerOnItsWay, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
         if let g = gfxMinSaved {
@@ -171,7 +178,8 @@ final class Model: ObservableObject {
     private func tell(_ a: LiveAnswer, what: String) {
         switch a.word {
         case "applied":
-            message = a.detail.contains("memory clock") ? "\(what): in force now, the VRAM clock after a restart." : "\(what): in force now, and saved for every start."
+            message = a.detail.contains("after the profile") ? "\(what): saved. The running app keeps its own busy boost until it ends."
+                : a.detail.contains("memory clock") ? "\(what): in force now, the VRAM clock after a restart." : "\(what): in force now, and saved for every start."
         case "waiting": waiting = (a.number, what); message = "\(what) saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free."
         case "next start": message = "\(what) saved. With a raised VRAM clock it takes effect after a restart."
         case "not now": message = "\(what) saved. The card stayed busy: it takes effect after a restart."

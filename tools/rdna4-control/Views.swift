@@ -351,7 +351,9 @@ struct OCView: View {
             Picker("Busy boost", selection: Binding(get: { m.boostSaved }, set: { if $0 != m.boostSaved { m.saveBoost($0) } })) {
                 ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
+            if m.boostWaits { Button("Apply now") { m.saveBoost(m.boostSaved) }.disabled(m.busy).help("Saved elsewhere (Terminal) and not in force yet") }
         }
+        if p.supported { BoostApps() }
     }
     @ViewBuilder private func clockSection(_ t: TuneState) -> some View {
         title("Clockspeed and Voltage")
