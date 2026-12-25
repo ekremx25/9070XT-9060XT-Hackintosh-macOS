@@ -304,6 +304,9 @@ final class ProfileModel: ObservableObject {
         saveIfFree()
     }
     func removeRule(_ id: UUID, _ rule: UUID) { change(id) { x in x.rules.removeAll { $0.id == rule } }; saveIfFree() }
+    /// Profiles without start settings (or a lowest clock) of their own get these.
+    func keepCards(_ c: CardSet) { for i in edited.indices where edited[i].card == nil { edited[i].card = c } }
+    func keepFloors(_ mhz: Int) { for i in edited.indices where edited[i].minMHz == nil { edited[i].minMHz = mhz } }
     func delete(_ id: UUID) {
         edited.removeAll { $0.id == id }
         if shown == id { shown = nil }

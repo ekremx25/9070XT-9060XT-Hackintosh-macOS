@@ -100,7 +100,6 @@ Use this page|Bu sayfayı kullan|このページの設定を使う|使用本页�
 Clockspeed and Voltage|Hız ve voltaj|クロックと電圧|频率与电压
 The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values.|Kart bu açılışın VRAM hızına çıkamadı: bu oturumda yüksek yenileme hızı yok, sonraki açılış fabrika değerlerini kullanır.|カードは今回の VRAM クロックに達しませんでした。このセッションでは高リフレッシュレートを使えず、次回の起動では標準値を使います。|显卡未达到本次启动设定的显存频率：本次会话没有高刷新率，下次启动将使用默认值。
 Reset|Sıfırla|リセット|重置
-In force: {0} · saved: {1}|Geçerli: {0} · kayıtlı: {1}|有効: {0} · 保存済み: {1}|生效：{0} · 已保存：{1}
 Revert|Geri al|元に戻す|还原
 Save {0}?|{0} kaydedilsin mi?|{0} を保存しますか？|保存 {0}？
 Save it|Kaydet|保存する|保存
@@ -355,5 +354,6 @@ of its own from kernel driver 0.1.206 on|çekirdek sürücüsü 0.1.206 ile prof
 Voltage and VRAM|Voltaj ve VRAM|電圧と VRAM|电压与显存
 Every profile keeps its own values. The card takes them only while the Mac starts, so one profile's are loaded then: choose which. Go in small steps, wrong values can freeze the Mac.|Her profil kendi değerlerini saklar. Kart bunları yalnız Mac açılırken alır, bu yüzden açılışta tek profilinki yüklenir: hangisi olacağını seçin. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|値はプロファイルごとに保存されます。カードは Mac の起動時にしか受け付けないため、読み込まれるのは一つのプロファイルの値だけです。どれにするか選んでください。不適切な値はフリーズにつながるため、少しずつ変えてください。|每个配置文件保存各自的数值。显卡仅在 Mac 启动时接受，因此届时只载入一个配置文件的数值：请选择哪一个。请小幅调整，不当的数值可能导致 Mac 死机。
 at least {0} MHz|en az {0} MHz|最低 {0} MHz|至少 {0} MHz
+In the card now: {0} · at the next start: {1} (of {2})|Şu an kartta: {0} · sonraki açılışta: {1} ({2} profilinin)|現在のカード: {0} · 次回の起動時: {1}（{2}）|显卡当前：{0} · 下次启动：{1}（{2}）
 """#
 }

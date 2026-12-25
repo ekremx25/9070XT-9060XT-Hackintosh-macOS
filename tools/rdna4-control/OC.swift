@@ -252,10 +252,13 @@ struct WaitingLine: View {
         Text(T("The values of this page wait: at the next start the card loads those of {0}.", name)).font(.system(size: 13)).foregroundStyle(Look.amber)
     }
 }
+/// The same line on every page: what is in the card, and whose values come next.
 struct TuneLine: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     var body: some View {
-        Text(T("In force: {0} · saved: {1}", m.tune.inForce.text, m.tuneSaved.text)).small().textSelection(.enabled)
+        let next = m.startID.flatMap { id in p.saved.first { $0.id == id }?.name } ?? T("Default")
+        Text(T("In the card now: {0} · at the next start: {1} (of {2})", m.tune.inForce.text, m.tuneSaved.text, next)).small().textSelection(.enabled)
             .help(T("The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
     }
 }

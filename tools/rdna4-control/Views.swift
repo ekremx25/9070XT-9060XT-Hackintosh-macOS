@@ -169,8 +169,8 @@ struct ApplyButtons: View {
     /// What the driver should find at the next start: Default's power limit with the start settings of that profile.
     private var target: Tune {
         let base = onCard ? m.editTune : m.tuneDefault
-        guard let id = begin, let set = p.edited.first(where: { $0.id == id })?.card else { return base }
-        return base.with(set)
+        guard let id = begin, let x = p.edited.first(where: { $0.id == id }) else { return base }
+        return base.with(x.card ?? m.tuneDefault.card)      // one without values of its own keeps what Default had until now
     }
     private var cardWaits: Bool { m.tune.known && (target != m.tuneSaved || begin != m.startID) }
     /// Values the driver did not take can be saved once more, on the page they stand on.
@@ -231,6 +231,9 @@ struct ApplyButtons: View {
         if now == .nothing { return }
         if now == .fan { m.saveFanPage(); return }
         let wanted = target, id = begin, retry = again, own = onCard ? m.editTune.card : m.tuneDefault.card      // read before anything is saved
+        // a change of Default's is for Default alone: the profiles that showed its values keep the ones they showed
+        if now == .card, own != m.tuneDefault.card { p.keepCards(m.tuneDefault.card) }
+        if now == .card, AppProfile.floors, m.editGfxMin != m.gfxMinSaved { p.keepFloors(m.gfxMinSaved ?? 0) }
         if p.dirty, !p.save() { return }
         guard now == .card || (m.tune.known && (wanted != m.tuneSaved || id != m.startID || retry)) else { return }
         if m.saveOC(wanted, again: retry, floor: now == .card) { m.commitStart(id, own: own) }      // else it was cancelled: the page keeps what was chosen
