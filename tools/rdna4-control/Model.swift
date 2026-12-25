@@ -34,6 +34,7 @@ final class Model: ObservableObject {
     @Published var editTune = Tune()
     @Published var message: String? = nil
     @Published var busy = false
+    @Published var language = AppLanguage.chosen { didSet { AppLanguage.chosen = language; message = nil; refreshState() } }      // nil = as macOS
     @Published var live = false              // the driver answers "Navi48,Live": the busy boost changes and the card is read while the system runs (0.1.199)
     @Published var liveTune = false          // ... and the OC and fan settings too (kernel 0.1.202: only for measuring; else they go out at the next start)
     // the OC page: the card is asked for a reading only while that page is open
@@ -110,7 +111,7 @@ final class Model: ObservableObject {
         let what = Driver.bringupProperty("Navi48,LiveSettings")
         liveTune = live && (what == nil || what!.contains("tune"))
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
-        idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "off (the card stays at full clock on the desktop too)" : "on (the card rests when idle)"
+        idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? T("off (the card stays at full clock on the desktop too)") : T("on (the card rests when idle)")
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
 
         curveSaved = Driver.nvram("navi48-fan-curve").flatMap { FanCurve($0) }
@@ -130,14 +131,14 @@ final class Model: ObservableObject {
     /// Settings saved but not in force yet (they need a restart).
     var pendingChanges: [String] {
         var out: [String] = []
-        if curveSaved != curveInForce { out.append("Fan curve") }
-        if let z = zeroSaved, z != zeroInForce { out.append("Zero RPM") }
-        if boostWaits { out.append("Busy boost") }
+        if curveSaved != curveInForce { out.append(T("Fan curve")) }
+        if let z = zeroSaved, z != zeroInForce { out.append(T("Zero RPM")) }
+        if boostWaits { out.append(T("Busy boost")) }
         // a setting the driver looked at and did not take (held, refused) does not come with one more restart
-        if tune.known, tuneSaved != tune.inForce, !powerOnItsWay, tune.status.isEmpty || tuneCleared { out.append("OC settings") }
+        if tune.known, tuneSaved != tune.inForce, !powerOnItsWay, tune.status.isEmpty || tuneCleared { out.append(T("OC settings")) }
         if let g = gfxMinSaved {
-            if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU clock floor") }
-        } else if gfxMinInForce.contains("MHz") { out.append("GPU clock floor") }
+            if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append(T("GPU clock floor")) }
+        } else if gfxMinInForce.contains("MHz") { out.append(T("GPU clock floor")) }
         return out
     }
 
@@ -153,85 +154,85 @@ final class Model: ObservableObject {
     private func save(_ commands: [String], what: String, now: String? = nil) {
         busy = true; message = nil; waiting = nil
         let name = live && (now == "boost" || liveTune) ? now : nil
-        let err = Driver.runAsAdmin(commands, prompt: name != nil ? "RDNA4 Control will apply and save: \(what)." : "RDNA4 Control will save: \(what) (takes effect after a restart).")
+        let err = Driver.runAsAdmin(commands, prompt: name != nil ? T("RDNA4 Control will apply and save: {0}.", what) : T("RDNA4 Control will save: {0} (takes effect after a restart).", what))
         busy = false
         refreshState()
-        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)" }
+        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? T("Cancelled, nothing changed.") : T("Could not save: {0}", err) }
         else if let name { applyNow(name, what: what) }
-        else { message = "\(what) saved. It takes effect after a restart." }
+        else { message = T("{0} saved. It takes effect after a restart.", what) }
     }
 
     private func applyNow(_ name: String, what: String) {
         let before = Driver.liveAnswer()?.number ?? 0
-        guard Driver.applyLive(name) else { message = "\(what) saved. It takes effect after a restart."; return }
-        busy = true; message = "\(what): applying…"
+        guard Driver.applyLive(name) else { message = T("{0} saved. It takes effect after a restart.", what); return }
+        busy = true; message = T("{0}: applying…", what)
         Task { @MainActor in
             for _ in 0..<50 {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 if let a = Driver.liveAnswer(), a.number > before { busy = false; refreshState(); tell(a, what: what); return }
             }
             busy = false; refreshState()
-            message = "\(what) saved. The driver did not answer yet; it takes effect after a restart at the latest."
+            message = T("{0} saved. The driver did not answer yet; it takes effect after a restart at the latest.", what)
         }
     }
 
     private func tell(_ a: LiveAnswer, what: String) {
         switch a.word {
         case "applied":
-            message = a.detail.contains("after the profile") ? "\(what): saved. The running app keeps its own busy boost until it ends."
-                : a.detail.contains("memory clock") ? "\(what): in force now, the VRAM clock after a restart." : "\(what): in force now, and saved for every start."
-        case "waiting": waiting = (a.number, what); message = "\(what) saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free."
-        case "next start": message = "\(what) saved. With a raised VRAM clock it takes effect after a restart."
-        case "not now": message = "\(what) saved. The card stayed busy: it takes effect after a restart."
-        default: message = "\(what) was not applied: \(a.detail)."
+            message = a.detail.contains("after the profile") ? T("{0}: saved. The running app keeps its own busy boost until it ends.", what)
+                : a.detail.contains("memory clock") ? T("{0}: in force now, the VRAM clock after a restart.", what) : T("{0}: in force now, and saved for every start.", what)
+        case "waiting": waiting = (a.number, what); message = T("{0} saved. The card is busy (a video is playing or a display changes): it is applied by itself as soon as the card is free.", what)
+        case "next start": message = T("{0} saved. With a raised VRAM clock it takes effect after a restart.", what)
+        case "not now": message = T("{0} saved. The card stayed busy: it takes effect after a restart.", what)
+        default: message = T("{0} was not applied: {1}.", what, a.detail)
         }
     }
 
     func saveCurve() {
         guard editCurve.problem(limits) == nil else { return }
-        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan curve", now: "fan")
+        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: T("Fan curve"), now: "fan")
     }
     /// Safari's GPU path on / off (rc7l): at once, no restart; the installed guard helper makes or takes back the links.
     func setSafariGPU(_ on: Bool) {
         busy = true; message = nil
         let sw = Driver.safariSwitch, helper = Driver.safariHelper
         let cmds = (on ? ["/bin/rm -f \(sw)"] : ["/usr/bin/touch \(sw)", "/bin/chmod 644 \(sw)"]) + ["N48G_DIR=/usr/local/navi48/nb /bin/sh \(helper)"]
-        let err = Driver.runAsAdmin(cmds, prompt: "RDNA4 Control will turn Safari's GPU path \(on ? "on" : "off").")
+        let err = Driver.runAsAdmin(cmds, prompt: on ? T("RDNA4 Control will turn Safari's GPU path on.") : T("RDNA4 Control will turn Safari's GPU path off."))
         busy = false
         refreshVideo()
-        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not change it: \(err)" }
-        else { message = on ? (video.safariMetal ? "Safari uses the card again. Quit Safari and open it again." : "Turned on, but the link could not be made: see RDNA4 Report (safari.txt).")
-                            : "Safari draws and decodes video in software now. Quit Safari and open it again." }
+        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? T("Cancelled, nothing changed.") : T("Could not change it: {0}", err) }
+        else { message = on ? (video.safariMetal ? T("Safari uses the card again. Quit Safari and open it again.") : T("Turned on, but the link could not be made: see RDNA4 Report (safari.txt)."))
+                            : T("Safari draws and decodes video in software now. Quit Safari and open it again.") }
     }
     /// The card as it came: no curve of ours, Zero RPM on. (nvram -d fails when there is no curve: that is fine.)
     func saveDefaultFan() {
-        save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )", "/usr/sbin/nvram navi48-fan-zero=1"], what: "Default fan profile", now: "fan")
+        save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )", "/usr/sbin/nvram navi48-fan-zero=1"], what: T("Default fan profile"), now: "fan")
     }
     /// The menu bar's fan row: a ready-made curve or, with nil, the card's own speed. Zero RPM stays as it is.
     func saveFan(_ c: FanCurve?) {
         guard let c else {
-            save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )"], what: "The card's own fan speed", now: "fan")
+            save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )"], what: T("The card's own fan speed"), now: "fan")
             return
         }
-        guard c.problem(limits) == nil else { message = "This curve does not fit the card's limits."; return }
+        guard c.problem(limits) == nil else { message = T("This curve does not fit the card's limits."); return }
         editCurve = c
-        save(["/usr/sbin/nvram navi48-fan-curve=\(c.nvramValue)"], what: "Fan curve", now: "fan")
+        save(["/usr/sbin/nvram navi48-fan-curve=\(c.nvramValue)"], what: T("Fan curve"), now: "fan")
     }
-    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? "Zero RPM on" : "Zero RPM off", now: "fan") }
-    func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
+    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? T("Zero RPM on") : T("Zero RPM off"), now: "fan") }
+    func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: T("Busy boost ({0})", mode.name.lowercased()), now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
     func saveTune(_ t: Tune) {
         guard tune.known, tune.allows(t) else { return }
         editTune = t
-        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0"], what: t.isStock ? "Stock voltage, power limit and clocks" : "OC settings (\(t.text))", now: "tune")
+        save(["/usr/sbin/nvram navi48-tune=\(t.nvramValue) navi48-tune-run=0 navi48-profiles-run=0"], what: t.isStock ? T("Stock voltage, power limit and clocks") : T("OC settings ({0})", t.text), now: "tune")
     }
     private var tuneCleared: Bool { Driver.nvram("navi48-tune-run") == "0" }
     func saveGfxMin(_ mhz: Int?) {
         if let mhz {
             guard (300...2000).contains(mhz) else { return }
-            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: "GPU clock floor (\(mhz) MHz)")
+            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: T("GPU clock floor ({0} MHz)", mhz))
         } else {
-            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: "GPU clock floor (off)")
+            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: T("GPU clock floor (off)"))
         }
     }
 }

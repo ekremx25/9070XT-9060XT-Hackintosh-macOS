@@ -63,7 +63,7 @@ struct ProfileRule: Codable, Hashable, Identifiable {
     enum Kind: String, Codable, CaseIterable, Identifiable {
         case process, front
         var id: String { rawValue }
-        var title: String { self == .process ? "A process is running" : "An app is in front" }
+        var title: String { self == .process ? T("A process is running") : T("An app is in front") }
     }
     var id = UUID()
     var kind = Kind.process
@@ -89,7 +89,7 @@ struct ProfileRule: Codable, Hashable, Identifiable {
 struct AppProfile: Codable, Identifiable, Equatable {
     static let most = 8, percents = 70...110, clocks = 1000...3500
     var id = UUID()
-    var name = "New profile"
+    var name = T("New profile")
     var percent: Int? = nil      // of the card's own power limit; nil = as in Default
     var maxMHz: Int? = nil       // nil = no limit
     var boost: Int? = nil        // BoostMode; nil = as in Default
@@ -206,7 +206,7 @@ final class ProfileModel: ObservableObject {
     /// The mode an app of the list or the menu bar has put in force, nil = none has.
     var boostByApp: BoostMode? { slotNow?.boost.flatMap { BoostMode(rawValue: $0) } }
     var shownProfile: AppProfile? { shown.flatMap { id in edited.first { $0.id == id } } }
-    var shownName: String { shownProfile?.name ?? "Default" }
+    var shownName: String { shownProfile?.name ?? T("Default") }
 
     func refresh() {
         let a = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }
@@ -308,7 +308,7 @@ final class ProfileModel: ObservableObject {
         quickBoost = mode
         write(); look()
     }
-    static let readyMade: [(name: String, percent: Int)] = [("Eco", 70), ("Medium", 85), ("Turbo", 110)]
+    static var readyMade: [(name: String, percent: Int)] { [(T("Eco"), 70), (T("Medium"), 85), (T("Turbo"), 110)] }
     var missingModes: [(name: String, percent: Int)] {
         let room = AppProfile.most - saved.count
         return Array(Self.readyMade.filter { x in !saved.contains { $0.percent == x.percent && $0.maxMHz == nil } }.prefix(max(room, 0)))
@@ -346,8 +346,8 @@ final class ProfileModel: ObservableObject {
         message = nil
         if text != inNVRAM {
             let set = text.isEmpty ? "( /usr/sbin/nvram -d navi48-profiles 2>/dev/null || /usr/bin/true )" : "/usr/sbin/nvram navi48-profiles=\(text)"
-            if let err = Driver.runAsAdmin([set, "/usr/sbin/nvram navi48-profiles-run=0"], prompt: "RDNA4 Control will save the settings profiles.") {
-                message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)"
+            if let err = Driver.runAsAdmin([set, "/usr/sbin/nvram navi48-profiles-run=0"], prompt: T("RDNA4 Control will save the settings profiles.")) {
+                message = err.contains("-128") || err.lowercased().contains("cancel") ? T("Cancelled, nothing changed.") : T("Could not save: {0}", err)
                 return false
             }
             _ = Driver.applyLive("profile:0"); askedSlot = 0
@@ -356,7 +356,7 @@ final class ProfileModel: ObservableObject {
         saved = list; edited = list
         if let c = chosen, !saved.contains(where: { $0.id == c }) { chosen = nil }
         refresh()
-        message = write() ? "Saved." : "The values are saved, but the names and rules could not be written."
+        message = write() ? T("Saved.") : T("The values are saved, but the names and rules could not be written.")
         look()
         return true
     }
@@ -371,14 +371,14 @@ final class ProfileModel: ObservableObject {
         let s = NSSavePanel()
         s.nameFieldStringValue = "\(x.name).json"; s.allowedContentTypes = [.json]
         guard s.runModal() == .OK, let u = s.url else { return }
-        do { try JSONEncoder().encode(x).write(to: u, options: .atomic) } catch { message = "Could not write the file: \(error.localizedDescription)" }
+        do { try JSONEncoder().encode(x).write(to: u, options: .atomic) } catch { message = T("Could not write the file: {0}", error.localizedDescription) }
     }
     func importFile() {
         guard edited.count < AppProfile.most else { return }
         let o = NSOpenPanel()
         o.allowedContentTypes = [.json]; o.allowsMultipleSelection = false
         guard o.runModal() == .OK, let u = o.url else { return }
-        guard let d = try? Data(contentsOf: u), let x = try? JSONDecoder().decode(AppProfile.self, from: d) else { message = "This file is not a profile of RDNA4 Control."; return }
+        guard let d = try? Data(contentsOf: u), let x = try? JSONDecoder().decode(AppProfile.self, from: d) else { message = T("This file is not a profile of RDNA4 Control."); return }
         var y = x.checked; y.id = UUID()
         edited.append(y); shown = y.id
     }
@@ -396,7 +396,7 @@ final class ProfileModel: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             message = nil
-        } catch { message = "macOS did not change the login item: \(error.localizedDescription)" }
+        } catch { message = T("macOS did not change the login item: {0}", error.localizedDescription) }
         atLogin = SMAppService.mainApp.status == .enabled
     }
 }
@@ -447,13 +447,14 @@ enum ProfileDialog: Identifiable {
 
 /// The line above the pages: which profile they show, which one is in force.
 struct ProfileBar: View {
+    @EnvironmentObject var m: Model
     @EnvironmentObject var p: ProfileModel
     @State private var open = false
     @State private var confirmAbove = false
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("Profile").foregroundStyle(.secondary)
+            Text(T("Profile")).foregroundStyle(.secondary)
             Button { open = true } label: {
                 HStack { Text(p.shownName).lineLimit(1); Spacer(); Image(systemName: "chevron.down").font(.caption) }.frame(width: 180)
             }
@@ -461,10 +462,10 @@ struct ProfileBar: View {
             Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").font(.callout).lineLimit(1)
                 .foregroundStyle(p.running == nil ? Color.secondary : Color.green)
             Spacer()
-            if let m = p.message { Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            if let text = p.message { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             if p.dirty {
-                Button("Revert") { p.revert() }.disabled(p.edited == p.saved)
-                Button("Save profiles") { if p.edited.contains(where: { ($0.percent ?? 0) > 100 }) { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent)
+                Button(T("Revert")) { p.revert() }.disabled(p.edited == p.saved)
+                Button(T("Save profiles")) { if p.edited.contains(where: { ($0.percent ?? 0) > 100 }) { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent)
             }
         }
         .padding(.horizontal).padding(.vertical, 8)
@@ -476,10 +477,10 @@ struct ProfileBar: View {
             case .rules(let id): ProfileRulesDialog(id: id).environmentObject(p)
             }
         }
-        .confirmationDialog("Save a power limit above 100 %?", isPresented: $confirmAbove) {
-            Button("Save it", role: .destructive) { p.save() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("The card gets hotter and louder in that profile. It stays inside the card's own limits.") }
+        .confirmationDialog(T("Save a power limit above 100 %?"), isPresented: $confirmAbove) {
+            Button(T("Save it"), role: .destructive) { p.save() }
+            Button(T("Cancel"), role: .cancel) {}
+        } message: { Text(T("The card gets hotter and louder in that profile. It stays inside the card's own limits.")) }
     }
     /// One window at a time: the popover (or the sheet before) closes first.
     private func show(_ d: ProfileDialog?) {
@@ -487,12 +488,21 @@ struct ProfileBar: View {
         guard let d else { return }
         Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); p.dialog = d }
     }
+    private static func words(_ x: AppProfile, _ watts: Int, _ standard: Int) -> String {
+        let percent = x.percent ?? standard
+        var out = [watts > 0 ? T("power limit {0} W", watts * percent / 100) : T("power {0} %", percent)]
+        if let v = x.maxMHz { out.append(T("GPU clock up to {0} MHz", v)) }
+        if let b = x.boost.flatMap({ BoostMode(rawValue: $0) }) { out.append(T("busy boost {0}", b.name.lowercased())) }
+        return out.joined(separator: ", ")
+    }
     private var status: String {
         guard let a = p.answer else { return "" }
-        if let r = p.running { return "In force: \(r.name) (\(a.text.replacingOccurrences(of: "in force: ", with: "")))" }
-        if let b = p.boostByApp { return "In force: Default, busy boost \(b.name.lowercased()) " + (p.quickBoost == nil ? "for a running app" : "from the menu bar") }
-        if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? "In force: Default" : "Default: \(a.text)" }
-        return a.text
+        if let r = p.running {      // English shows the driver's own words
+            return T("In force: {0} ({1})", r.name, AppLanguage.now == .en ? a.text.replacingOccurrences(of: "in force: ", with: "") : Self.words(r, m.tune.watts, 100 - m.tuneSaved.pptCut))
+        }
+        if let b = p.boostByApp { return p.quickBoost == nil ? T("In force: Default, busy boost {0} for a running app", b.name.lowercased()) : T("In force: Default, busy boost {0} from the menu bar", b.name.lowercased()) }
+        if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? T("In force: Default") : T("Default: {0}", T(a.text)) }
+        return T(a.text)
     }
 }
 
@@ -502,19 +512,19 @@ struct ProfilePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Settings Profile").font(.headline).frame(maxWidth: .infinity)
-            Toggle("Switch automatically", isOn: Binding(get: { p.autoSwitch }, set: { p.setAutoSwitch($0) })).toggleStyle(.checkbox)
+            Text(T("Settings Profile")).font(.headline).frame(maxWidth: .infinity)
+            Toggle(T("Switch automatically"), isOn: Binding(get: { p.autoSwitch }, set: { p.setAutoSwitch($0) })).toggleStyle(.checkbox)
             VStack(spacing: 4) {
-                row(nil, "Default")
+                row(nil, T("Default"))
                 ForEach(p.edited) { x in row(x, x.name) }
             }
             HStack {
-                Button { show(.create) } label: { Image(systemName: "plus").frame(maxWidth: .infinity) }.help("Add new profile").disabled(p.edited.count >= AppProfile.most)
-                Button { show(nil); p.importFile() } label: { Image(systemName: "folder").frame(maxWidth: .infinity) }.help("Import profile from file").disabled(p.edited.count >= AppProfile.most)
+                Button { show(.create) } label: { Image(systemName: "plus").frame(maxWidth: .infinity) }.help(T("Add new profile")).disabled(p.edited.count >= AppProfile.most)
+                Button { show(nil); p.importFile() } label: { Image(systemName: "folder").frame(maxWidth: .infinity) }.help(T("Import profile from file")).disabled(p.edited.count >= AppProfile.most)
             }
             Divider()
-            Toggle("Open RDNA4 Control at login", isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.checkbox)
-                .help("Profiles switch only while RDNA4 Control runs. Opened at login it shows in the menu bar only.")
+            Toggle(T("Open RDNA4 Control at login"), isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.checkbox)
+                .help(T("Profiles switch only while RDNA4 Control runs. Opened at login it shows in the menu bar only."))
         }
         .padding(14).frame(width: 290)
     }
@@ -523,19 +533,19 @@ struct ProfilePicker: View {
             Button { p.select(x?.id) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark").opacity(active(x) ? 1 : 0).frame(width: 14)
-                    Text(name.isEmpty ? "Unnamed" : name).lineLimit(1)
+                    Text(name.isEmpty ? T("Unnamed") : name).lineLimit(1)
                     Spacer()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             if let x {
                 Menu {
-                    Button("Rename Profile") { show(.rename(x.id)) }
-                    Button("Edit Rules") { show(.rules(x.id)) }
-                    Button("Move up") { p.move(x.id, by: -1) }
-                    Button("Move down") { p.move(x.id, by: 1) }
-                    Button("Export to File") { show(nil); p.export(x) }
+                    Button(T("Rename Profile")) { show(.rename(x.id)) }
+                    Button(T("Edit Rules")) { show(.rules(x.id)) }
+                    Button(T("Move up")) { p.move(x.id, by: -1) }
+                    Button(T("Move down")) { p.move(x.id, by: 1) }
+                    Button(T("Export to File")) { show(nil); p.export(x) }
                     Divider()
-                    Button("Delete Profile", role: .destructive) { p.delete(x.id) }
+                    Button(T("Delete Profile"), role: .destructive) { p.delete(x.id) }
                 } label: { Image(systemName: "line.3.horizontal") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }
@@ -551,7 +561,7 @@ struct BoostApps: View {
     @State private var choosing = false
     var body: some View {
         HStack(alignment: .top) {
-            Text("For apps:").frame(width: 110, alignment: .leading)
+            Text(T("For apps:")).frame(width: 110, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(p.boosts) { b in
                     HStack {
@@ -559,16 +569,16 @@ struct BoostApps: View {
                         Picker("", selection: Binding(get: { b.mode }, set: { v in p.setBoost(b.id, v) })) {
                             ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0.rawValue) }
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                        Button { p.removeBoost(b.id) } label: { Image(systemName: "minus") }.help("Remove this app")
+                        Button { p.removeBoost(b.id) } label: { Image(systemName: "minus") }.help(T("Remove this app"))
                     }
                 }
                 HStack(spacing: 10) {
-                    Button { choosing = true } label: { Label("Add an app", systemImage: "plus") }
+                    Button { choosing = true } label: { Label(T("Add an app"), systemImage: "plus") }
                         .popover(isPresented: $choosing, arrowEdge: .bottom) {
                             // the administrator dialog comes after the list has closed
                             AppPicker { n in choosing = false; Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); p.addBoost(n, mode: .smart) } }
                         }
-                    Text(p.boosts.isEmpty ? "An app here has its own busy boost while it runs, without a profile." : "In force while the app runs; a profile's own busy boost comes first.")
+                    Text(p.boosts.isEmpty ? T("An app here has its own busy boost while it runs, without a profile.") : T("In force while the app runs; a profile's own busy boost comes first."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -646,15 +656,15 @@ struct AppPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+            TextField(T("Search"), text: $search).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    part("Running now", running)
-                    part("On this Mac", installed.entries.filter { e in !running.contains { $0.name.lowercased() == e.name.lowercased() } })
+                    part(T("Running now"), running)
+                    part(T("On this Mac"), installed.entries.filter { e in !running.contains { $0.name.lowercased() == e.name.lowercased() } })
                     if installed.loading { ProgressView().controlSize(.small).padding(6) }
                 }
             }
-            Button("Browse…") { if let n = Self.choose() { pick(n) } }
+            Button(T("Browse…")) { if let n = Self.choose() { pick(n) } }
         }
         .padding(12).frame(width: 340, height: 420)
         .onAppear { running = Self.runningNow(); installed.load() }
@@ -700,16 +710,16 @@ struct NewProfileDialog: View {
     init(done: @escaping (UUID) -> Void) { self.done = done }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Create Profile").font(.headline)
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-            Picker("Copy settings from:", selection: $base) {
-                Text("Default").tag(UUID?.none)
+            Text(T("Create Profile")).font(.headline)
+            TextField(T("Name"), text: $name).textFieldStyle(.roundedBorder)
+            Picker(T("Copy settings from:"), selection: $base) {
+                Text(T("Default")).tag(UUID?.none)
                 ForEach(p.edited) { Text($0.name).tag(UUID?.some($0.id)) }
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create") { let id = p.create(name.trimmingCharacters(in: .whitespaces), from: base); dismiss(); done(id) }
+                Button(T("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(T("Create")) { let id = p.create(name.trimmingCharacters(in: .whitespaces), from: base); dismiss(); done(id) }
                     .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }.padding(20).frame(width: 400)
@@ -724,12 +734,12 @@ struct RenameProfileDialog: View {
     init(id: UUID) { self.id = id }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Rename Profile").font(.headline)
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            Text(T("Rename Profile")).font(.headline)
+            TextField(T("Name"), text: $name).textFieldStyle(.roundedBorder)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Rename") { p.change(id) { $0.name = name.trimmingCharacters(in: .whitespaces) }; p.saveIfFree(); dismiss() }
+                Button(T("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(T("Rename")) { p.change(id) { $0.name = name.trimmingCharacters(in: .whitespaces) }; p.saveIfFree(); dismiss() }
                     .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }.padding(20).frame(width: 400)
@@ -748,28 +758,28 @@ struct ProfileRulesDialog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Activate profile '\(draft.name)' when:").font(.headline)
+            Text(T("Activate profile '{0}' when:", draft.name)).font(.headline)
             Picker("", selection: $draft.matchAll) {
-                Text("Any of the following rules are matched").tag(false)
-                Text("All of the following rules are matched").tag(true)
+                Text(T("Any of the following rules are matched")).tag(false)
+                Text(T("All of the following rules are matched")).tag(true)
             }.pickerStyle(.radioGroup).labelsHidden()
             HStack {
-                Text("Profile Rules").font(.headline)
+                Text(T("Profile Rules")).font(.headline)
                 Spacer()
-                Button { draft.rules.append(ProfileRule()) } label: { Image(systemName: "plus") }.help("Add a rule")
+                Button { draft.rules.append(ProfileRule()) } label: { Image(systemName: "plus") }.help(T("Add a rule"))
             }
             ScrollView {
                 VStack(spacing: 8) {
-                    if draft.rules.isEmpty { Text("No rule yet: this profile never starts by itself.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    if draft.rules.isEmpty { Text(T("No rule yet: this profile never starts by itself.")).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     ForEach(draft.rules) { r in RuleRow(rule: binding(r)) { draft.rules.removeAll { $0.id == r.id } } }
                 }
             }.frame(minHeight: 120, maxHeight: 260)
-            Label(p.autoSwitch ? (matches ? "The rules are matched now." : "The rules are not matched now.") : "Automatic profile switching is currently disabled.",
+            Label(p.autoSwitch ? (matches ? T("The rules are matched now.") : T("The rules are not matched now.")) : T("Automatic profile switching is currently disabled."),
                   systemImage: p.autoSwitch && matches ? "checkmark.circle.fill" : "minus.circle").foregroundStyle(p.autoSwitch && matches ? Color.green : Color.secondary)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(T("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(T("Save")) {
                     let d = draft
                     p.change(id) { $0.rules = d.rules.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }; $0.matchAll = d.matchAll }
                     p.saveIfFree(); dismiss()
@@ -799,16 +809,16 @@ struct RuleRow: View {
             HStack {
                 Picker("", selection: $rule.kind) { ForEach(ProfileRule.Kind.allCases) { Text($0.title).tag($0) } }.labelsHidden().fixedSize()
                 Spacer()
-                Button(action: remove) { Image(systemName: "minus") }.help("Remove Rule")
+                Button(action: remove) { Image(systemName: "minus") }.help(T("Remove Rule"))
             }
             HStack {
-                Text("Process Name:").frame(width: 170, alignment: .leading)
+                Text(T("Process Name:")).frame(width: 170, alignment: .leading)
                 TextField("Euro Truck Simulator 2", text: $rule.name).textFieldStyle(.roundedBorder)
-                Button { choosing = true } label: { Image(systemName: "list.bullet") }.help("Choose from the apps on this Mac")
+                Button { choosing = true } label: { Image(systemName: "list.bullet") }.help(T("Choose from the apps on this Mac"))
                     .popover(isPresented: $choosing, arrowEdge: .trailing) { AppPicker { n in rule.name = n; choosing = false } }
             }
             HStack {
-                Toggle("Arguments Contain:", isOn: $rule.filterArguments).toggleStyle(.checkbox).lineLimit(1).frame(width: 170, alignment: .leading)
+                Toggle(T("Arguments Contain:"), isOn: $rule.filterArguments).toggleStyle(.checkbox).lineLimit(1).frame(width: 170, alignment: .leading)
                 TextField("", text: $rule.arguments).textFieldStyle(.roundedBorder).disabled(!rule.filterArguments)
             }
         }
@@ -827,13 +837,13 @@ struct ProfileSettings: View {
     init(profile: AppProfile) { self.profile = profile }
 
     private var standard: Int { 100 - m.tuneSaved.pptCut }
-    private static let modes: [(name: String, percent: Int?, note: String)] = [
-        ("As Default", nil, "The power limit of the Default profile."),
-        ("Eco", 70, "The coolest and quietest: a few FPS less in heavy games."),
-        ("Medium", 85, "Cooler, hardly any FPS less."),
-        ("Stock", 100, "The card's own power limit."),
-        ("Turbo", 110, "The most the card allows: more FPS where the power limit holds it back, hotter and louder."),
-    ]
+    private static var modes: [(name: String, percent: Int?, note: String)] { [      // read again for every use: the language can change
+        (T("As Default"), nil, T("The power limit of the Default profile.")),
+        (T("Eco"), 70, T("The coolest and quietest: a few FPS less in heavy games.")),
+        (T("Medium"), 85, T("Cooler, hardly any FPS less.")),
+        (T("Stock"), 100, T("The card's own power limit.")),
+        (T("Turbo"), 110, T("The most the card allows: more FPS where the power limit holds it back, hotter and louder.")),
+    ] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -843,103 +853,103 @@ struct ProfileSettings: View {
             clocks
             buttons
         }
-        .confirmationDialog("Save a power limit above 100 %?", isPresented: $confirmAbove) {
-            Button("Save it", role: .destructive) { p.save() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("The card gets hotter and louder in that profile. It stays inside the card's own limits.") }
+        .confirmationDialog(T("Save a power limit above 100 %?"), isPresented: $confirmAbove) {
+            Button(T("Save it"), role: .destructive) { p.save() }
+            Button(T("Cancel"), role: .cancel) {}
+        } message: { Text(T("The card gets hotter and louder in that profile. It stays inside the card's own limits.")) }
     }
 
     // ---- which apps start it ----
     @ViewBuilder private var apps: some View {
-        title("Apps")
-        if profile.rules.isEmpty { Text("No app yet: add the games that start this profile.").foregroundStyle(.orange) }
+        title(T("Apps"))
+        if profile.rules.isEmpty { Text(T("No app yet: add the games that start this profile.")).foregroundStyle(.orange) }
         ForEach(profile.rules) { r in
             HStack(spacing: 10) {
-                Button { p.removeRule(profile.id, r.id) } label: { Image(systemName: "minus") }.help("Remove this app")
-                Text(r.name.isEmpty ? "(no name)" : r.name)
-                Text(r.kind == .front ? "while it is in front" : "while it runs").font(.caption).foregroundStyle(.secondary)
+                Button { p.removeRule(profile.id, r.id) } label: { Image(systemName: "minus") }.help(T("Remove this app"))
+                Text(r.name.isEmpty ? T("(no name)") : r.name)
+                Text(r.kind == .front ? T("while it is in front") : T("while it runs")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
             }
         }
         HStack(spacing: 10) {
-            Button { choosing = true } label: { Label("Add an app", systemImage: "plus") }
+            Button { choosing = true } label: { Label(T("Add an app"), systemImage: "plus") }
                 .popover(isPresented: $choosing, arrowEdge: .bottom) { AppPicker { n in choosing = false; p.addApp(profile.id, n) } }
-            Button("Browse…") { if let n = AppPicker.choose() { p.addApp(profile.id, n) } }
-            Button("Edit Rules…") { p.dialog = .rules(profile.id) }
-            if !p.autoSwitch { Text("Switch automatically is off (Profile menu): apps do not start profiles.").font(.caption).foregroundStyle(.orange) }
+            Button(T("Browse…")) { if let n = AppPicker.choose() { p.addApp(profile.id, n) } }
+            Button(T("Edit Rules…")) { p.dialog = .rules(profile.id) }
+            if !p.autoSwitch { Text(T("Switch automatically is off (Profile menu): apps do not start profiles.")).font(.caption).foregroundStyle(.orange) }
         }
     }
 
     // ---- the same page as Default's ----
     @ViewBuilder private var power: some View {
         let watts = m.tune.watts, percent = profile.percent ?? standard
-        title("Power usage limit")
+        title(T("Power usage limit"))
         HStack(spacing: 12) {
             Text(watts > 0 ? "\(watts * percent / 100)/\(watts * 110 / 100) W" : "\(percent) %").monospacedDigit().frame(width: 110, alignment: .leading)
             Slider(value: Binding(get: { Double(percent) }, set: { put($0) { x, v in x.percent = v } }), in: 70...110)
             NumberBox(value: Binding(get: { percent }, set: { v in p.change(profile.id) { $0.percent = v } }), range: AppProfile.percents, step: 1)
             Text("%").foregroundStyle(.secondary)
-            Button("Default") { p.change(profile.id) { $0.percent = nil } }.disabled(profile.percent == nil)
+            Button(T("Default")) { p.change(profile.id) { $0.percent = nil } }.disabled(profile.percent == nil)
         }
     }
     @ViewBuilder private var performance: some View {
         let mode = Self.modes.firstIndex { $0.percent == profile.percent } ?? -1
-        title("Performance")
+        title(T("Performance"))
         HStack {
-            Text("Mode:").frame(width: 110, alignment: .leading)
-            Picker("Mode", selection: Binding(get: { mode }, set: { i in if Self.modes.indices.contains(i) { p.change(profile.id) { $0.percent = Self.modes[i].percent } } })) {
+            Text(T("Mode:")).frame(width: 110, alignment: .leading)
+            Picker(T("Mode"), selection: Binding(get: { mode }, set: { i in if Self.modes.indices.contains(i) { p.change(profile.id) { $0.percent = Self.modes[i].percent } } })) {
                 ForEach(Self.modes.indices, id: \.self) { Text(Self.modes[$0].name).tag($0) }
             }.pickerStyle(.segmented).labelsHidden()
         }
-        Text(mode >= 0 ? Self.modes[mode].note : "Your own values: \(words(profile)).").font(.callout).foregroundStyle(.secondary)
+        Text(mode >= 0 ? Self.modes[mode].note : T("Your own values: {0}.", words(profile))).font(.callout).foregroundStyle(.secondary)
         HStack {
-            Text("Busy boost:").frame(width: 110, alignment: .leading)
-            Picker("Busy boost", selection: Binding(get: { profile.boost }, set: { v in p.change(profile.id) { $0.boost = v } })) {
-                Text("As Default").tag(Int?.none)
+            Text(T("Busy boost:")).frame(width: 110, alignment: .leading)
+            Picker(T("Busy boost"), selection: Binding(get: { profile.boost }, set: { v in p.change(profile.id) { $0.boost = v } })) {
+                Text(T("As Default")).tag(Int?.none)
                 ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag(Int?.some($0.rawValue)) }
             }.pickerStyle(.segmented).labelsHidden()
         }
     }
     @ViewBuilder private var clocks: some View {
         let t = m.tune
-        title("Clockspeed and Voltage")
-        Text("The GPU clock changes at once with the profile. VRAM clock and voltage are Default's in every profile: the card takes them only while it starts.")
+        title(T("Clockspeed and Voltage"))
+        Text(T("The GPU clock changes at once with the profile. VRAM clock and voltage are Default's in every profile: the card takes them only while it starts."))
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 12) {
-            Text("Maximum GPU Clock (MHz)").frame(width: 230, alignment: .leading)
+            Text(T("Maximum GPU Clock (MHz)")).frame(width: 230, alignment: .leading)
             Slider(value: Binding(get: { Double(profile.maxMHz ?? 3500) }, set: { put($0) { x, v in x.maxMHz = v } }), in: 1000...3500)
             NumberBox(value: Binding(get: { profile.maxMHz ?? 3500 }, set: { v in p.change(profile.id) { $0.maxMHz = v } }), range: AppProfile.clocks, step: 1)
-            Button("No limit") { p.change(profile.id) { $0.maxMHz = nil } }.disabled(profile.maxMHz == nil)
+            Button(T("No limit")) { p.change(profile.id) { $0.maxMHz = nil } }.disabled(profile.maxMHz == nil)
         }
-        if t.memStock > 0 { locked("Maximum VRAM Clock (MHz)", 2 * (t.memStock + t.inForce.memUp), 2 * t.memStock, 2 * (t.memStock + max(t.memRoom, 1))) }
-        locked("GPU voltage offset (mV)", -t.inForce.uvMv, -max(t.maxUv, 1), 0)
+        if t.memStock > 0 { locked(T("Maximum VRAM Clock (MHz)"), 2 * (t.memStock + t.inForce.memUp), 2 * t.memStock, 2 * (t.memStock + max(t.memRoom, 1))) }
+        locked(T("GPU voltage offset (mV)"), -t.inForce.uvMv, -max(t.maxUv, 1), 0)
     }
     private func locked(_ name: String, _ value: Int, _ from: Int, _ to: Int) -> some View {
         HStack(spacing: 12) {
             Text(name).frame(width: 230, alignment: .leading)
             Slider(value: .constant(Double(min(max(value, from), to))), in: Double(from)...Double(to)).disabled(true)
             Text("\(value)").monospacedDigit().frame(width: 60, alignment: .trailing)
-            Label("Default", systemImage: "lock").font(.caption)
+            Label(T("Default"), systemImage: "lock").font(.caption)
         }.foregroundStyle(.secondary)
     }
     private var buttons: some View {
         let old = p.saved.first { $0.id == profile.id }
         return HStack {
-            Button("Reset", role: .destructive) { p.change(profile.id) { $0.percent = nil; $0.maxMHz = nil; $0.boost = nil } }.tint(.red)
+            Button(T("Reset"), role: .destructive) { p.change(profile.id) { $0.percent = nil; $0.maxMHz = nil; $0.boost = nil } }.tint(.red)
                 .disabled(profile.percent == nil && profile.maxMHz == nil && profile.boost == nil)
-            Text((p.running?.id == profile.id ? "In force now" : "Not in force now") + " · saved: " + (old.map { words($0) } ?? "not yet")).font(.caption).foregroundStyle(.secondary)
+            Text(T("{0} · saved: {1}", p.running?.id == profile.id ? T("In force now") : T("Not in force now"), old.map { words($0) } ?? T("not yet"))).font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Button("Revert") { p.revert() }.disabled(p.edited == p.saved)
-            Button("Save") { if (profile.percent ?? 0) > 100 { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent).disabled(!p.dirty)
+            Button(T("Revert")) { p.revert() }.disabled(p.edited == p.saved)
+            Button(T("Save")) { if (profile.percent ?? 0) > 100 { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent).disabled(!p.dirty)
         }
     }
 
     private func words(_ x: AppProfile) -> String {
         var out: [String] = []
-        if let v = x.percent { out.append("power \(v) %") }
-        if let v = x.maxMHz { out.append("GPU clock up to \(v) MHz") }
-        if let b = x.boost.flatMap({ BoostMode(rawValue: $0) }) { out.append("busy boost \(b.name.lowercased())") }
-        return out.isEmpty ? "as Default" : out.joined(separator: ", ")
+        if let v = x.percent { out.append(T("power {0} %", v)) }
+        if let v = x.maxMHz { out.append(T("GPU clock up to {0} MHz", v)) }
+        if let b = x.boost.flatMap({ BoostMode(rawValue: $0) }) { out.append(T("busy boost {0}", b.name.lowercased())) }
+        return out.isEmpty ? T("as Default") : out.joined(separator: ", ")
     }
     private func put(_ v: Double, _ edit: (inout AppProfile, Int) -> Void) {
         p.change(profile.id) { x in edit(&x, Int(v.rounded())) }

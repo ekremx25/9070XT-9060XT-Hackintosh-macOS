@@ -121,7 +121,10 @@ enum Driver {
         var err: NSDictionary?
         guard let s = NSAppleScript(source: source) else { return "Could not create the AppleScript" }
         _ = s.executeAndReturnError(&err)
-        if let err { return (err[NSAppleScript.errorMessage] as? String) ?? "\(err)" }
+        if let err {
+            if (err[NSAppleScript.errorNumber] as? Int) == -128 { return "-128" }      // cancelled: the message itself is in the language of macOS
+            return (err[NSAppleScript.errorMessage] as? String) ?? "\(err)"
+        }
         return nil
     }
 
@@ -215,7 +218,7 @@ struct LiveAnswer: Equatable {
 enum BoostMode: Int, CaseIterable, Identifiable {
     case off = 0, smart = 3, always = 2
     var id: Int { rawValue }
-    var name: String { self == .off ? "Off" : self == .smart ? "Smart" : "Always" }
+    var name: String { self == .off ? T("Off") : self == .smart ? T("Smart") : T("Always") }
 }
 
 // ---- the OC settings (kernel n48_tune_pure.h). The kernel checks everything again against the card's own limits. ----
@@ -234,11 +237,11 @@ struct Tune: Equatable {
     }
     static func signed(_ v: Int) -> String { v < 0 ? "−\(-v)" : v > 0 ? "+\(v)" : "0" }
     var text: String {
-        if isStock { return "stock" }
+        if isStock { return T("stock") }
         var parts: [String] = []
         if uvMv != 0 { parts.append("−\(uvMv) mV") }
-        if pptCut != 0 { parts.append("power \(Tune.signed(-pptCut)) %") }
-        if clkCut != 0 { parts.append("clock \(Tune.signed(-clkCut)) MHz") }
+        if pptCut != 0 { parts.append(T("power {0} %", Tune.signed(-pptCut))) }
+        if clkCut != 0 { parts.append(T("clock {0} MHz", Tune.signed(-clkCut))) }
         if memUp != 0 { parts.append("VRAM +\(2 * memUp) MHz") }
         return parts.joined(separator: ", ")
     }
@@ -252,13 +255,13 @@ struct Tune: Equatable {
               (0...999).contains(a), (-999...999).contains(b), (-999...999).contains(c), (0...999).contains(d) else { return nil }
         uvMv = a; pptCut = b; clkCut = c; memUp = d
     }
-    static let presets: [(name: String, tune: Tune, note: String)] = [
-        ("Stock", Tune(), "The card's own voltage, power limit and clocks."),
-        ("Eco", Tune(uvMv: 50, pptCut: 15), "−50 mV, power −15 %. Clearly less power and noise, a few FPS less in heavy games."),
-        ("Medium", Tune(uvMv: 50, pptCut: 5), "−50 mV, power −5 %. Cooler; test it with your heaviest game for an hour."),
-        ("Mild", Tune(uvMv: 30), "−30 mV. Start here: most cards should run it."),
-        ("Turbo", Tune(uvMv: 30, pptCut: -10, clkCut: -100), "−30 mV, power +10 %, clock +100 MHz. More FPS where the power limit holds the card back; hotter and louder."),
-    ]
+    static var presets: [(name: String, tune: Tune, note: String)] { [      // read again for every use: the language can change
+        (T("Stock"), Tune(), T("The card's own voltage, power limit and clocks.")),
+        (T("Eco"), Tune(uvMv: 50, pptCut: 15), T("−50 mV, power −15 %. Clearly less power and noise, a few FPS less in heavy games.")),
+        (T("Medium"), Tune(uvMv: 50, pptCut: 5), T("−50 mV, power −5 %. Cooler; test it with your heaviest game for an hour.")),
+        (T("Mild"), Tune(uvMv: 30), T("−30 mV. Start here: most cards should run it.")),
+        (T("Turbo"), Tune(uvMv: 30, pptCut: -10, clkCut: -100), T("−30 mV, power +10 %, clock +100 MHz. More FPS where the power limit holds the card back; hotter and louder.")),
+    ] }
 }
 
 // "Navi48,Tune" (0.1.201): "voltage -50 mV, power +10 %, clock +100 MHz, memory +40 MHz; IN FORCE; limits found (voltage -120..0 mV, power -30..10 %,
@@ -381,15 +384,15 @@ struct FanCurve: Equatable {
 
     /// The same checks the kernel makes before it uploads a curve (it checks again at boot against the board's own limits).
     func problem(_ l: Limits) -> String? {
-        guard points.count == Self.pointCount else { return "The curve must have exactly 5 points." }
+        guard points.count == Self.pointCount else { return T("The curve must have exactly 5 points.") }
         for (i, p) in points.enumerated() {
-            if p.temp < l.tempMin || p.temp > l.tempMax { return "Point \(i + 1): temperature must be between \(l.tempMin) and \(l.tempMax) °C." }
-            if p.pwm < l.pwmMin || p.pwm > l.pwmMax { return "Point \(i + 1): fan must be between \(l.pwmMin) and \(l.pwmMax) %." }
-            if i > 0 && p.temp <= points[i - 1].temp { return "Point \(i + 1): temperature must be higher than the previous point." }
-            if i > 0 && p.pwm < points[i - 1].pwm { return "Point \(i + 1): fan cannot be lower than the previous point." }
+            if p.temp < l.tempMin || p.temp > l.tempMax { return T("Point {0}: temperature must be between {1} and {2} °C.", i + 1, l.tempMin, l.tempMax) }
+            if p.pwm < l.pwmMin || p.pwm > l.pwmMax { return T("Point {0}: fan must be between {1} and {2} %.", i + 1, l.pwmMin, l.pwmMax) }
+            if i > 0 && p.temp <= points[i - 1].temp { return T("Point {0}: temperature must be higher than the previous point.", i + 1) }
+            if i > 0 && p.pwm < points[i - 1].pwm { return T("Point {0}: fan cannot be lower than the previous point.", i + 1) }
         }
-        if points[4].pwm < 50 { return "The last point must be at least 50 % (driver safety rule)." }
-        if points[4].temp > 95 { return "The last point can be at most 95 °C (driver safety rule)." }
+        if points[4].pwm < 50 { return T("The last point must be at least 50 % (driver safety rule).") }
+        if points[4].temp > 95 { return T("The last point can be at most 95 °C (driver safety rule).") }
         return nil
     }
 
@@ -405,9 +408,9 @@ struct FanCurve: Equatable {
         return Double(l.pwm)
     }
 
-    static let presets: [(name: String, curve: FanCurve, note: String)] = [
-        ("Quiet", FanCurve("56:30,66:37,76:46,82:54,86:60")!, "Old quiet curve: fan at most 60 % (~2400 rpm). Can go above 90 °C in games."),
-        ("Balanced", FanCurve("56:30,66:37,76:46,84:62,90:85")!, "Quiet on the desktop, the fan speeds up above 84 °C. Recommended."),
-        ("Cool", FanCurve("40:35,55:50,65:65,75:80,85:100")!, "The card stays cool, more fan noise."),
-    ]
+    static var presets: [(name: String, curve: FanCurve, note: String)] { [
+        (T("Quiet"), FanCurve("56:30,66:37,76:46,82:54,86:60")!, T("Old quiet curve: fan at most 60 % (~2400 rpm). Can go above 90 °C in games.")),
+        (T("Balanced"), FanCurve("56:30,66:37,76:46,84:62,90:85")!, T("Quiet on the desktop, the fan speeds up above 84 °C. Recommended.")),
+        (T("Cool"), FanCurve("40:35,55:50,65:65,75:80,85:100")!, T("The card stays cool, more fan noise.")),
+    ] }
 }

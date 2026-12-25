@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 APP="build/RDNA4 Control.app"
 rm -rf build; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -parse-as-library -swift-version 5 -target x86_64-apple-macos14.0 -framework IOKit -framework SwiftUI -framework Charts -framework CoreMedia -framework VideoToolbox \
-  -o "$APP/Contents/MacOS/RDNA4Control" Driver.swift Model.swift Views.swift Profiles.swift MenuPanel.swift
+  -o "$APP/Contents/MacOS/RDNA4Control" Driver.swift Model.swift Views.swift Profiles.swift MenuPanel.swift Strings.swift
 cp Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 echo "built $APP"

@@ -68,6 +68,7 @@ lint:
 	python3 tools/dev/list-boot-switches.py --check || fail=1; \
 	python3 tools/dev/check-source-size.py --check || fail=1; \
 	python3 tools/dev/check-metal-state.py || fail=1; \
+	python3 tools/rdna4-control/check-strings.py || fail=1; \
 	python3 tools/release/check-versions.py || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 

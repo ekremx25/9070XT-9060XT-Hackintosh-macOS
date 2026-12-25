@@ -15,7 +15,7 @@ struct MenuPanel: View {
             HStack {
                 Text("RDNA4 Control").font(.headline)
                 Spacer()
-                Text(p.running?.name ?? "Default").font(.callout).foregroundStyle(p.running == nil ? Color.secondary : Color.green)
+                Text(p.running?.name ?? T("Default")).font(.callout).foregroundStyle(p.running == nil ? Color.secondary : Color.green)
             }
             readings
             history
@@ -30,13 +30,17 @@ struct MenuPanel: View {
             if let t = m.message { Text(t).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let t = p.message { Text(t).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             Divider()
-            Toggle("Open at login", isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.switch).controlSize(.mini)
             HStack {
-                Button { if !AppDelegate.raiseWindow() { openWindow(id: "main") } } label: { Label("Open window", systemImage: "macwindow").frame(maxWidth: .infinity) }
-                Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power").frame(maxWidth: .infinity) }
+                Toggle(T("Open at login"), isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.switch).controlSize(.mini)
+                Spacer()
+                LanguagePicker()
+            }
+            HStack {
+                Button { if !AppDelegate.raiseWindow() { openWindow(id: "main") } } label: { Label(T("Open window"), systemImage: "macwindow").frame(maxWidth: .infinity) }
+                Button { NSApp.terminate(nil) } label: { Label(T("Quit"), systemImage: "power").frame(maxWidth: .infinity) }
             }
         }
-        .padding(14).frame(width: 340)
+        .padding(14).frame(width: 340).id(m.language)
         .onAppear { m.statsWanted.insert("panel") }
         .onDisappear { m.statsWanted.remove("panel"); askRestart = false }
     }
@@ -45,12 +49,12 @@ struct MenuPanel: View {
     private var readings: some View {
         let s = m.stats
         return LazyVGrid(columns: three, spacing: 8) {
-            tile("Hot spot", m.hotspot.map { "\($0) °C" }, "thermometer.medium", tempColor(m.hotspot))
-            tile("Fan", m.fan.map { "\($0) rpm" }, "fanblades", .blue)
-            tile("Power", s?.watts.map { "\($0) W" }, "bolt", .yellow)
-            tile("GPU", s?.usage.map { "\($0) %" }, "gauge.with.dots.needle.50percent", .orange)
-            tile("Clock", s?.coreMHz.map { "\($0) MHz" }, "waveform.path.ecg", .teal)
-            tile("VRAM", s?.vramUsed.map { String(format: "%.1f GB", $0 / 1073741824) }, "memorychip", .purple)
+            tile(T("Hot spot"), m.hotspot.map { "\($0) °C" }, "thermometer.medium", tempColor(m.hotspot))
+            tile(T("Fan"), m.fan.map { "\($0) rpm" }, "fanblades", .blue)
+            tile(T("Power"), s?.watts.map { "\($0) W" }, "bolt", .yellow)
+            tile(T("GPU"), s?.usage.map { "\($0) %" }, "gauge.with.dots.needle.50percent", .orange)
+            tile(T("Clock"), s?.coreMHz.map { "\($0) MHz" }, "waveform.path.ecg", .teal)
+            tile(T("VRAM"), s?.vramUsed.map { String(format: "%.1f GB", $0 / 1073741824) }, "memorychip", .purple)
         }
     }
     private func tile(_ name: String, _ value: String?, _ icon: String, _ tint: Color) -> some View {
@@ -74,16 +78,16 @@ struct MenuPanel: View {
     // ---- modes ----
     private var profiles: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Profile").font(.caption).foregroundStyle(.secondary)
+            Text(T("Profile")).font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: three, spacing: 8) {
-                mode("Automatic", "by app", "wand.and.stars", on: p.autoSwitch) { p.chooseAutomatic() }
-                mode("Default", watts(100 - m.tuneSaved.pptCut), "dial.medium", on: !p.autoSwitch && p.chosen == nil) { p.choose(nil) }
+                mode(T("Automatic"), T("by app"), "wand.and.stars", on: p.autoSwitch) { p.chooseAutomatic() }
+                mode(T("Default"), watts(100 - m.tuneSaved.pptCut), "dial.medium", on: !p.autoSwitch && p.chosen == nil) { p.choose(nil) }
                 ForEach(p.saved) { x in
                     mode(x.name, watts(x.percent ?? (100 - m.tuneSaved.pptCut)), icon(x), on: !p.autoSwitch && p.chosen == x.id) { p.choose(x.id) }
                 }
             }
             if !p.missingModes.isEmpty {
-                Button("Add ready-made modes: " + p.missingModes.map { $0.name }.joined(separator: ", ")) { p.addModes() }.controlSize(.small)
+                Button(T("Add ready-made modes: {0}", p.missingModes.map { $0.name }.joined(separator: ", "))) { p.addModes() }.controlSize(.small)
             }
         }
     }
@@ -109,16 +113,16 @@ struct MenuPanel: View {
     private var fan: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Fan").font(.caption).foregroundStyle(.secondary)
+                Text(T("Fan")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text("changes after a restart").font(.caption2).foregroundStyle(.secondary)
+                Text(T("changes after a restart")).font(.caption2).foregroundStyle(.secondary)
             }
             Picker("", selection: Binding(get: { fanMode }, set: { i in chooseFan(i) })) {
-                Text("Default").tag(0)
+                Text(T("Default")).tag(0)
                 ForEach(FanCurve.presets.indices, id: \.self) { i in Text(FanCurve.presets[i].name).tag(i + 1) }
-                if fanMode < 0 { Text("Own").tag(-1) }
+                if fanMode < 0 { Text(T("Own")).tag(-1) }
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
-            Toggle("Zero RPM (the fans stop while the card is cool)", isOn: Binding(get: { m.zeroSaved ?? m.zeroInForce ?? false }, set: { m.saveZero(fansMayStop: $0) }))
+            Toggle(T("Zero RPM (the fans stop while the card is cool)"), isOn: Binding(get: { m.zeroSaved ?? m.zeroInForce ?? false }, set: { m.saveZero(fansMayStop: $0) }))
                 .toggleStyle(.switch).controlSize(.mini).disabled(m.busy)
         }
     }
@@ -133,26 +137,26 @@ struct MenuPanel: View {
     }
     private var restart: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            Text(T("Waiting for a restart: {0}", m.pendingChanges.joined(separator: ", "))).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             if askRestart {
                 HStack {
-                    Text("Save your open documents first.").font(.caption)
+                    Text(T("Save your open documents first.")).font(.caption)
                     Spacer()
-                    Button("Cancel") { askRestart = false }.controlSize(.small)
-                    Button("Restart now") { askRestart = false; Driver.restart() }.controlSize(.small).tint(.red)
+                    Button(T("Cancel")) { askRestart = false }.controlSize(.small)
+                    Button(T("Restart now")) { askRestart = false; Driver.restart() }.controlSize(.small).tint(.red)
                 }
-            } else { Button("Restart…") { askRestart = true }.controlSize(.small) }
+            } else { Button(T("Restart…")) { askRestart = true }.controlSize(.small) }
         }
     }
     private var boost: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Busy boost").font(.caption).foregroundStyle(.secondary)
+                Text(T("Busy boost")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text("now: \(m.boostInForce.name.lowercased())").font(.caption).foregroundStyle(.secondary)
+                Text(T("now: {0}", m.boostInForce.name.lowercased())).font(.caption).foregroundStyle(.secondary)
             }
             Picker("", selection: Binding(get: { p.quickBoost }, set: { p.setQuickBoost($0) })) {
-                Text("Auto").tag(Int?.none)
+                Text(T("Auto")).tag(Int?.none)
                 ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag(Int?.some($0.rawValue)) }
             }.pickerStyle(.segmented).labelsHidden()
         }
