@@ -149,7 +149,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-interrupts` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults, services/navi48 |
 | `navi48-kcq` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-live-metrics` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/service_boot_capture.inc` | installer/defaults |
-| `navi48-livetune` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupLive.inc` |  |
+| `navi48-livetune` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupLive.inc` | tools/rdna4-control |
 | `navi48-m6` | boot-arg | 1 | `accel/navi48accel/src/Navi48Accel.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` (+1) | installer/defaults, mesa/new-files, metal/navi48metal, services/navi48 |
 | `navi48-m6arrive` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-m6flip` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/native_disp.cpp` | installer/defaults, mesa/new-files, metal/navi48metal, services/navi48 |

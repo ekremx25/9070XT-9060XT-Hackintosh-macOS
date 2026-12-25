@@ -108,12 +108,12 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   continues in (wired memory) follows the RAM: 3/16 of it for one application and 5/16 for all, at most the 6 and 10 GiB
   that were fixed before (`navi48-sysscale=0` brings those back). Still open: within those limits a program can make the
   Mac slow by wiring memory, as any program can by using memory.
-- **Settings changed while the system runs** (kernel 0.1.199 to 0.1.203, not released yet). A program of the user at the Mac may set the
+- **Settings changed while the system runs** (kernel 0.1.199 to 0.1.204, not released yet). A program of the user at the Mac may set the
   driver's property `Navi48,Apply`. It can only name what an administrator saved in NVRAM: one of at most eight power
   profiles, the saved busy boost, or "read the card". No value goes with it, the driver checks the saved ones against its own
   limits, never asks the power firmware for more than the card's own limit, and does not repeat a message that got no
-  answer. Still open: a program that names two saved profiles in turn makes the driver switch as fast as it asks; that costs
-  smoothness and log lines, not safety.
+  answer. From kernel 0.1.204 on a program that names saved profiles in turn gets three changes a second at once and then one a
+  second.
 - **Uninstall restores `config.plist` whole** from the copy made at install time. From 0.1.7 on it keeps the
   file you had at that moment beside it (`config.plist.rdna4-before-uninstall-<date>`), so OpenCore changes you made after
   the install are not lost.

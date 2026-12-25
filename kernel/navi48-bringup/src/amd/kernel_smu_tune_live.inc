@@ -4,6 +4,16 @@
 // Values are never taken from a caller: they come from NVRAM, which only an administrator can write.
 #include "n48_tune_live_pure.h"
 static n48tunelive::Report gTuneLive;
+static void smu_app_profile_forget();      // kernel_smu_app_profile.inc
+// 0.1.204: the floors of this start, as they were sent and taken: UCLK (what holds the displays), FCLK, GFX; on Navi 44 its own pair.
+static void smu_tune_live_floors(const DeviceContext &dev, n48tunelive::Want &w) {
+    auto add = [&](uint32_t msg, uint32_t clk, uint32_t mhz) { if (mhz && mhz < 0xffffu && w.floorCount < n48tunelive::MaxFloors) w.floors[w.floorCount++] = {msg, clk << 16 | mhz}; };
+    n48dpmem::BootFloor u{};
+    const bool held = smu_boot_uclk_receipt(dev, &u);
+    add(PPSMC::SetHardMinByFreq, 2u, held ? u.mhz : g704MemFloorMHz[0]);
+    if (g704MemFloorMHz[1]) add(PPSMC::SetHardMinByFreq, 3u, g704MemFloorMHz[1]); else add(PPSMC::SetSoftMinByFreq, 3u, g704FclkMinAcked);
+    add(PPSMC::SetSoftMinByFreq, 0u, g704GfxMinAcked);
+}
 struct SmuTuneLiveIO {
     const DeviceContext &dev; const n48captureboot::ReadTicket &ticket;
     DpThermalCapture *dp;                    // the DisplayPort owner's guard, or nullptr = the shared path (idle or video DAL owner, taken by the caller)
@@ -66,6 +76,10 @@ struct SmuTuneLiveIO {
         n48tunelive::Reply r; send(msg, param, r); o.sent = r.sent; o.response = r.response; o.value = r.value;
     }
     void settle(n48prof::Reply &o) { n48tunelive::Reply r; settle(r); o.sent = r.sent; o.response = r.response; o.value = r.value; }
+    void floor(const n48tunelive::Floor &f, n48tunelive::Reply &o) {
+        o = {};
+        if ((f.msg == PPSMC::SetHardMinByFreq || f.msg == PPSMC::SetSoftMinByFreq) && answered()) send(f.msg, f.param, o);
+    }
     void settle(n48tunelive::Reply &o) { send(PPSMC::GetSmuVersion, 0, o); }      // after a "no": a harmless query, its OK replaces the "no" in the answer register
     bool copy(uint8_t *dst, uint32_t bytes) {
         if (bytes != n48tunelive::WindowBytes || !owns()) return false;
@@ -162,10 +176,12 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
     // looked at before the marker is written, so that waiting for a long video does not write NVRAM: under the DisplayPort owner a powered video engine excludes this path
     if (!last && (smu_dp_policy_owned() ? smu_query_probe_owned() : vcnrtOtherSmuOwner())) { snprintf(text, cap, "waiting: the video engine is in use"); return true; }
     if (tuned && navi48_tune_marked() != '1' && !navi48_tune_mark('1')) { snprintf(text, cap, "refused: %s", whyName(Why::Marker)); return false; }      // no marker, no tuning
+    smu_tune_live_floors(dev, w);
     Report r;
     if (smu_dp_policy_owned()) n48dcn::tuneLive(ticket, w, r); else n48vcnrt::tuneLive(dev, ticket, w, r);
     if (r.outcome == Outcome::Busy && !last) { snprintf(text, cap, "waiting: %s", whyName(r.why)); return true; }
     gTuneLive = r;
+    if (r.uploads) smu_app_profile_forget();      // the caller asks for the profile again: its power limit and highest clock may be the firmware's own now
     if (const char m = markAfter(r, w.tune, tuned, before)) if (navi48_tune_marked() != m) (void)navi48_tune_mark(m);
     const bool ok = r.outcome == Outcome::Applied || r.outcome == Outcome::Same;
     if (ok) {      // from here on this is what a wake from sleep sends again
@@ -179,9 +195,10 @@ bool smu_tune_live_attempt(DeviceContext &dev, const n48captureboot::ReadTicket 
     snprintf(text, cap, "%s: %s%s%s%s", ok ? "applied" : r.outcome == Outcome::Busy ? "not now" : r.outcome == Outcome::Rejected ? "rejected" : r.outcome == Outcome::Refused ? "refused" : "failed",
              w.tune ? "undervolt" : "", w.tune && w.fan ? " and " : "", w.fan ? "fan curve" : "", ok ? r.outcome == Outcome::Same ? " (already in force)" : " (read back)" : "");
     if (!ok) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, ": %s%s", whyName(r.why), r.restored ? "; the settings of before are in force again" : ""); }
+    if (ok && r.uploads && r.floorsHeld < w.floorCount) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, "; clock floors: %u of %u confirmed", r.floorsHeld, w.floorCount); }
     if (ok && memoryLater) { const size_t used = strlen(text); if (used + 3 < cap) snprintf(text + used, cap - used, "; the memory clock changes at the next start"); }
     char words[96]; smu_tune_words(w.tune ? w.request : gTuneRequest, words, sizeof words);
-    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x, %u other byte(s) moved; asked: %s", text, r.mask, r.messages, r.uploads, r.response, r.moved, words);
+    SMU_LOG("tune live: %s; mask %#x, %u message(s), %u upload(s), last answer %#x, %u other byte(s) moved; clock floors again: %u taken, %u refused, %u not sent; asked: %s", text, r.mask, r.messages, r.uploads, r.response, r.moved, r.floorsHeld, r.floorsNo, r.floorsLost, words);
     if ((r.outcome == Outcome::Unconfirmed || r.moved) && r.after[n48fan::OdMaxOp])      // which bytes the firmware shows differently
         for (uint32_t i = 4, n = 0; i < n48fan::OdBytes && n < 12; ++i)
             if (!n48fan::dynamicField(i) && r.after[i] != r.payload[i]) { ++n; SMU_LOG("tune live: byte %u: was %#x, sent %#x, reads %#x", i, r.before[i], r.payload[i], r.after[i]); }

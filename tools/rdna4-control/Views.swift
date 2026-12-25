@@ -234,7 +234,7 @@ struct FanView: View {
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             else { Label(T("The curve meets the driver's rules."), systemImage: "checkmark.circle").foregroundStyle(.green) }
             Spacer()
-            Button(m.liveTune ? T("Apply") : T("Save curve")) { m.saveCurve(); editing = nil }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
+            Button(m.liveFan ? T("Apply") : T("Save curve")) { m.saveCurve(); editing = nil }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
         }
     }
 }

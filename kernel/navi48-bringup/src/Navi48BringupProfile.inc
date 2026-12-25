@@ -109,6 +109,6 @@ IOReturn Navi48Bringup::profileAsk(const char *name) {
 	if (!profCall) return kIOReturnNotReady;
 	__atomic_store_n(&profUntil, navi48_uptime_s() + n48prof::kHoldS, __ATOMIC_RELEASE);
 	const uint32_t before = __atomic_exchange_n(&profWant, uint32_t(slot), __ATOMIC_ACQ_REL);
-	if (before != uint32_t(slot)) { profFailed = false; profileQueue(1); }
+	if (before != uint32_t(slot)) { profFailed = false; profileQueue(profPace.next(navi48_uptime_s())); }
 	return kIOReturnSuccess;
 }

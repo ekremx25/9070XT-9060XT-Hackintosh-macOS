@@ -279,6 +279,7 @@ VRAM|VRAM|VRAM|显存
 Automatic|Otomatik|自動|自动
 by app|uygulamaya göre|アプリ別|按应用
 Add ready-made modes: {0}|Hazır modları ekle: {0}|既成のモードを追加: {0}|添加预设模式：{0}
+changes at once|hemen değişir|すぐに変わります|立即生效
 changes after a restart|yeniden başlatınca değişir|再起動後に変わります|重启后生效
 Own|Özel|カスタム|自定义
 Zero RPM (the fans stop while the card is cool)|Zero RPM (kart serinken fanlar durur)|Zero RPM（冷えている間はファン停止）|Zero RPM（低温时风扇停转）

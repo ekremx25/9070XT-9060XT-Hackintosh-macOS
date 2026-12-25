@@ -6,6 +6,8 @@ static void smu_app_profile_life(const DeviceContext &dev) {
     const uint64_t g = __atomic_load_n(&dev.smuMetrics.generation, __ATOMIC_ACQUIRE);
     if (g != gAppProfile.generation) { gAppProfile = {}; gAppProfile.generation = g; gPowerBaseInForce = false; }      // started again: nothing of ours is in it
 }
+// 0.1.204: an OverDrive import went out: the limits are read and sent again with the next attempt (~0 is no clock this driver sends).
+static void smu_app_profile_forget() { if (gAppProfile.any) gAppProfile.mhz = ~0u; }
 bool smu_app_profile_current(const DeviceContext &dev) { return gAppProfile.any && gAppProfile.generation == __atomic_load_n(&dev.smuMetrics.generation, __ATOMIC_ACQUIRE); }
 bool smu_app_profile_needed(const n48prof::Table &t, uint32_t slot) {
     return slot ? slot <= t.count : gAppProfile.any || (gPowerByMessage && gPowerBaseCut);

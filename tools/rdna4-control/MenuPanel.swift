@@ -126,13 +126,13 @@ struct MenuPanel: View {
         let v = x.percent ?? (100 - m.tuneSaved.pptCut)
         return v <= 75 ? "leaf" : v < 100 ? "scalemass" : v == 100 ? "bolt" : "flame"
     }
-    // ---- the fan: saved here, taken by the card at its next start ----
+    // ---- the fan: saved here, taken by the card at once (kernel 0.1.204, a trial) or at its next start ----
     private var fan: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(T("Fan")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text(T("changes after a restart")).font(.caption2).foregroundStyle(.secondary)
+                Text(m.liveFan ? T("changes at once") : T("changes after a restart")).font(.caption2).foregroundStyle(.secondary)
             }
             Picker("", selection: Binding(get: { fanMode }, set: { i in chooseFan(i) })) {
                 Text(T("Default")).tag(0)

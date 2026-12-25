@@ -36,7 +36,8 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var language = AppLanguage.chosen { didSet { AppLanguage.chosen = language; message = nil; refreshState() } }      // nil = as macOS
     @Published var live = false              // the driver answers "Navi48,Live": the busy boost changes and the card is read while the system runs (0.1.199)
-    @Published var liveTune = false          // ... and the OC and fan settings too (kernel 0.1.202: only for measuring; else they go out at the next start)
+    @Published var liveTune = false          // ... and the OC settings too (kernel 0.1.202: only for measuring; else they go out at the next start)
+    @Published var liveFan = false           // ... and the fan settings (kernel 0.1.204, NVRAM navi48-livetune=2: a trial)
     // the OC page: the card is asked for a reading only while that page is open
     @Published var stats: CardStats? = nil
     @Published var power: [PowerSample] = []
@@ -128,6 +129,7 @@ final class Model: ObservableObject {
         live = Driver.liveAnswer() != nil
         let what = Driver.bringupProperty("Navi48,LiveSettings")
         liveTune = live && (what == nil || what!.contains("tune"))
+        liveFan = live && (what == nil || what!.contains("fan"))
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
         idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? T("off (the card stays at full clock on the desktop too)") : T("on (the card rests when idle)")
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
@@ -171,7 +173,7 @@ final class Model: ObservableObject {
     /// `now`: the name the driver knows this setting by when it can take it at once (kernel 0.1.199 or newer); it is saved for every start as well.
     private func save(_ commands: [String], what: String, now: String? = nil) {
         busy = true; message = nil; waiting = nil
-        let name = live && (now == "boost" || liveTune) ? now : nil
+        let name = live && (now == "boost" || (now == "fan" ? liveFan : liveTune)) ? now : nil
         let err = Driver.runAsAdmin(commands, prompt: name != nil ? T("RDNA4 Control will apply and save: {0}.", what) : T("RDNA4 Control will save: {0} (takes effect after a restart).", what))
         busy = false
         refreshState()

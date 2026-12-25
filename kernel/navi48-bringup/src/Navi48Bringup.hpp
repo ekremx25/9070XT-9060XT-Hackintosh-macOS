@@ -302,7 +302,7 @@ private:
 	volatile UInt32 liveWant { 0 };        // bit 0 the undervolt / power limit, bit 1 the fan curve
 	volatile UInt32 liveHeld { 0 };        // sleep, restart, stop: no attempt starts
 	uint32_t liveTries { 0 }, liveSeq { 0 }, liveReadings { 0 };
-	bool liveTuneOn { false };             // 0.1.202: NVRAM navi48-livetune=1 (measuring only)
+	uint32_t liveAllowed { 0 };            // NVRAM navi48-livetune: 1 = "tune" and "fan" while the system runs (0.1.202, measuring only), 2 = "fan" (0.1.204)
 	void liveStats();
 	void liveStart();
 	void liveStop();
@@ -315,6 +315,7 @@ private:
 	thread_call_t profCall { nullptr };
 	n48prof::Table profTable;
 	volatile UInt32 profWant { 0 }, profReload { 0 };
+	n48prof::Pace profPace;
 	volatile UInt64 profUntil { 0 }, profFrom { 0 };
 	uint64_t profOwned { 0 };
 	uint32_t profNow { 0 }, profSeq { 0 }, profWaiting { 0 };

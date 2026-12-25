@@ -11,6 +11,11 @@
 // picture coming and going, one of them a fan curve alone. "tune" and "fan" are therefore refused ("Navi48,LiveSettings" = "boost") and what is saved
 // goes out at the next start, before any floor and any high refresh rate. NVRAM navi48-livetune=1 allows them again, for measuring only.
 //
+// 0.1.204: those three imports named too little (n48_tune_live_pure.h, 0.1.202): each put settings back to stock that were not to change, one of them the
+// raised memory clock the displays were standing on. No import with the full mask has been made at 160 Hz yet. NVRAM navi48-livetune=2 allows "fan"
+// alone, with the full mask, the clock floors sent again right behind it and the power limit and highest clock of the profile after that. A trial until
+// it is measured.
+//
 // "stats" (0.1.200) asks for one reading of the card for the page that shows it: "Navi48,Stats", a dictionary with the keys the RX 9060 XT has in
 // PerformanceStatistics (amd/n44_sensors.h) and "Status". It is the temperature reading of selector 35 (n48_thermal_monitor_pure.h: under the kept
 // DisplayPort owner, three messages, at most once a second, no reading while the video engine is on); nobody asks, nothing is read.
@@ -48,10 +53,11 @@ void Navi48Bringup::liveSay(const char *text) {
 void Navi48Bringup::liveStart() {
 	if (liveCall) return;
 	liveCall = thread_call_allocate_with_options(liveTick, this, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
-	liveTuneOn = ::navi48_nvram_u32("navi48-livetune") == 1u;
+	const uint32_t trial = ::navi48_nvram_u32("navi48-livetune");
+	liveAllowed = trial == 1u ? kLiveTune | kLiveFan : trial == 2u ? kLiveFan : 0u;
 	if (!liveCall) return;
 	setProperty("Navi48,Live", "0 ready: settings can be changed while the system runs");
-	setProperty("Navi48,LiveSettings", liveTuneOn ? "boost tune fan" : "boost");
+	setProperty("Navi48,LiveSettings", liveAllowed == (kLiveTune | kLiveFan) ? "boost tune fan" : liveAllowed ? "boost fan" : "boost");
 }
 
 void Navi48Bringup::liveQueue(uint32_t ms) {
@@ -162,6 +168,8 @@ void Navi48Bringup::liveTick(thread_call_param_t p, thread_call_param_t) {
 	  if (amdgpu::smu_zero_rpm_policy(&zeroOn, &epoch)) self->setProperty("Navi48,FanPolicy", zeroOn ? "zero-rpm on (firmware default: fans stand still while cool)" : "zero-rpm off (fans always turn)"); }
 	self->liveSay(text);
 	N48LOG("live settings: %s", text);
+	__atomic_store_n(&self->profReload, 1u, __ATOMIC_RELEASE);      // 0.1.204: the profile's power limit and highest clock are read and, where they moved, sent again
+	self->profileQueue(1);
 	if (__atomic_load_n(&self->liveWant, __ATOMIC_ACQUIRE)) self->liveQueue(10);      // asked for again meanwhile
 }
 
@@ -190,7 +198,7 @@ IOReturn Navi48Bringup::setProperties(OSObject *properties) {
 	if (const char *name = s->getCStringNoCopy()) if (!strncmp(name, "profile", 7)) return profileAsk(name);
 	const uint32_t bit = s->isEqualTo("tune") ? kLiveTune : s->isEqualTo("fan") ? kLiveFan : s->isEqualTo("stats") ? kLiveStats : 0u;
 	if (!bit) return kIOReturnBadArgument;
-	if (bit != kLiveStats && !liveTuneOn) return kIOReturnUnsupported;      // saved for the next start
+	if (bit != kLiveStats && !(bit & liveAllowed)) return kIOReturnUnsupported;      // saved for the next start
 	const uint32_t before = __atomic_fetch_or(&liveWant, bit, __ATOMIC_ACQ_REL);
 	if (bit == kLiveStats) {
 		if (!before) liveQueue(1);      // while a change waits for the card, its own next step comes first and no reading is taken

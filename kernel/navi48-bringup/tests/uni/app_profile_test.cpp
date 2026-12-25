@@ -55,6 +55,10 @@ int main() {
     { Card c; auto r = go(c, 243, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == 2600 && r.before == 304 && r.after == 243 && r.mhz == 2600 && r.messages == 4, "both");
       r = go(c, 243, 2600, 2600); CHECK(r.outcome == Outcome::Same && r.messages == 1, "the same again sends one query");
       r = go(c, 304, 0, 2600); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && c.cap == kNoCap && r.mhz == 0, "back"); }
+    { Card c; auto r = go(c, 243, 2600, 0); c.ppt = 304; c.cap = kNoCap;      // 0.1.204: an OverDrive import in between put both back
+      r = go(c, 243, 2600, ~0u); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == 2600 && r.mhz == 2600, "after an import: both again");
+      r = go(c, 243, 0, ~0u); CHECK(r.outcome == Outcome::Applied && c.ppt == 243 && c.cap == kNoCap && r.mhz == 0 && r.messages == 2, "... and without a highest clock the firmware's own is said again"); }
+    { Pace p; CHECK(p.next(5) == 1 && p.next(5) == 1 && p.next(5) == 1 && p.next(5) == 1000 && p.next(5) == 1000 && p.next(6) == 1, "three changes a second at once, then slowly"); }
     { Card c; auto r = go(c, 0, 2600, 0); CHECK(r.outcome == Outcome::Applied && c.ppt == 304 && r.messages == 1, "no power message without a known limit"); }
     { Card c; auto r = go(c, 0, 0, 0); CHECK(r.outcome == Outcome::Same && c.messages == 0, "nothing to do sends nothing"); }
     { Card c; c.owned = false; auto r = go(c, 243, 0, 0); CHECK(r.outcome == Outcome::Busy && c.messages == 0, "not ours"); }
