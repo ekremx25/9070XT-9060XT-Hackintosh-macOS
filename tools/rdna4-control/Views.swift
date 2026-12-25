@@ -12,6 +12,7 @@ struct RDNA4ControlApp: App {
             MainView().environmentObject(model).environmentObject(profiles).frame(minWidth: 760, minHeight: 600)
         }
         .windowResizability(.contentMinSize)
+        .defaultSize(width: 940, height: 820)
         MenuBarExtra {
             MenuPanel().environmentObject(model).environmentObject(profiles)
         } label: {
@@ -28,14 +29,13 @@ struct MainView: View {
         VStack(spacing: 0) {
             if p.supported { ProfileBar() }
             TabView(selection: $m.page) {
-                MonitorView().tabItem { Label(T("Monitor"), systemImage: "thermometer.medium") }.tag("monitor")
-                FanView().tabItem { Label(T("Fan"), systemImage: "fanblades") }.tag("fan")
-                PerformanceView().tabItem { Label(T("Performance"), systemImage: "speedometer") }.tag("performance")
+                MonitorView().padding().pageWidth().tabItem { Label(T("Monitor"), systemImage: "thermometer.medium") }.tag("monitor")
+                FanView().padding().pageWidth().tabItem { Label(T("Fan"), systemImage: "fanblades") }.tag("fan")
+                PerformanceView().padding().pageWidth().tabItem { Label(T("Performance"), systemImage: "speedometer") }.tag("performance")
                 OCView().tabItem { Label(T("OC"), systemImage: "slider.horizontal.3") }.tag("oc")
-                VideoView().tabItem { Label(T("Video"), systemImage: "play.rectangle") }.tag("video")
-                MenuBarPage().tabItem { Label(T("Menu bar"), systemImage: "menubar.rectangle") }.tag("menubar")
+                VideoView().padding().pageWidth().tabItem { Label(T("Video"), systemImage: "play.rectangle") }.tag("video")
+                MenuBarPage().padding().pageWidth().tabItem { Label(T("Menu bar"), systemImage: "menubar.rectangle") }.tag("menubar")
             }
-            .padding()
             FooterView()
         }.id(m.language)      // every text again in the new language
     }
@@ -54,7 +54,7 @@ struct FooterView: View {
                 Button(T("Restart…")) { confirmRestart = true }
             }
         }
-        .padding(.horizontal).padding(.vertical, 10)
+        .padding(.horizontal).padding(.vertical, 10).pageWidth()
         .background(.bar)
         .confirmationDialog(T("Restart the Mac now?"), isPresented: $confirmRestart) {
             Button(T("Restart"), role: .destructive) { Driver.restart() }
@@ -279,220 +279,6 @@ struct PerformanceView: View {
             Spacer()
         }
         .onAppear { if let g = m.gfxMinSaved { gfxMin = Double(g); gfxMinOn = true } else { gfxMinOn = false } }
-    }
-}
-
-// ---------------- OC ----------------
-// The layout and the idea of this page are those of LACT's OC page (github.com/ilya-zlobintsev/LACT, the Linux GPU control application, MIT);
-// it is written anew for this driver, none of LACT's code is used. The ranges are the card's own limits and the driver's bounds.
-struct OCView: View {
-    @EnvironmentObject var m: Model
-    @EnvironmentObject var p: ProfileModel
-    @State private var charts = false
-    @State private var confirmBold = false
-    var body: some View {
-        let t = m.tune
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                statistics
-                if !t.known {
-                    Label(T("The settings need RDNA4 kernel driver 0.1.202 or newer (installed: {0}).", m.kernelVersion), systemImage: "info.circle").foregroundStyle(.secondary)
-                } else if let x = p.shownProfile {
-                    ProfileSettings(profile: x)
-                } else {
-                    notices(t)
-                    powerSection(t)
-                    performanceSection(t)
-                    clockSection(t)
-                }
-            }.padding(.trailing, 10)
-        }
-        .onAppear { m.statsWanted.insert("page") }
-        .onDisappear { m.statsWanted.remove("page") }
-    }
-
-    @ViewBuilder private func powerSection(_ t: TuneState) -> some View {
-        title(T("Power usage limit"))
-        HStack(spacing: 12) {
-            Text(powerText(t, m.editTune.pptCut)).monospacedDigit().frame(width: 110, alignment: .leading)
-            if t.maxCut > 0 {
-                Slider(value: Binding(get: { Double(100 - m.editTune.pptCut) }, set: { m.editTune.pptCut = 100 - Int($0.rounded()) }), in: Double(100 - t.maxCut)...Double(100 + t.pptUp))
-                NumberBox(value: Binding(get: { 100 - m.editTune.pptCut }, set: { m.editTune.pptCut = 100 - $0 }), range: (100 - t.maxCut)...(100 + t.pptUp), step: 1)
-                Text("%").foregroundStyle(.secondary)
-                Button(T("Default")) { m.editTune.pptCut = 0 }.disabled(m.editTune.pptCut == 0)
-            } else { Text(T("not supported by this card")).foregroundStyle(.secondary); Spacer() }
-        }
-    }
-    @ViewBuilder private func performanceSection(_ t: TuneState) -> some View {
-        title(T("Performance"))
-        HStack {
-            Text(T("Mode:")).frame(width: 110, alignment: .leading)
-            Picker(T("Mode"), selection: Binding(get: { Tune.presets.firstIndex { isMode($0.tune, t) } ?? -1 }, set: { choose($0, t) })) {
-                ForEach(Tune.presets.indices, id: \.self) { Text(Tune.presets[$0].name).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
-        }
-        Text(modeNote(t)).font(.callout).foregroundStyle(.secondary)
-        HStack {
-            Text(T("Busy boost:")).frame(width: 110, alignment: .leading)
-            Picker(T("Busy boost"), selection: Binding(get: { m.boostSaved }, set: { if $0 != m.boostSaved { m.saveBoost($0) } })) {
-                ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
-            if m.boostWaits { Button(T("Apply now")) { m.saveBoost(m.boostSaved) }.disabled(m.busy).help(T("Saved elsewhere (Terminal) and not in force yet")) }
-        }
-        if p.quickBoost != nil {
-            HStack {
-                Text(T("The menu bar has chosen the busy boost: this row and the apps below wait.")).font(.caption).foregroundStyle(.orange)
-                Button(T("Use this page")) { p.setQuickBoost(nil) }
-            }
-        }
-        if p.supported { BoostApps() }
-    }
-    @ViewBuilder private func clockSection(_ t: TuneState) -> some View {
-        title(T("Clockspeed and Voltage"))
-        Text(T("Warning: values above stock make the card hotter, and they, like too low a voltage, can break the picture, close a game or freeze the Mac. Every card is different: small steps."))
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        setting(T("Maximum GPU Clock Offset (MHz)"), value: Binding(get: { -m.editTune.clkCut }, set: { m.editTune.clkCut = -$0 }), range: -t.maxClk...t.clkUp, step: 1)
-        setting(T("Maximum VRAM Clock (MHz)"), value: Binding(get: { 2 * (t.memStock + m.editTune.memUp) }, set: { m.editTune.memUp = $0 / 2 - t.memStock }),
-                range: 2 * t.memStock...2 * (t.memStock + t.memRoom), step: 2)      // the firmware counts in halves of what is shown
-        if t.memRoom > 0 {
-            Text(t.memoryMissed ? T("The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values.")
-                                : T("The displays hold the VRAM clock while they run; go up in small steps."))
-                .font(.callout).foregroundStyle(t.memoryMissed ? Color.orange : Color.secondary)
-        }
-        setting(T("GPU voltage offset (mV)"), value: Binding(get: { -m.editTune.uvMv }, set: { m.editTune.uvMv = -$0 }), range: -t.maxUv...0, step: 1)
-        HStack {
-            Button(T("Reset"), role: .destructive) { m.saveTune(Tune()) }.tint(.red).disabled(m.busy || (m.tuneSaved.isStock && t.inForce.isStock))
-            Text(T("In force: {0} · saved: {1}", t.inForce.text, m.tuneSaved.text)).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button(T("Revert")) { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
-            Button(T("Save")) { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }      // no Return shortcut: Return ends the typing in a number box
-                .disabled(m.busy || !t.allows(m.editTune) || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
-        }
-        .confirmationDialog(T("Save {0}?", m.editTune.text), isPresented: $confirmBold) {
-            Button(T("Save it"), role: .destructive) { m.saveTune(m.editTune) }
-            Button(T("Cancel"), role: .cancel) {}
-        } message: { Text(T("This is a big step. The picture can break or the Mac can freeze; save your open documents first. After a freeze the next start uses the stock values.")) }
-        Text(T("Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.") + T(" The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }
-
-    // ---- statistics ----
-    @ViewBuilder private var statistics: some View {
-        let s = m.stats
-        title(T("Statistics"))
-        HStack {
-            Text(T("VRAM Usage:"))
-            ProgressView(value: min(s?.vramUsed ?? 0, s?.vramTotal ?? 1), total: s?.vramTotal ?? 1).tint(.green)
-            Text(vramText(s)).monospacedDigit()
-        }
-        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
-            GridRow { stat(T("GPU Core Clock (Average):"), ghz(s?.coreMHz)); stat(T("GPU Core Clock (Target):"), ghz(s?.targetMHz)) }
-            GridRow { stat(T("GPU Voltage:"), s?.millivolts.map { String(format: "%.3f V", Double($0) / 1000) } ?? "–"); stat(T("Temperature:"), temperatures(s)) }
-            GridRow { stat(T("GPU Memory Clock:"), ghz(s?.memMHz)); stat(T("GPU Usage:"), s?.usage.map { "\($0) %" } ?? "–") }
-            GridRow { stat(T("Power Usage:"), wattsText(s?.watts)); stat(T("Throttling:"), throttling(s)) }
-            GridRow { stat(T("Fan:"), m.fan.map { "\($0) rpm" } ?? "–"); stat(T("Settings:"), m.tune.inForce.text) }
-        }
-        if let s, !s.ok { Text(T("Clock, voltage and watts: {0}.", T(s.status))).font(.caption).foregroundStyle(.secondary) }
-        Button { charts.toggle() } label: { Text(charts ? T("Hide historical charts") : T("Show historical charts")).frame(maxWidth: .infinity) }
-        if charts {
-            Chart {
-                ForEach(PowerPoint.all(m.power)) { p in
-                    LineMark(x: .value("Time", p.time), y: .value("Value", p.value), series: .value("Series", p.series))
-                        .foregroundStyle(by: .value("Series", p.series))
-                }
-            }
-            .chartForegroundStyleScale(["Power (W)": Color.orange, "Hot spot (°C)": Color.red, "Core clock (MHz ÷ 10)": Color.blue])
-            .frame(height: 180)
-            Text(T("The last {0} minutes in which this page was open. Leave it open while you play and look at it afterwards.", m.historySeconds / 60)).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-    @ViewBuilder private func notices(_ t: TuneState) -> some View {
-        if t.held {
-            Label(T("The settings below are switched off for safety: the Mac did not end its last session with them normally (freeze, forced power-off, power cut), or the card did not take them. Choose smaller values and apply them again."), systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-        } else if !t.status.isEmpty {
-            Label(T("The saved setting is not in force: {0}.", t.status), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-        }
-    }
-
-    // ---- small parts ----
-    private func title(_ s: String) -> some View { Text(s).font(.title3.bold()).padding(.top, 4) }
-    @ViewBuilder private func stat(_ name: String, _ value: String) -> some View {
-        HStack { Text(name); Spacer(minLength: 8); Text(value).bold().monospacedDigit().lineLimit(1).truncationMode(.tail) }.frame(maxWidth: .infinity)
-    }
-    @ViewBuilder private func setting(_ name: String, value: Binding<Int>, range: ClosedRange<Int>, step: Int) -> some View {
-        HStack(spacing: 12) {
-            Text(name).frame(width: 230, alignment: .leading)
-            if range.upperBound - range.lowerBound >= step {
-                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = snapped($0, range, step) }), in: Double(range.lowerBound)...Double(range.upperBound))
-                NumberBox(value: value, range: range, step: step)
-            } else { Text(T("not supported by this card or driver")).foregroundStyle(.secondary); Spacer() }
-        }
-    }
-    /// To the next step counted from stock: 0, or the lower end of a range that starts at stock (the VRAM clock).
-    private func snapped(_ v: Double, _ range: ClosedRange<Int>, _ step: Int) -> Int {
-        let from = range.lowerBound > 0 ? range.lowerBound : 0
-        let n = from + Int(((v - Double(from)) / Double(step)).rounded()) * step
-        return min(max(n, range.lowerBound), range.upperBound)
-    }
-    private func fitted(_ p: Tune, _ t: TuneState) -> Tune {
-        Tune(uvMv: min(p.uvMv, t.maxUv), pptCut: max(min(p.pptCut, t.maxCut), -t.pptUp), clkCut: max(min(p.clkCut, t.maxClk), -t.clkUp))
-    }
-    /// Worth one more question: a deep undervolt in one step, or anything above stock.
-    private func isBold(_ n: Tune, _ t: TuneState) -> Bool {
-        (n.uvMv > 50 && n.uvMv > t.inForce.uvMv + 20) || n.pptCut < min(t.inForce.pptCut, 0) || n.clkCut < min(t.inForce.clkCut, 0) || n.memUp > t.inForce.memUp
-    }
-    private func isMode(_ p: Tune, _ t: TuneState) -> Bool {
-        var now = t.inForce
-        if !p.isStock { now.memUp = 0 }
-        return fitted(p, t) == now
-    }
-    private func choose(_ i: Int, _ t: TuneState) {
-        guard Tune.presets.indices.contains(i) else { return }
-        var next = fitted(Tune.presets[i].tune, t)
-        if !next.isStock { next.memUp = m.editTune.memUp }      // a mode does not touch the VRAM clock, Stock does
-        m.editTune = next
-        m.saveTune(m.editTune)
-    }
-    private func modeNote(_ t: TuneState) -> String { Tune.presets.first { isMode($0.tune, t) }?.note ?? T("Your own values: {0}.", t.inForce.text) }
-    private func powerText(_ t: TuneState, _ cut: Int) -> String {
-        t.watts > 0 ? "\(t.watts * (100 - cut) / 100)/\(t.watts * (100 + t.pptUp) / 100) W" : "\(100 - cut) %"
-    }
-    private func wattsText(_ w: Int?) -> String {
-        guard let w else { return "–" }
-        let t = m.tune
-        let percent = p.running?.percent ?? (100 - t.inForce.pptCut)      // an app's profile can have its own limit
-        return t.watts > 0 ? "\(w)/\(t.watts * percent / 100) W" : "\(w) W"
-    }
-    private func throttling(_ s: CardStats?) -> String {
-        guard let s, s.coreMHz != nil else { return "–" }
-        return s.throttling.isEmpty ? T("No") : s.throttling.joined(separator: ", ")
-    }
-    private func ghz(_ mhz: Int?) -> String { mhz.map { String(format: "%.3f GHz", Double($0) / 1000) } ?? "–" }
-    private func vramText(_ s: CardStats?) -> String {
-        guard let u = s?.vramUsed, let a = s?.vramTotal else { return "–" }
-        return "\(Int(u / 1048576))/\(Int(a / 1048576)) MiB"
-    }
-    private func temperatures(_ s: CardStats?) -> String {
-        guard let e = s?.edge, let h = s?.hotspot else { return m.hotspot.map { T("hot spot: {0} °C", $0) } ?? "–" }
-        return T("edge: {0} °C, hot spot: {1} °C", e, h) + (s?.memory.map { T(", memory: {0} °C", $0) } ?? "")
-    }
-}
-
-/// The number beside a slider: typed or stepped. Where a range ends at stock ("−120 ... 0"), "80" and "-80" mean the same.
-struct NumberBox: View {
-    @Binding var value: Int
-    let range: ClosedRange<Int>, step: Int
-    var body: some View {
-        HStack(spacing: 4) {
-            TextField("", value: Binding(get: { value }, set: { typed($0) }), format: .number.grouping(.never))
-                .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder).frame(width: 60)
-            Stepper("", value: Binding(get: { value }, set: { typed($0) }), in: range, step: step).labelsHidden()
-        }
-    }
-    private func typed(_ n: Int) {
-        let v = range.upperBound == 0 ? -abs(n) : n
-        value = min(max(v, range.lowerBound), range.upperBound)
     }
 }
 

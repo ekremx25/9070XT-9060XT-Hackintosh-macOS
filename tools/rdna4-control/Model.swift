@@ -157,11 +157,18 @@ final class Model: ObservableObject {
         return out
     }
 
-    /// 0.1.203: the OC page's power limit goes out some seconds after the displays are up; until then only that part is missing.
+    /// 0.1.203: the OC page's power limit goes out some seconds after the displays are up, waits while a video plays, and gives way to a profile's own limit:
+    /// no restart brings it then.
     private var powerOnItsWay: Bool {
-        guard let a = Driver.bringupProperty("Navi48,Profile").flatMap({ ProfileAnswer($0) }), a.starting else { return false }
-        var t = tuneSaved; t.pptCut = 0
-        return t == tune.inForce
+        guard let a = Driver.bringupProperty("Navi48,Profile").flatMap({ ProfileAnswer($0) }), a.slot != 0 || a.starting else { return false }
+        var saved = tuneSaved, now = tune.inForce
+        saved.pptCut = 0; now.pptCut = 0
+        return saved == now
+    }
+    /// Worth one more question: a deep undervolt in one step, or anything above stock.
+    func isBold(_ n: Tune) -> Bool {
+        let now = tune.inForce
+        return (n.uvMv > 50 && n.uvMv > now.uvMv + 20) || n.pptCut < min(now.pptCut, 0) || n.clkCut < min(now.clkCut, 0) || n.memUp > now.memUp
     }
 
     // ---- saving ----

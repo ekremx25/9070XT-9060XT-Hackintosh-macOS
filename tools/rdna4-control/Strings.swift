@@ -90,7 +90,6 @@ now {0} °C|şimdi {0} °C|現在 {0} °C|当前 {0} °C
 Drag the points or set them one by one below. Blue = new curve, grey dashed = the one in force now.|Noktaları sürükleyin ya da aşağıdan tek tek ayarlayın. Mavi = yeni eğri, gri kesikli = şu an geçerli olan.|点をドラッグするか、下で 1 つずつ設定します。青 = 新しいカーブ、灰色の破線 = 現在有効なカーブ。|拖动各点，或在下方逐个设置。蓝色 = 新曲线，灰色虚线 = 当前生效的曲线。
 Point {0}|Nokta {0}|ポイント {0}|点 {0}
 The curve meets the driver's rules.|Eğri sürücünün kurallarına uygun.|カーブはドライバーの条件を満たしています。|曲线符合驱动的规则。
-Apply|Uygula|適用|应用
 Save curve|Eğriyi kaydet|カーブを保存|保存曲线
 While an app keeps the GPU busy the card does not drop into its rest state, so short jobs start at full clock. Smart (needs kernel driver 0.1.195 or newer): games and heavy apps only; browsers, video and windows leave the card to rest. Always: every app, highest clock, but even browser video takes the card to ~120-135 W and 64-68 °C. Off: coolest; scores and FPS are lower.|Bir uygulama GPU'yu meşgul ederken kart dinlenme durumuna geçmez, kısa işler tam hızda başlar. Akıllı (çekirdek sürücüsü 0.1.195 ya da yenisi): yalnız oyunlar ve ağır programlar; tarayıcı, video ve pencerelerde kart dinlenir. Hep: her uygulama, en yüksek hız; ama tarayıcı videosu bile kartı ~120-135 W ve 64-68 °C'ye çıkarır. Kapalı: en serin; puanlar ve FPS daha düşük.|アプリが GPU を使い続けている間、カードを休止状態に入れず、短い処理もフルクロックで始めます。スマート（カーネルドライバー 0.1.195 以降）: ゲームと重いアプリのみ。ブラウザー、ビデオ、ウインドウではカードを休ませます。常時: すべてのアプリで最高クロックですが、ブラウザーのビデオでも約 120〜135 W、64〜68 °C になります。オフ: 最も低温ですが、スコアと FPS は下がります。|当应用持续占用 GPU 时，显卡不会进入休息状态，短任务也能以全速开始。智能（需内核驱动 0.1.195 或更新）：仅对游戏和重负载应用；浏览器、视频和窗口仍让显卡休息。始终：所有应用都用最高频率，但浏览器视频也会让显卡达到约 120–135 W、64–68 °C。关闭：温度最低，但跑分和帧率较低。
 Now: {0} · saved: {1}|Şu an: {0} · kayıtlı: {1}|現在: {0} · 保存済み: {1}|当前：{0} · 已保存：{1}
@@ -101,7 +100,6 @@ Save|Kaydet|保存|保存
 The busy boost changes at once, the clock floor after a restart.|Busy boost anında, hız tabanı yeniden başlatınca değişir.|ビジーブーストはすぐに、クロック下限は再起動後に変わります。|忙时加速立即生效，频率下限在重启后生效。
 Both take effect after a restart.|İkisi de yeniden başlatınca devreye girer.|どちらも再起動後に有効になります。|两者都在重启后生效。
 The settings need RDNA4 kernel driver 0.1.202 or newer (installed: {0}).|Bu ayarlar RDNA4 çekirdek sürücüsü 0.1.202 ya da yenisini ister (kurulu: {0}).|これらの設定には RDNA4 カーネルドライバー 0.1.202 以降が必要です（インストール済み: {0}）。|这些设置需要 RDNA4 内核驱动 0.1.202 或更新版本（已安装：{0}）。
-Power usage limit|Güç sınırı|電力制限|功耗限制
 Default|Varsayılan|デフォルト|默认
 not supported by this card|bu kart desteklemiyor|このカードは非対応です|此显卡不支持
 Mode:|Mod:|モード:|模式：
@@ -113,11 +111,7 @@ The menu bar has chosen the busy boost: this row and the apps below wait.|Busy b
 Use this page|Bu sayfayı kullan|このページの設定を使う|使用本页设置
 Clockspeed and Voltage|Hız ve voltaj|クロックと電圧|频率与电压
 Warning: values above stock make the card hotter, and they, like too low a voltage, can break the picture, close a game or freeze the Mac. Every card is different: small steps.|Uyarı: fabrika üstü değerler kartı daha çok ısıtır; bunlar da, çok düşük voltaj da görüntüyü bozabilir, oyunu kapatabilir ya da Mac'i dondurabilir. Her kart farklıdır: küçük adımlarla ilerleyin.|警告: 標準を超える値はカードの温度を上げます。また、低すぎる電圧と同様に、画面の乱れ、ゲームの終了、Mac のフリーズを起こすことがあります。カードごとに差があるため、少しずつ変えてください。|警告：高于默认的数值会让显卡更热；与电压过低一样，可能导致画面异常、游戏退出或 Mac 死机。每张显卡都不同，请小幅调整。
-Maximum GPU Clock Offset (MHz)|En yüksek GPU hızı farkı (MHz)|最大 GPU クロックオフセット (MHz)|最高 GPU 频率偏移 (MHz)
-Maximum VRAM Clock (MHz)|En yüksek VRAM hızı (MHz)|最大 VRAM クロック (MHz)|最高显存频率 (MHz)
 The card did not reach the VRAM clock of this start: this session has no high refresh rate, the next start uses stock values.|Kart bu açılışın VRAM hızına çıkamadı: bu oturumda yüksek yenileme hızı yok, sonraki açılış fabrika değerlerini kullanır.|カードは今回の VRAM クロックに達しませんでした。このセッションでは高リフレッシュレートを使えず、次回の起動では標準値を使います。|显卡未达到本次启动设定的显存频率：本次会话没有高刷新率，下次启动将使用默认值。
-The displays hold the VRAM clock while they run; go up in small steps.|Ekranlar çalışırken VRAM hızını sabit tutar; küçük adımlarla yükseltin.|ディスプレイの動作中は VRAM クロックが固定されます。少しずつ上げてください。|显示器运行时显存频率保持固定；请小幅提高。
-GPU voltage offset (mV)|GPU voltaj farkı (mV)|GPU 電圧オフセット (mV)|GPU 电压偏移 (mV)
 Reset|Sıfırla|リセット|重置
 In force: {0} · saved: {1}|Geçerli: {0} · kayıtlı: {1}|有効: {0} · 保存済み: {1}|生效：{0} · 已保存：{1}
 Revert|Geri al|元に戻す|还原
@@ -127,18 +121,7 @@ This is a big step. The picture can break or the Mac can freeze; save your open 
 Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.|Şimdi kaydedilir, yeniden başlatınca devreye girer: kart bu ayarları yalnız açılışta, ekranlar yüksek hıza çıkmadan önce alır.|今保存し、再起動後に有効になります。カードがこれらの設定を受け付けるのは、ディスプレイが高リフレッシュレートになる前の起動時だけです。|现在保存，重启后生效：显卡只在启动时、显示器进入高刷新率之前接受这些设置。
  The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.| Aralıklar kartın kendi sınırlarında biter; voltaj yükseltilemez. Mac donarsa güç düğmesini basılı tutun: sonraki açılış kendiliğinden fabrika değerlerini kullanır.| 範囲はカード自身の上限までで、電圧は上げられません。Mac がフリーズしたら電源ボタンを長押ししてください。次回の起動では自動的に標準値を使います。| 范围以显卡自身限制为界，电压无法提高。如果 Mac 死机，请按住电源键：下次启动会自动使用默认值。
 Statistics|Değerler|統計|统计
-VRAM Usage:|VRAM kullanımı:|VRAM 使用量:|显存用量：
-GPU Core Clock (Average):|GPU hızı (ortalama):|GPU コアクロック（平均）:|GPU 核心频率（平均）：
-GPU Core Clock (Target):|GPU hızı (hedef):|GPU コアクロック（目標）:|GPU 核心频率（目标）：
-GPU Voltage:|GPU voltajı:|GPU 電圧:|GPU 电压：
-Temperature:|Sıcaklık:|温度:|温度：
-GPU Memory Clock:|Bellek hızı:|メモリクロック:|显存频率：
-GPU Usage:|GPU kullanımı:|GPU 使用率:|GPU 使用率：
-Power Usage:|Güç kullanımı:|消費電力:|功耗：
 Throttling:|Kısma:|スロットリング:|降频：
-No|Yok|なし|无
-Fan:|Fan:|ファン:|风扇：
-Settings:|Ayarlar:|設定:|设置：
 Clock, voltage and watts: {0}.|Hız, voltaj ve güç: {0}.|クロック、電圧、電力: {0}。|频率、电压和功耗：{0}。
 Hide historical charts|Geçmiş grafiğini gizle|履歴グラフを隠す|隐藏历史图表
 Show historical charts|Geçmiş grafiğini göster|履歴グラフを表示|显示历史图表
@@ -147,9 +130,6 @@ The settings below are switched off for safety: the Mac did not end its last ses
 The saved setting is not in force: {0}.|Kayıtlı ayar devrede değil: {0}.|保存した設定は有効ではありません: {0}。|已保存的设置未生效：{0}。
 not supported by this card or driver|bu kart ya da sürücü desteklemiyor|このカードまたはドライバーは非対応です|此显卡或驱动不支持
 Your own values: {0}.|Kendi değerleriniz: {0}.|カスタム値: {0}。|自定义数值：{0}。
-hot spot: {0} °C|hot spot: {0} °C|ホットスポット: {0} °C|热点：{0} °C
-edge: {0} °C, hot spot: {1} °C|kenar: {0} °C, hot spot: {1} °C|エッジ: {0} °C、ホットスポット: {1} °C|边缘：{0} °C，热点：{1} °C
-, memory: {0} °C|, bellek: {0} °C|、メモリ: {0} °C|，显存：{0} °C
 Off|Kapalı|オフ|关闭
 Smart|Akıllı|スマート|智能
 Always|Hep|常時|始终
@@ -258,8 +238,6 @@ while it is in front|öndeyken|最前面にある間|位于最前时
 while it runs|çalışırken|実行中|运行时
 Edit Rules…|Kuralları düzenle…|ルールを編集…|编辑规则…
 Switch automatically is off (Profile menu): apps do not start profiles.|Kendiliğinden geçiş kapalı (Profil menüsü): uygulamalar profil başlatmaz.|自動切り替えがオフです（プロファイルメニュー）。アプリでプロファイルは有効になりません。|自动切换已关闭（配置文件菜单）：应用不会启用配置文件。
-The GPU clock changes at once with the profile. VRAM clock and voltage are Default's in every profile: the card takes them only while it starts.|GPU hızı profille birlikte anında değişir. VRAM hızı ve voltaj her profilde Varsayılan'dan gelir: kart onları yalnız açılışta alır.|GPU クロックはプロファイルと同時に変わります。VRAM クロックと電圧はどのプロファイルでもデフォルトの値です。カードは起動時にしか受け付けません。|GPU 频率随配置文件立即改变。显存频率和电压在所有配置文件中都使用默认值：显卡只在启动时接受它们。
-Maximum GPU Clock (MHz)|En yüksek GPU hızı (MHz)|最大 GPU クロック (MHz)|最高 GPU 频率 (MHz)
 No limit|Sınırsız|制限なし|无限制
 {0} · saved: {1}|{0} · kayıtlı: {1}|{0} · 保存済み: {1}|{0} · 已保存：{1}
 In force now|Şu an geçerli|現在有効|当前生效
@@ -365,5 +343,23 @@ Daily|Günlük|普段使い|日常
 Add a profile for daily use|Günlük kullanım için profil ekle|普段使いのプロファイルを追加|添加日常使用的配置文件
 While a browser or another everyday app is in front, the GPU stays at or below {0} MHz. Every other app gets your own settings.|Tarayıcı ya da başka bir günlük uygulama öndeyken GPU en çok {0} MHz'e çıkar. Diğer bütün uygulamalar kendi ayarınızı alır.|ブラウザーなど普段使いのアプリが手前にある間、GPU は {0} MHz 以下で動作します。ほかのアプリにはご自分の設定が使われます。|当浏览器或其他日常应用位于最前时，GPU 频率不超过 {0} MHz。其他应用均使用您自己的设置。
 The profile changes as soon as the card is free. While a video plays it cannot change.|Profil, kart boşalır boşalmaz değişir. Video oynarken değişemez.|カードが空き次第、プロファイルが切り替わります。ビデオの再生中は切り替えられません。|显卡空闲后立即切换配置文件。播放视频时无法切换。
+Power and performance|Güç ve performans|電力とパフォーマンス|功耗与性能
+Power limit|Güç sınırı|電力制限|功耗上限
+GPU voltage|GPU voltajı|GPU 電圧|GPU 电压
+GPU clock, offset|GPU hızı, fark|GPU クロック (オフセット)|GPU 频率偏移
+GPU clock, highest|GPU hızı, en çok|GPU クロック (上限)|GPU 最高频率
+VRAM clock, highest|VRAM hızı, en çok|VRAM クロック (上限)|显存最高频率
+VRAM clock|VRAM hızı|VRAM クロック|显存频率
+target {0} MHz|hedef {0} MHz|目標 {0} MHz|目标 {0} MHz
+limit {0} W|sınır {0} W|上限 {0} W|上限 {0} W
+of {0} GB|toplam {0} GB|全 {0} GB|共 {0} GB
+edge {0} °C|kenar {0} °C|エッジ {0} °C|边缘 {0} °C
+The profile is in force while one of these apps is in front.|Profil, bu uygulamalardan biri öndeyken devrededir.|これらのアプリのいずれかが手前にある間、プロファイルが有効です。|当其中任一应用位于最前时，此配置文件生效。
+The profile is in force while one of these apps runs.|Profil, bu uygulamalardan biri çalışırken devrededir.|これらのアプリのいずれかが実行中の間、プロファイルが有効です。|当其中任一应用运行时，此配置文件生效。
+The profile is in force while one of these apps runs; those with a window sign must be in front.|Profil, bu uygulamalardan biri çalışırken devrededir; pencere işaretli olanların önde olması gerekir.|これらのアプリのいずれかが実行中の間、プロファイルが有効です。ウインドウの印があるものは手前にある必要があります。|当其中任一应用运行时，此配置文件生效；带窗口标记的应用必须位于最前。
+Changes at once with the profile. At a lower clock the card lowers its voltage by itself.|Profille birlikte hemen değişir. Hız düşünce kart voltajını kendisi düşürür.|プロファイルと同時に変わります。クロックが下がると、カードは電圧も自動で下げます。|随配置文件立即更改。频率降低时显卡会自动降低电压。
+The voltage is switched off for safety: see the Default profile.|Voltaj ayarı güvenlik için kapalı: Default profiline bakın.|電圧設定は安全のため無効です。デフォルトのプロファイルをご覧ください。|出于安全考虑，电压设置已关闭：请查看默认配置文件。
+(all profiles)|(bütün profiller)|(すべてのプロファイル)|（所有配置文件）
+One voltage for all profiles, in force after a restart: the card takes it only while it starts. Go down in steps of 5 to 10 mV; too low a value freezes a game or the Mac.|Bütün profillerde tek voltaj, yeniden başlatınca devreye girer: kart onu yalnız açılırken alır. 5-10 mV'luk adımlarla inin; çok düşük değer oyunu ya da Mac'i dondurur.|電圧はすべてのプロファイルで共通で、再起動後に有効になります。カードは起動時にしか受け付けません。5〜10 mV ずつ下げてください。低すぎるとゲームや Mac がフリーズします。|所有配置文件共用一个电压，重新启动后生效：显卡仅在启动时接受。请每次降低 5 至 10 mV；过低会导致游戏或 Mac 死机。
 """#
 }
