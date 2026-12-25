@@ -302,7 +302,6 @@ private:
 	volatile UInt32 liveWant { 0 };        // bit 0 the undervolt / power limit, bit 1 the fan curve
 	volatile UInt32 liveHeld { 0 };        // sleep, restart, stop: no attempt starts
 	uint32_t liveTries { 0 }, liveSeq { 0 }, liveReadings { 0 };
-	uint32_t liveAllowed { 0 };            // NVRAM navi48-livetune: 1 = "tune" and "fan" while the system runs (0.1.202, measuring only), 2 = "fan" (0.1.204)
 	void liveStats();
 	void liveStart();
 	void liveStop();

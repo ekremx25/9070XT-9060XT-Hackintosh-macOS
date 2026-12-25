@@ -19,7 +19,6 @@ struct Card {
     int messages = 0, uploads = 0, settles = 0; uint32_t lastMask = 0;
     int busyAt = 0, silentAt = 0, noAt = 0; uint32_t no = 0xff;       // 1-based message numbers
     bool ignore = false, ignoreOnce = false, touchesOther = false, movesMirror = false, shortTable = false, keepsMask = false; int ownsLeft = -1; bool resetFanOnUpload = false;
-    uint32_t clock[16] = {}; int floors = 0;      // the floors in force; an import drops them all (the worst a firmware could do)
     Card() { std::memcpy(od, n48zero::KnownOd, sizeof od); }
 };
 struct IO {
@@ -38,7 +37,6 @@ struct IO {
     void importTable(Reply &r) {
         if (!begin(r)) return;
         ++c.uploads; const uint8_t *p = c.window; const uint32_t m = f::u32(p); c.lastMask = m;
-        std::memset(c.clock, 0, sizeof c.clock);
         if (c.ignore) return;
         for (const Group &g : kGroups) std::memcpy(c.od + g.at, ((m >> g.bit) & 1u ? p : n48zero::KnownOd) + g.at, g.bytes);
         CHECK((m & ~((1u << t::BitVf) | (1u << t::BitPpt) | (1u << t::BitClk) | (1u << f::BitFanCurve) | (1u << f::BitZeroFan))) == 0, "the memory clock is never named, nor anything unknown");
@@ -48,7 +46,6 @@ struct IO {
         if (c.movesMirror) c.od[72] ^= 4;                 // GfxclkFullCtrlMode follows the highest clock
         if (c.resetFanOnUpload) c.od[f::OdFanMode] = 0;
     }
-    void floor(const Floor &x, Reply &r) { if (!begin(r)) return; ++c.floors; CHECK(x.msg == 0x1b || x.msg == 0x19, "a floor and nothing else"); c.clock[x.param >> 16] = x.param & 0xffff; }
     void settle(Reply &r) { r = Reply{}; if (c.busyAt == c.messages + 1) return; ++c.messages; ++c.settles; r.sent = true; if (c.silentAt == c.messages) { c.mailbox = 0; return; } c.mailbox = r.response = 1; }
     bool copy(uint8_t *d, uint32_t n) { if (!owns()) return false; std::memcpy(d, c.window, n); return true; }
     bool stage(const uint8_t *s) { if (!owns()) return false; std::memcpy(c.window, s, f::OdBytes); return true; }
@@ -59,8 +56,6 @@ static const uint8_t *const stock = n48zero::KnownOd;
 static Want tune(uint32_t mv, int cut, int mhz = 0) { Want w; w.tune = true; w.request.uvMv = mv; w.request.pptCut = cut; w.request.clkCut = mhz; return w; }
 static Want curve(const char *s, int zero = -1) { Want w; w.fan = true; w.zero = zero; if (s) { w.curve = f::parseCurve(s, std::strlen(s), w.points) == f::Reason::None; CHECK(w.curve, "curve text"); } return w; }
 static Report go(Card &c, const Want &w) { IO io{c}; Report r; run(io, w, TL, FL, stock, r); return r; }
-static Want held(Want w) { const Floor k[] = {{0x1b, 2u << 16 | 1258}, {0x19, 3u << 16 | 1700}, {0x19, 300}}; for (const Floor &x : k) w.floors[w.floorCount++] = x; return w; }
-static bool stands(const Card &c) { return c.clock[2] == 1258 && c.clock[3] == 1700 && c.clock[0] == 300; }
 static bool volts(const Card &c, int mv) { for (uint32_t i = 0; i < t::Zones; ++i) if (t::s16(c.od + t::OdVolt + 2 * i) != mv) return false; return true; }
 static bool isStock(const Card &c) { for (uint32_t i = 0; i < f::OdBytes; ++i) if (!f::dynamicField(i) && c.od[i] != stock[i]) return false; return true; }
 static const char *const kBalanced = "56:30,66:37,76:46,84:62,90:85", *const kCool = "40:35,55:50,65:65,75:80,85:100";
@@ -132,20 +127,6 @@ int main() {
     { Card c; c.shortTable = true; Report r = go(c, tune(30, 5)); CHECK(r.outcome == Outcome::Refused && r.why == Why::Layout && !c.uploads, "another table size"); }
     { Card c; t::put16(c.od + t::OdVolt, 10); Report r = go(c, tune(30, 5)); CHECK(r.outcome == Outcome::Refused && r.why == Why::Table && !c.uploads, "a card somebody else raised"); }
     { Card c; c.od[f::OdMaxOp] = 0; CHECK(go(c, tune(30, 5)).why == Why::Table && !c.uploads, "a table that makes no sense"); }
-    // --- 0.1.204: the clock floors behind an import ---
-    { Card c; c.clock[2] = 1258; c.clock[3] = 1700; c.clock[0] = 300;
-      Report r = go(c, held(curve(kCool, 0))); CHECK(r.outcome == Outcome::Applied && stands(c) && r.floorsHeld == 3 && !r.floorsNo && !r.floorsLost && r.messages == 6 && r.messages == uint32_t(c.messages) && c.uploads == 1, "a fan curve: the three floors stand again");
-      r = go(c, held(curve(kCool, 0))); CHECK(r.outcome == Outcome::Same && r.messages == 1 && c.floors == 3 && stands(c), "nothing to change: no import and no floor sent");
-      r = go(c, held(curve(nullptr, 1))); CHECK(r.outcome == Outcome::Applied && isStock(c) && stands(c), "back to the card's own fan"); }
-    { Card c; c.ignore = true; Report r = go(c, held(tune(30, 5))); CHECK(r.outcome == Outcome::Unconfirmed && r.restored && stands(c) && c.floors == 6 && r.floorsHeld == 3 && r.messages == uint32_t(c.messages), "the table of before goes back in: the floors behind it as well"); }
-    for (int at = 3; at <= 5; ++at) {
-        { Card c; c.silentAt = at; Report r = go(c, held(curve(kCool))); CHECK(r.outcome == Outcome::Fault && r.why == Why::Floor && c.messages == at && r.messages == uint32_t(at) && !c.settles, "a floor without an answer: stop there"); }
-        { Card c; c.noAt = at; Report r = go(c, held(curve(kCool))); CHECK(r.outcome == Outcome::Applied && r.floorsHeld == 2 && r.floorsNo == 1 && c.mailbox == 1 && r.messages == 7 && r.messages == uint32_t(c.messages) && c.floors == 2, "a refused floor is counted, the others go out, never twice"); }
-        { Card c; c.busyAt = at; Report r = go(c, held(curve(kCool))); CHECK(r.floorsLost >= 1 && r.outcome != Outcome::Fault && r.messages == uint32_t(c.messages), "a floor that could not go out is counted"); }
-    }
-    { Card c; c.busyAt = 2; Report r = go(c, held(curve(kCool))); CHECK(r.outcome == Outcome::Busy && !c.floors && !c.uploads, "no import, no floors"); }
-    { Card c; c.noAt = 2; Report r = go(c, held(curve(kCool))); CHECK(r.outcome == Outcome::Rejected && !c.floors, "a refused import, no floors"); }
-    { Card c; Want w = held(curve(kCool)); w.floors[3] = w.floors[2]; w.floorCount = 9; Report r = go(c, w); CHECK(r.outcome == Outcome::Applied && r.messages == 3 + MaxFloors, "never more than the list holds"); }
     // --- the run marker ---
     { auto rep = [](Outcome o) { Report r; r.outcome = o; r.uploads = 1; return r; };
       CHECK(markAfter(rep(Outcome::Applied), true, true, false) == '\0' && markAfter(rep(Outcome::Same), true, true, true) == '\0', "tuned: the 1 written before stays");

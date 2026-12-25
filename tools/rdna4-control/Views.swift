@@ -234,7 +234,7 @@ struct FanView: View {
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             else { Label(T("The curve meets the driver's rules."), systemImage: "checkmark.circle").foregroundStyle(.green) }
             Spacer()
-            Button(m.liveFan ? T("Apply") : T("Save curve")) { m.saveCurve(); editing = nil }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
+            Button(T("Save curve")) { m.saveCurve(); editing = nil }.keyboardShortcut(.defaultAction).disabled(problem != nil || m.busy)
         }
     }
 }
@@ -365,14 +365,14 @@ struct OCView: View {
             Text(T("In force: {0} · saved: {1}", t.inForce.text, m.tuneSaved.text)).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button(T("Revert")) { m.editTune = t.inForce }.disabled(m.editTune == t.inForce)
-            Button(m.liveTune ? T("Apply") : T("Save")) { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }      // no Return shortcut: Return ends the typing in a number box
+            Button(T("Save")) { if isBold(m.editTune, t) { confirmBold = true } else { m.saveTune(m.editTune) } }      // no Return shortcut: Return ends the typing in a number box
                 .disabled(m.busy || !t.allows(m.editTune) || (m.editTune == t.inForce && m.editTune == m.tuneSaved && t.status.isEmpty))
         }
         .confirmationDialog(T("Save {0}?", m.editTune.text), isPresented: $confirmBold) {
             Button(T("Save it"), role: .destructive) { m.saveTune(m.editTune) }
             Button(T("Cancel"), role: .cancel) {}
         } message: { Text(T("This is a big step. The picture can break or the Mac can freeze; save your open documents first. After a freeze the next start uses the stock values.")) }
-        Text((m.liveTune ? T("Applied at once, without a restart, and again at every start.") : T("Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.")) + T(" The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
+        Text(T("Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.") + T(" The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself."))
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 

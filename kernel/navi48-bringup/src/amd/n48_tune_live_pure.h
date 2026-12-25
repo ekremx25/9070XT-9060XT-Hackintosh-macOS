@@ -5,8 +5,6 @@
 // 0.1.202: what FeatureCtrlMask means to this firmware (0x685000, seen on an RX 9070 XT on 25 Dec 2026): an import takes the features the mask names
 // and puts every feature it does NOT name back to stock. A fan curve sent alone (mask 0x10) read back exactly as sent, with Zero RPM on again. So a
 // mask names every feature whose value is not the stock one, changed or not, and the ones that go back to stock.
-// Linux came to the same rule since (smu_v14_0_2_get_od_feature_mask / _normalize_feature_mask: the mask it commits names every setting the user has
-// changed so far and leaves out the ones that are stock), and commits such a table while its displays run.
 // That also rules out any change here while the memory clock is raised: naming it or not naming it would both make the firmware look at the memory
 // clock again, which it cannot switch while the displays run (n48_tune_pure.h).
 //
@@ -14,8 +12,6 @@
 //   1  export the OverDrive table   (what is in force NOW: the firmware's own answer, not this driver's memory of it)
 //   2  import it again with only the asked fields changed
 //   3  export it once more: every setting must be as sent
-//  2b (0.1.204) the clock floors this start sent as messages of their own go out once more, each once: whatever an import does to the firmware's clock
-//     policy, the memory clock the displays stand on is asked for again a millisecond later
 //  (4  after a "no" from the firmware: one harmless query, so that the mailbox's answer register reads OK again for the next user)
 //  (4, 5  when 3 shows something else: the table of step 1 goes back in and is read, so that nothing half-applied stays)
 // A step that cannot start sends nothing and changes nothing. Only an unanswered message is a fault.
@@ -28,11 +24,7 @@ namespace n48tunelive {
 constexpr uint32_t WindowBytes = 512;      // looked at after an export: the 156 bytes of the table and a poisoned rest
 static_assert(WindowBytes > n48fan::OdBytes, "the window must show the end of the table");
 
-struct Floor { uint32_t msg = 0, param = 0; };      // SetHardMinByFreq / SetSoftMinByFreq, clock id << 16 | MHz: exactly what the start sent and the firmware took
-constexpr uint32_t MaxFloors = 4;
-
 struct Want {
-    Floor floors[MaxFloors]; uint32_t floorCount = 0;  // 0.1.204
     bool tune = false; n48tune::Request request;       // request.any() == false: back to stock
     bool fan = false; bool curve = false;              // fan && !curve: the card's own automatic curve again
     n48fan::Request points;                            // points.curve when curve
@@ -52,7 +44,7 @@ enum class Outcome : uint32_t {
     Unconfirmed,    // the firmware took it, the read-back does not show it
     Fault           // a message was not answered: the mailbox is not used again in this session
 };
-enum class Why : uint32_t { None, NoCapture, Request, Owner, Window, Export, Layout, Table, Higher, Stage, Import, Readback, Marker, Memory, Floor };
+enum class Why : uint32_t { None, NoCapture, Request, Owner, Window, Export, Layout, Table, Higher, Stage, Import, Readback, Marker, Memory };
 inline const char *whyName(Why w) {
     switch (w) {
     case Why::None: return "ok"; case Why::NoCapture: return "the card's limits were not read at this start"; case Why::Request: return "the setting is not valid";
@@ -61,7 +53,6 @@ inline const char *whyName(Why w) {
     case Why::Table: return "the table in force is not one this driver knows"; case Why::Higher: return "the result would be outside the limits";
     case Why::Stage: return "the new table did not reach the card's memory"; case Why::Import: return "the firmware said no";
     case Why::Readback: return "the read-back does not show the new values"; case Why::Marker: return "the safety marker could not be written";
-    case Why::Floor: return "a clock floor was not answered";
     case Why::Memory: return "with a raised VRAM clock the settings change at a restart";
     }
     return "?";
@@ -71,7 +62,6 @@ struct Report {
     Outcome outcome = Outcome::None; Why why = Why::None;
     uint32_t messages = 0, response = 0, mask = 0, uploads = 0, moved = 0;      // moved: bytes outside the settings that the firmware changed itself
     bool restored = false;                                                      // Unconfirmed: the table of before is in force again (read back)
-    uint32_t floorsHeld = 0, floorsNo = 0, floorsLost = 0;                      // 0.1.204, after the last import: taken again, refused, not sent
     uint8_t before[n48fan::OdBytes]{}, payload[n48fan::OdBytes]{}, after[n48fan::OdBytes]{};
 };
 
@@ -141,7 +131,7 @@ inline bool shows(const uint8_t *sent, const uint8_t *read, uint32_t &moved) {
     return known(read);
 }
 
-// IO needs: owns(), poison(byte), exportTable(Reply&), copy(dst, bytes), stage(payload), importTable(Reply&), floor(Floor, Reply&), settle(Reply&).
+// IO needs: owns(), poison(byte), exportTable(Reply&), copy(dst, bytes), stage(payload), importTable(Reply&), settle(Reply&).
 // A send that returns with sent == false sent nothing.
 template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, const n48fan::Limits &f, const uint8_t *stock, Report &r) {
     r = Report{};
@@ -167,20 +157,6 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
         for (uint32_t i = 0; i < n48fan::OdBytes; ++i) dst[i] = raw[i];
         return Outcome::None;
     };
-    // false = a message without an answer
-    auto hold = [&]() -> bool {
-        r.floorsHeld = r.floorsNo = r.floorsLost = 0;
-        for (uint32_t i = 0; i < w.floorCount && i < MaxFloors; ++i) {
-            Reply q; io.floor(w.floors[i], q);
-            if (!q.sent) { ++r.floorsLost; continue; }
-            ++r.messages; r.response = q.response;
-            if (!q.response) return false;
-            if (q.response == 1) { ++r.floorsHeld; continue; }
-            ++r.floorsNo;
-            Reply s; io.settle(s); if (s.sent) { ++r.messages; if (s.response != 1) return false; }
-        }
-        return true;
-    };
     const Outcome first = read(0xa5, r.before);
     if (first != Outcome::None) return end(first, r.why);
     if (!known(r.before)) return end(Outcome::Refused, Why::Table);
@@ -199,7 +175,6 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
         if (q.sent) { ++r.messages; if (q.response != 1) return end(Outcome::Fault, Why::Import); }
         return end(Outcome::Rejected, Why::Import);
     }
-    if (!hold()) return end(Outcome::Fault, Why::Floor);
     const Outcome second = read(0x5a, r.after);
     if (second == Outcome::Fault) return end(second, r.why);
     if (second == Outcome::None && shows(r.payload, r.after, r.moved)) return end(Outcome::Applied, Why::None);
@@ -218,7 +193,6 @@ template<class IO> void run(IO &io, const Want &w, const n48tune::Limits &l, con
         if (q.sent) { ++r.messages; if (q.response != 1) return end(Outcome::Fault, Why::Import); }
         return end(Outcome::Unconfirmed, Why::Readback);
     }
-    if (!hold()) return end(Outcome::Fault, Why::Floor);
     const Outcome third = read(0xa5, now);
     if (third == Outcome::Fault) return end(third, r.why);
     uint32_t moved = 0;

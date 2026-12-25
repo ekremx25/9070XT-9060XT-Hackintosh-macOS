@@ -124,7 +124,6 @@ Revert|Geri al|元に戻す|还原
 Save {0}?|{0} kaydedilsin mi?|{0} を保存しますか？|保存 {0}？
 Save it|Kaydet|保存する|保存
 This is a big step. The picture can break or the Mac can freeze; save your open documents first. After a freeze the next start uses the stock values.|Bu büyük bir adım. Görüntü bozulabilir ya da Mac donabilir; önce açık belgelerinizi kaydedin. Donarsa sonraki açılış fabrika değerlerini kullanır.|変更幅が大きすぎる可能性があります。画面が乱れたり Mac がフリーズしたりすることがあるため、先に書類を保存してください。フリーズした場合、次回の起動では標準値を使います。|这是较大的调整。画面可能异常或 Mac 可能死机；请先保存打开的文稿。死机后，下次启动将使用默认值。
-Applied at once, without a restart, and again at every start.|Yeniden başlatmadan anında uygulanır, her açılışta yinelenir.|再起動なしですぐに適用され、起動のたびに再適用されます。|无需重启立即应用，并在每次启动时再次应用。
 Saved now, in force after a restart: the card takes these settings only while it starts, before the displays run at their high rates.|Şimdi kaydedilir, yeniden başlatınca devreye girer: kart bu ayarları yalnız açılışta, ekranlar yüksek hıza çıkmadan önce alır.|今保存し、再起動後に有効になります。カードがこれらの設定を受け付けるのは、ディスプレイが高リフレッシュレートになる前の起動時だけです。|现在保存，重启后生效：显卡只在启动时、显示器进入高刷新率之前接受这些设置。
  The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.| Aralıklar kartın kendi sınırlarında biter; voltaj yükseltilemez. Mac donarsa güç düğmesini basılı tutun: sonraki açılış kendiliğinden fabrika değerlerini kullanır.| 範囲はカード自身の上限までで、電圧は上げられません。Mac がフリーズしたら電源ボタンを長押ししてください。次回の起動では自動的に標準値を使います。| 范围以显卡自身限制为界，电压无法提高。如果 Mac 死机，请按住电源键：下次启动会自动使用默认值。
 Statistics|Değerler|統計|统计
@@ -279,7 +278,6 @@ VRAM|VRAM|VRAM|显存
 Automatic|Otomatik|自動|自动
 by app|uygulamaya göre|アプリ別|按应用
 Add ready-made modes: {0}|Hazır modları ekle: {0}|既成のモードを追加: {0}|添加预设模式：{0}
-changes at once|hemen değişir|すぐに変わります|立即生效
 changes after a restart|yeniden başlatınca değişir|再起動後に変わります|重启后生效
 Own|Özel|カスタム|自定义
 Zero RPM (the fans stop while the card is cool)|Zero RPM (kart serinken fanlar durur)|Zero RPM（冷えている間はファン停止）|Zero RPM（低温时风扇停转）

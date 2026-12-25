@@ -75,7 +75,7 @@ inline uint32_t watts(uint32_t board, uint32_t most, uint32_t pct) {
 // The highest clock must stay above the floor of this start (NVRAM navi48-gfxmin): a maximum below the minimum is not a request to send.
 inline uint32_t cap(uint32_t mhz, uint32_t floor) { return !mhz ? 0 : mhz < floor ? floor : mhz; }
 
-// 0.1.204: how long a change of the slot waits, in ms. Three in one second go out at once; more wait a second, so that a program that asks in a loop does
+// 0.1.205: how long a change of the slot waits, in ms. Three in one second go out at once; more wait a second, so that a program that asks in a loop does
 // not keep the card's mailbox busy.
 struct Pace {
     uint64_t second = 0; uint32_t count = 0;
