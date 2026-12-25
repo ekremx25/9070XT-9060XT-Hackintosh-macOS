@@ -33,19 +33,24 @@ not drop into its rest state and the graphics clock stays at the top. Choose wha
 | Browser video, window drawing (RX 9070 XT, 4K 160 Hz) | ~120-135 W, ~3300 MHz, hot spot 64-68 C | ~55 W, hot spot ~50-57 C, fan at its minimum |
 | Truly idle desktop | ~50-60 W | ~50-60 W (the same) |
 
-Switch it in **RDNA4 Control** (Performance -> Busy boost, version 1.1 or newer) or in Terminal, then restart:
+**Smart (from 0.10.10 on, recommended):** games and heavy programs keep the card at full clock as with ON; browsers, video and
+window drawing leave it as with OFF.
+
+Switch it in **RDNA4 Control** (Overclocking -> Busy boost; from version 1.18.5 on it applies at once) or in Terminal, then restart:
 
 ```bash
 sudo nvram navi48-boost=0   # OFF: cooler and quieter
 sudo nvram navi48-boost=2   # ON: highest performance (installer default)
+sudo nvram navi48-boost=3   # Smart: games and heavy programs only (0.10.10)
 ```
 
 Use `0` to turn it off, not `nvram -d`: on some machines a deleted key comes back after a restart.
 
 > **Türkçe:** Kurulum "busy boost"u **açık** bırakır: bir uygulama kartı kullandığı sürece saat en yüksekte kalır. En yüksek puan ve
 > FPS'i verir, ama tarayıcıda video izlerken bile kart ~120-135 W çeker ve ısınır. Kapalıyken aynı işlerde ~55 W ve ~50-57 °C,
-> fan sessiz; ağır oyunlarda FPS biraz düşebilir. RDNA4 Control'dan (Performans -> Busy boost) ya da yukarıdaki komutla
-> değiştirip yeniden başlatın: `0` = kapalı, `2` = açık.
+> fan sessiz; ağır oyunlarda FPS biraz düşebilir. 0.10.10 ile gelen **Smart** yalnızca oyunlarda ve
+> ağır programlarda açılır; önerilen budur. RDNA4 Control'dan (Overclocking -> Busy boost, hemen geçerli olur) ya da yukarıdaki
+> komutla değiştirip yeniden başlatın: `0` = kapalı, `2` = açık, `3` = Smart.
 
 
 ## Good to know before you start

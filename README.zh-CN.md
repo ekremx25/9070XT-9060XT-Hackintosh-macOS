@@ -18,6 +18,21 @@
 ![RX 9070 XT 在 macOS Tahoe 26.7.3 上运行英雄联盟，4K，196 FPS](docs/images/lol-rx9070xt.jpg)
 *RX 9070 XT，macOS Tahoe 26.7.3，4K，196 FPS（rc7m，Metal 285）。此结果对应当时的版本和硬件配置。*
 
+<table>
+<tr>
+<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="RX 9070 XT 运行《古墓丽影：崛起》，144 fps"></td>
+<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="RX 9070 XT 运行 Euro Truck Simulator 2，160 fps"></td>
+</tr>
+<tr>
+<td>RX 9070 XT 运行《古墓丽影：崛起》：此场景 144 fps（0.10.10 的内核驱动）</td>
+<td>RX 9070 XT 运行 Euro Truck Simulator 2，2560×1440：此场景 160 fps（0.10.10 的内核驱动）</td>
+</tr>
+</table>
+
+<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal 得分 181335" width="420">
+
+*RX 9070 XT，Geekbench 7.1.2 Metal：181,335；使用 0.10.10 的测试版本、降低的电压和 2650 MHz 显存（非出厂设置）。*
+
 ## 概述
 
 在使用 OpenCore 的 PC 上，用 AMD RDNA4 显卡运行 macOS 26（Tahoe）桌面的开源驱动。
@@ -29,25 +44,29 @@
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.9
+## 当前版本 — 0.10.10
 
-从版本页面下载 **RDNA4-macOS-0.10.9.dmg** 和 **SHA256SUMS-0.10.9.txt**。
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.9)
+从版本页面下载 **RDNA4-macOS-0.10.10.dmg**、**RDNA4-Control-1.18.5.dmg** 和 **SHA256SUMS-0.10.10.txt**。
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
-- **OpenGL 程序（Minecraft Java 1.21 及更早版本）** — 驱动绘制每个物体时的工作量大幅减少。以前每 1,000 次绘制要准备 1,990 个新的资源列表，现在约为 50 个。这项改动由 moka12579 编写（#36），并由其在 RX 9060 XT 上用 Minecraft 1.21.11 测得。在我们自己的测试程序中（每帧 4,000 次绘制），RX 9070 XT 从约 70 fps 提高到 128 fps。游戏能提高多少取决于场景和处理器。
-- **XFX RX 9070 XT 上的 HDMI 显示器** — 有些显卡的 DisplayPort 接口连接顺序不同（例如 XFX Swift），在这些显卡上，与 DisplayPort 显示器同时使用的 HDMI 显示器一直不亮。现在它会以 1920x1080、60 Hz 点亮。尚未有人在这类显卡上实际运行过。关闭方法：执行 `sudo nvram navi48-noforeignhdmi=1` 后重启。这类显卡仍不支持第二台 DisplayPort 显示器。
-- **以小分辨率启动** — 电脑以 1280x1024 或 1024x768 启动时，驱动会拒绝启动，所有画面都由处理器绘制。该问题在一位用户的报告中发现，现已修复；尚未有人确认以该分辨率启动的结果。
-- **Vulkan 游戏** — RDNA4 自带的 Vulkan 驱动现在以更大的数据块写入显存，游戏也不再每帧都等待显卡。提升幅度没有测量。只有在 RDNA4 Vulkan Games 中切换过的游戏才使用此驱动。
-- **RX 9060 XT** — Metal 驱动现在能正确识别这款显卡。由 moka12579 编写（#16）。
-- **已知问题** — 完整安装包只在一台 RX 9070 XT 上测试过。OpenGL 改动也在 RX 9060 XT 上运行过，其余部分没有。开启 HDR 时屏幕可能短暂变黑。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.9.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.9.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。可选工具 RDNA4 Control 1.2.3 和 Adobe AMD Fix 1.2 保持不变。
+<img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5 的 Overclocking 页面：实时读数、以百分比和瓦特表示的功耗上限、busy boost、频率和电压" width="860">
 
-0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）和 0.10.7（流畅的 HDR、DisplayPort 声音）带来的改进见[更新日志](CHANGELOG.md)。
+*Overclocking 页面。这些数值是开发者为自己的一块显卡设置的，并非推荐值。日常使用请将 **Busy boost** 设为 **Smart**，并把 **Minimum GPU Clock** 保持在最低值（关闭）。*
+
+- **RDNA4 Control 的 Overclocking 页面** — 可设置显卡的功耗上限（百分比或瓦特）、最高 GPU 频率、最高显存频率（RX 9070 系列）以及更低的电压，并在同一页面查看频率、电压、功耗和温度。驱动不接受超出显卡自身限制的数值。功耗上限立即生效；电压、频率和显存在重启后生效。如果 Mac 死机或被强制关机，显卡下次启动时会使用出厂值。
+- **随应用切换的配置文件** — 最多八个配置文件，各有自己的功耗上限、最高和最低 GPU 频率以及 busy boost。应用启动时配置文件生效，应用结束时恢复。主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能切换，视频不会中断；在 60 Hz 下，切换可能要等视频结束。RDNA4 Control 必须保持运行。思路和布局来自 Linux 上的 [LACT](https://github.com/ilya-zlobintsev/LACT)，代码由本项目自行编写。
+- **智能 busy boost** — 在 Off 和 Always 之外新增第三个选项：游戏和高负载程序让显卡保持最高频率，浏览器和视频则不会。更新会保留您的设置；请在 Overclocking 页面选择 Smart。现在无需重启。
+- **Metal 性能** — 自 12 月 6 日的版本起，窗口绘制会让显卡在两段工作之间进入休息状态，Geekbench 7 因此损失约 5 %。现已修复。
+- **RDNA4 Control 1.18.5** — 全新窗口、可自选读数的菜单栏面板、Zero RPM 开关，除英语外还有土耳其语、日语和中文。风扇设置在重启后生效。
+- **已知问题** — 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。电压过低或频率过高会使 Mac 死机；我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。开启 HDR 时屏幕可能短暂变黑。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.10.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.10.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
+
+0.10.9（每次绘制工作量大幅减少的 OpenGL、XFX 显卡的 HDMI）和 0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）带来的改进见[更新日志](CHANGELOG.md)。
 
 ## 安装要求
 
 - 使用 OpenCore 的 PC，安装 AMD Radeon RX 9070、RX 9070 XT 或 RX 9060 XT。
-- macOS 26 Tahoe；已记录的测试系统使用 26.7.2、26.7.3 和 26.7.4。
+- macOS 26 Tahoe；已记录的测试系统使用 26.7.2 至 26.7.5。
 - 约 2 GB 可用磁盘空间、管理员账户，以及 U 盘中的可用 EFI 备份。
 - OpenCore 的 `Misc -> Security -> Vault` 设置为 `Optional`，`csr-active-config` 设置为 `03000000`。
 
@@ -77,12 +96,13 @@ macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](ht
 |---|---|
 | 桌面与 Metal | WindowServer 和应用使用 Metal |
 | OpenGL | 通过 Apple 的 GL-on-Metal 渲染器运行；在每帧 4,000 次绘制的测试程序中，0.10.9 从约 70 fps 提高到 128 fps（RX 9070 XT） |
-| Vulkan 游戏 | 在 **RDNA4 Vulkan Games** 中切换过的游戏使用 RDNA4 自带的 Vulkan 驱动；Euro Truck Simulator 2 在 2560×1440 下达到 110–120 fps（0.10.8，RX 9070 XT） |
+| Vulkan 游戏 | 在 **RDNA4 Vulkan Games** 中切换过的游戏使用 RDNA4 自带的 Vulkan 驱动；Euro Truck Simulator 2 在 2560×1440 下达到 110–120 fps（0.10.8，RX 9070 XT），在上图场景中为 160 fps（0.10.10） |
 | 显示器 | 参考 4K DP 显示器 160 Hz，副屏 165 Hz；根据 EDID 列出模式，HDMI 模式取决于显示布局 |
 | 热插拔 | 副屏插拔与换接口测试，包括视频播放时；主屏换接口需要选择启用 |
 | 网页图形 | WebGL、Safari WebGPU 计算和 PNG 回读；各版本检查见版本说明 |
 | 缩放 HiDPI | 参考 4K 显示器上的缩放绘制模式 |
 | 视频 | H.264/HEVC 解码与编码、VP9 和 AV1 路径；硬件可用性取决于编码格式、分辨率、应用与版本验证 |
+| 超频与配置文件 | 在显卡自身限制内设置功耗上限、频率、显存和更低的电压；随应用切换的配置文件（0.10.10，RX 9070 XT；未在 RX 9060 XT 上测试） |
 | 风扇 | 显卡自动曲线、Quiet/Cool 预设、常转及自定义五点曲线 |
 | 传感器 | 加速器统计和可选 VirtualSMC 集成；RX 9060 XT 遥测有独立设置 |
 
@@ -92,7 +112,7 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 
 | 显卡 | 板卡 | 使用记录 | 对应版本 |
 |---|---|---|---|
-| RX 9070 XT | PowerColor（PCI 子系统 148c:2435） | 开发者日常使用，DP 4K 160 Hz + 1080p 165 Hz；0.10.0 的 GPU 检查和 0.10.9 的 OpenGL 画面测试 | 0.1.9–0.10.9 |
+| RX 9070 XT | PowerColor（PCI 子系统 148c:2435） | 开发者日常使用，DP 4K 160 Hz + 1080p 165 Hz；0.10.0 的 GPU 检查和 0.10.9 的 OpenGL 画面测试；0.10.10 运行《古墓丽影：崛起》和 Euro Truck Simulator 2 | 0.1.9–0.10.10 |
 | RX 9070 XT | XFX，包括 Swift | 用户报告 Metal 桌面、DP 2560×1440 144 Hz 和 2560×1080 200 Hz。到 0.10.8 为止，同时连接的 HDMI 显示器不亮；0.10.9 应能点亮，但尚未在这款显卡上确认 | rc6c–rc6v、0.10.8，[#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2)、[#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE（1da2:a493） | 测试者报告桌面/Metal、DP + HDMI、仅 HDMI 与硬件视频；Geekbench Metal 89,469 和 97,573；16 GB 板卡配 DP 2560×1440 显示器报告 0.1.9 正常 | rc4r–rc6x、0.1.9 |
 | RX 9060 XT | Sapphire Nitro+ 16 GB | 用户报告 DP 启用时 HDMI 黑屏，以及 310 Hz 显示器最高仅列出 240 Hz；测试者用 HDMI 试验版确认了 HDMI 副屏和 120/240 Hz 切换，310 Hz 未确认 | 0.1.9，[#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
@@ -118,6 +138,8 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 ## 致谢
 
 本项目建立在 Navi48 / Cobalt64、RDNA4FB（Sunneva N. Mariu）、Mesa RADV、包含 NullMoth Systems 修改的 metal2vulkan（Anees Iqbal）、AMD Linux amdgpu 代码和固件、Lilu、OpenCore、AMFIAnchor（acidanthera、b00t0x）以及 rcodesign（Gregory Szorc）的工作之上。
+
+Overclocking 页面和配置文件的思路与布局参照 [LACT](https://github.com/ilya-zlobintsev/LACT)（Ilya Zlobintsev，MIT），菜单栏面板受 [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils)（DrogaBox）启发。两者的代码均未使用。
 
 AV1/VP9 解析器、插件结构和 YouTube 用户脚本使用了 DrogaBox 与 Izzy 的工作。[vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT 声明](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 

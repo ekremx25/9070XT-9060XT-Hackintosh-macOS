@@ -2,6 +2,15 @@
 
 [← Back to the README](../README.md)
 
+## 0.10.10
+
+- **Overclocking and undervolting can freeze the Mac.** One freeze was seen while this was tested on an RX 9070 XT: after about 18 minutes in
+  Euro Truck Simulator 2 with -60 mV, -70 MHz and VRAM at 2650 MHz. Which of the values caused it is not known. The next start was at
+  stock values, as intended. Go in small steps and play for a while before the next one.
+- **Not run on an RX 9060 XT:** the Overclocking page and the profiles. Without the card's own limits the settings stay off.
+- **Main monitor at 60 Hz:** a profile change can wait for a playing video, and clocks, voltage and watts are not read during it.
+- The watt box of the power limit moves in steps of about 3 W: the driver takes whole percents.
+
 ## 0.10.0
 
 The release notes describe the validation scope and the packaged component versions.

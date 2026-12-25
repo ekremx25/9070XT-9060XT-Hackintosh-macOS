@@ -13,9 +13,9 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-236 names: 20 settings, 26 named in the notes, 190 for development.
+236 names: 21 settings, 26 named in the notes, 189 for development.
 
-## Settings (20): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (21): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -37,6 +37,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-n44sensors` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmi3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-rotate2` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
+| `navi48-tune` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_tune_live.inc` | tools/rdna4-control |
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` | tools/depth10 |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
@@ -71,7 +72,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (190): no user document
+## Development (189): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -218,7 +219,6 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-surfalign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | services/navi48 |
 | `navi48-sysscale` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-test-defer` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-tune` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_tune_live.inc` | tools/rdna4-control |
 | `navi48-tune-run` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/kernel_smu_fan_generic.inc` | tools/rdna4-control |
 | `navi48-uqwide` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-usbquiesce` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupUsbQuiesce.inc` |  |

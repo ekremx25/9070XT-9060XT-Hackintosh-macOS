@@ -22,7 +22,7 @@
 | `services` | boot-time services (boot guard, desktop start, video capabilities, application allow-list) | MIT |
 | `installer` | the one-click installer, settings, report and uninstall apps | MIT |
 | `tools/navi4xprobe` | a read-only identification kext for testers with new cards | MIT |
-| `tools/rdna4-control` | `RDNA4 Control.app`: fan curve editor, live hot spot / fan graph and menu-bar readout, busy boost, GPU clock floor, AV1 / Safari video status (DMG in Releases) | MIT |
+| `tools/rdna4-control` | `RDNA4 Control.app`: Overclocking page, settings profiles that switch with the app, fan curve editor, menu bar panel and readings, busy boost, AV1 / Safari video status (DMG in Releases) | MIT |
 | `tools/youtube-av1` | `youtube-prefer-av1.user.js`: optional Tampermonkey script that makes YouTube send AV1 to Edge / Chrome at the larger sizes too; video plays on the card without it (from wh0ami7/vcn-video-decoders) | MIT |
 | `tools/adobe-amd` | Adobe AMD Fix: automatic MKL patch so Photoshop / Premiere / Media Encoder run on AMD Ryzen, re-applied after every Adobe update; optional AdobeWatch (DMG in Releases) | MIT |
 | `tools/smcnavi48gpu` | `SMCNavi48GPU.kext` (VirtualSMC plugin: GPU temperatures as SMC keys) and the `n48smu` service that feeds it | MIT |

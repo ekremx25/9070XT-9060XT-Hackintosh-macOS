@@ -18,6 +18,21 @@
 ![macOS Tahoe 26.7.3 üzerinde RX 9070 XT ile League of Legends, 4K, 196 FPS](docs/images/lol-rx9070xt.jpg)
 *RX 9070 XT ile League of Legends, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285). Bu sonuç belirtilen sürüm ve sisteme aittir.*
 
+<table>
+<tr>
+<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="RX 9070 XT ile Rise of the Tomb Raider, 144 FPS"></td>
+<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="RX 9070 XT ile Euro Truck Simulator 2, 160 FPS"></td>
+</tr>
+<tr>
+<td>RX 9070 XT ile Rise of the Tomb Raider: bu sahnede 144 FPS (0.10.10'un çekirdek sürücüsü)</td>
+<td>RX 9070 XT ile Euro Truck Simulator 2, 2560×1440: bu sahnede 160 FPS (0.10.10'un çekirdek sürücüsü)</td>
+</tr>
+</table>
+
+<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal puanı 181335" width="420">
+
+*RX 9070 XT ile Geekbench 7.1.2 Metal: 181.335; 0.10.10'un bir deneme sürümü, düşürülmüş voltaj ve 2650 MHz VRAM ile (fabrika ayarı değil).*
+
 ## Genel bakış
 
 OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kartıyla çalıştıran açık bir sürücü yığını.
@@ -29,25 +44,29 @@ OpenCore kullanan bir PC'de macOS 26 (Tahoe) masaüstünü AMD RDNA4 ekran kart�
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.9
+## Güncel sürüm — 0.10.10
 
-Sürüm sayfasından **RDNA4-macOS-0.10.9.dmg** ve **SHA256SUMS-0.10.9.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.9)
+Sürüm sayfasından **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** ve **SHA256SUMS-0.10.10.txt** dosyalarını indirin.
+[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
-- **OpenGL programları (Minecraft Java 1.21 ve öncesi)** — Sürücü çizdiği her nesne için artık çok daha az iş yapıyor. 1.000 çizimde 1.990 yeni kaynak listesi hazırlıyordu, şimdi yaklaşık 50 hazırlıyor. Değişikliği yazan moka12579 bunu RX 9060 XT'de Minecraft 1.21.11 ile ölçtü (#36). Karede 4.000 çizim yapan kendi test programımızda RX 9070 XT yaklaşık 70 FPS'ten 128 FPS'e çıktı. Bir oyunun ne kadar hızlanacağı sahneye ve işlemciye bağlı.
-- **XFX RX 9070 XT kartlarda HDMI monitör** — DisplayPort yuvalarını farklı sırayla bağlayan kartlarda (örneğin XFX Swift), DisplayPort monitörün yanındaki HDMI monitör karanlık kalıyordu. Artık 1920x1080, 60 Hz'de açılıyor. Böyle bir kartta henüz kimse denemedi. Kapatmak için: `sudo nvram navi48-noforeignhdmi=1`, sonra yeniden başlatın. Bu kartlarda ikinci DisplayPort monitör hâlâ desteklenmiyor.
-- **Küçük görüntüyle açılış** — Bilgisayar 1280x1024 ya da 1024x768 ile açıldığında sürücü başlamayı reddediyor, her şeyi işlemci çiziyordu. Bir kullanıcının raporunda bulundu ve düzeltildi; bu boyutta bir açılış henüz doğrulanmadı.
-- **Vulkan oyunları** — RDNA4'ün kendi Vulkan sürücüsü kartın belleğine artık daha büyük parçalar hâlinde yazıyor, oyun da her karede kartı beklemiyor. Kazanç ölçülmedi. Bu sürücüyü yalnızca RDNA4 Vulkan Games ile çevrilen oyunlar kullanır.
-- **RX 9060 XT** — Metal sürücüsü bu kartı artık doğru tanıyor. moka12579 yazdı (#16).
-- **Bilinen sorunlar** — Paketin tamamı tek bir RX 9070 XT'de denendi. OpenGL değişikliği RX 9060 XT'de de çalıştırıldı, kalanı o kartta denenmedi. HDR açılırken ekran kısa süre kararabilir.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyayı `SHA256SUMS-0.10.9.txt` ile doğrulayın, `RDNA4-macOS-0.10.9.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. İsteğe bağlı RDNA4 Control 1.2.3 ve Adobe AMD Fix 1.2 değişmedi.
+<img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5, Overclocking sayfası: anlık değerler, yüzde ve watt olarak güç sınırı, busy boost, hızlar ve voltaj" width="860">
 
-0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ve 0.10.7 (akıcı HDR, DisplayPort üzerinden ses) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
+*Overclocking sayfası. Değerler geliştiricinin kendi kartı içindir, öneri değildir.*
+
+- **RDNA4 Control'da Overclocking sayfası** — Kartın güç sınırını (yüzde ya da watt), en yüksek GPU hızını, en yüksek VRAM hızını (RX 9070 ailesi) ve daha düşük bir voltajı ayarlayın; hız, voltaj, watt ve sıcaklık aynı sayfada görünür. Sürücü kartın kendi sınırlarının dışında bir değer kabul etmez. Güç sınırı hemen, voltaj, hızlar ve VRAM yeniden başlatınca geçerli olur. Mac donarsa ya da zorla kapatılırsa kart bir sonraki açılışta fabrika değerleriyle başlar.
+- **Uygulamayla değişen profiller** — En çok sekiz profil; her birinin kendi güç sınırı, en yüksek ve en düşük GPU hızı ve busy boost ayarı var. Profil, uygulaması açılınca devreye girer, kapanınca biter. Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse bu, video oynarken de olur ve video durmaz; 60 Hz'de değişiklik videoyu bekleyebilir. RDNA4 Control açık olmalıdır. Fikir ve yerleşim Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan geliyor; kod bize ait.
+- **Akıllı busy boost** — Off ve Always'in yanında üçüncü seçenek: oyunlar ve ağır programlar kartı en yüksek hızda tutar, tarayıcı ve video tutmaz. Güncelleme sizin ayarınızı değiştirmez; Overclocking sayfasında Smart'ı seçin. Artık yeniden başlatma gerekmiyor.
+- **Metal hızı** — 6 Aralık sürümlerinden beri pencere çizimi, kartı iki iş arasında dinlenmeye geçiriyor ve Geekbench 7'de yaklaşık %5 kaybettiriyordu. Düzeltildi.
+- **RDNA4 Control 1.18.5** — Yeni pencere, seçtiğiniz değerleri gösteren menü çubuğu paneli, Zero RPM düğmesi ve İngilizcenin yanında Türkçe, Japonca ve Çince. Fan değişiklikleri yeniden başlatınca geçerli olur.
+- **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+
+0.10.9 (çizim başına çok daha az iş yapan OpenGL, XFX kartlarda HDMI) ve 0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
 
 ## Gereksinimler
 
 - AMD Radeon RX 9070, RX 9070 XT ya da RX 9060 XT takılı, OpenCore kullanan bir PC.
-- macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2, 26.7.3 ve 26.7.4 kullanır.
+- macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2 ile 26.7.5 arasındaki sürümleri kullanır.
 - Yaklaşık 2 GB boş disk alanı, yönetici hesabı ve USB bellekte çalışan EFI klasörünüzün yedeği.
 - OpenCore'da `Misc -> Security -> Vault` için `Optional`, `csr-active-config` için `03000000` değeri.
 
@@ -77,12 +96,13 @@ Bu sonuçlar belirli sürümlere ve donanım düzenlerine aittir; her sürümde 
 |---|---|
 | Masaüstü ve Metal | WindowServer ve uygulamalar Metal kullanır |
 | OpenGL | Apple'ın GL-on-Metal katmanıyla çalışır; karede 4.000 çizim yapan test programımızda 0.10.9 ile yaklaşık 70 FPS'ten 128 FPS'e çıktı (RX 9070 XT) |
-| Vulkan oyunları | **RDNA4 Vulkan Games** ile çevrilen oyunlar RDNA4'ün kendi Vulkan sürücüsünü kullanır; Euro Truck Simulator 2, 2560×1440'ta 110–120 FPS ile çalıştı (0.10.8, RX 9070 XT) |
+| Vulkan oyunları | **RDNA4 Vulkan Games** ile çevrilen oyunlar RDNA4'ün kendi Vulkan sürücüsünü kullanır; Euro Truck Simulator 2, 2560×1440'ta 110–120 FPS (0.10.8, RX 9070 XT), yukarıdaki sahnede 160 FPS (0.10.10) ile çalıştı |
 | Ekranlar | Referans 4K DisplayPort monitörde 160 Hz, ikinci ekranda 165 Hz; EDID'ye göre modlar ve ekran düzenine bağlı HDMI modları |
 | Çalışırken bağlantı | Video oynatımı sırasında da ikinci ekranı takma, çıkarma ve taşıma testleri; ana ekranı taşıma isteğe bağlıdır |
 | Web grafikleri | WebGL, Safari WebGPU hesaplaması ve PNG okuması; sürüme özel kontroller sürüm notlarında |
 | Ölçekli HiDPI | Referans 4K monitörde ölçekli çizim modları |
 | Video | H.264/HEVC çözme ve kodlama, VP9 ve AV1 yolları; donanım kullanımı codec, çözünürlük, uygulama ve sürüm doğrulamasına bağlıdır |
+| Hız aşırtma ve profiller | Kartın kendi sınırları içinde güç sınırı, hızlar, VRAM ve daha düşük voltaj; uygulamayla değişen profiller (0.10.10, RX 9070 XT; RX 9060 XT'de denenmedi) |
 | Fanlar | Kartın otomatik eğrisi, Quiet/Cool önayarları, sürekli fan ve özel beş noktalı eğri |
 | Sensörler | Hızlandırıcı istatistikleri ve isteğe bağlı VirtualSMC; RX 9060 XT telemetrisinin ayrı ayarları vardır |
 
@@ -90,13 +110,13 @@ HDR, VRR, fan, video ve sensör ayarları kılavuzda açıklanır. [Ayarlar](doc
 
 Açılış çözünürlüğü için bir şey yapmanız gerekmez: RDNA4 Install (0.10.6 ve sonrası) EFI `config.plist` içindeki OpenCore `UEFI -> Output -> Resolution` değeri boş veya 2560 pikselden darsa onu `Max` yapar. `Max` ile açılışta görüntü gelmezse monitörün desteklediği bir değer yazın (örneğin `3840x2160`, `2560x1440`); kurucu buna dokunmaz. macOS masaüstü çözünürlüğünü ve Hz değerini ayrıca Sistem Ayarları -> Ekranlar bölümünden ayarlayın.
 
-RDNA4 Control -> Performance bölümünde normal kullanım için **Busy boost** seçeneğini kapatın ve **GPU clock floor -> Use a floor** işaretini kaldırın. Frekans tabanı boşta güç tüketimini artırır.
+RDNA4 Control -> Overclocking sayfasında normal kullanım için **Busy boost**'u **Smart** yapın ve **Minimum GPU Clock** değerini en altta (kapalı) bırakın. En düşük hız boşta güç tüketimini artırır.
 
 ## Çalıştırıldığı kartlar
 
 | Kart | Model | Kayıtlı kullanım | Bildirilen sürüm |
 |---|---|---|---|
-| RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; 0.10.0'ın GPU kontrolleri ve 0.10.9'un OpenGL görüntü testi | 0.1.9–0.10.9 |
+| RX 9070 XT | PowerColor (PCI alt sistem 148c:2435) | Geliştiricinin günlük sistemi; DisplayPort'ta 4K 160 Hz + 1080p 165 Hz; 0.10.0'ın GPU kontrolleri ve 0.10.9'un OpenGL görüntü testi; 0.10.10 ile Rise of the Tomb Raider ve Euro Truck Simulator 2 | 0.1.9–0.10.10 |
 | RX 9070 XT | Swift dahil XFX | Metal masaüstü, DisplayPort'ta 2560×1440 144 Hz ve 2560×1080 200 Hz kullanıcı bildirimleri. Yanındaki HDMI monitör 0.10.8'e kadar karanlık kalıyordu; 0.10.9'un açması bekleniyor, bu kartta henüz doğrulanmadı | rc6c–rc6v, 0.10.8, [#2](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/2) ve [#3](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/3) |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | Masaüstü/Metal, DP + HDMI, yalnız HDMI ve donanımla video bildirimleri; Geekbench Metal sonuçları 89.469 ve 97.573; 16 GB kart ve 2560×1440 DP ekranla 0.1.9 sorunsuz bildirildi | rc4r–rc6x, 0.1.9 |
 | RX 9060 XT | Sapphire Nitro+ 16 GB | DP açıkken HDMI karanlık ve 310 Hz monitörde 240 Hz sınırı bildirildi; HDMI ikinci ekran ve 120/240 Hz geçişleri tester tarafından doğrulandı; 310 Hz doğrulanmadı | 0.1.9, [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
@@ -122,6 +142,8 @@ Sürümü, kart modelini, macOS sürümünü, monitörleri ve bağlantıları ya
 ## Emeği geçenler
 
 Bu çalışma Navi48 / Cobalt64 temelleri, RDNA4FB (Sunneva N. Mariu), Mesa RADV, NullMoth Systems değişiklikleriyle metal2vulkan (Anees Iqbal), AMD'nin Linux amdgpu kodu ve firmware'i, Lilu, OpenCore, AMFIAnchor (acidanthera, b00t0x) ve rcodesign (Gregory Szorc) üzerine kurulmuştur.
+
+Overclocking sayfası ve ayar profilleri fikir ve yerleşim olarak [LACT](https://github.com/ilya-zlobintsev/LACT)'ı (Ilya Zlobintsev, MIT) izler; menü çubuğu paneli [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils)'tan (DrogaBox) esinlendi. İkisinin de kodu kullanılmadı.
 
 AV1/VP9 ayrıştırıcısı, eklenti yapısı ve YouTube betiği DrogaBox ile Izzy'nin çalışmasından yararlanır. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT bildirimi](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 

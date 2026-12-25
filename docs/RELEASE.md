@@ -15,6 +15,8 @@ Use the latest verified utility builds; their version numbers need not match the
 
 For `v0.10.2`, the carried-forward files are `Adobe-AMD-Fix-1.2.dmg` (`d0e75e398f5017b3f77df15b83e979d783b9e9cf091917e6e2c828890fae97bb`) and `RDNA4-Control-1.2.3.dmg` (`cc10fc47b5f2dd5868de26d6c6a5bb8d570c5e3ff90fa77ea5f77a8b845ba8df`).
 
+`v0.10.10` carries RDNA4 Control 1.18.5, built from `tools/rdna4-control`, and the same Adobe AMD Fix 1.2. Its kernel driver (0.1.210) is the build that ran on the test Mac on 25 and 26 Dec 2026; every other driver file in the DMG is that of 0.10.9.
+
 ## What is in the DMG
 
 `RDNA4-macOS-<version>.dmg` holds three apps (Install, Report, Uninstall), `READ FIRST.txt`, `README.txt`, `LICENSES` and `Tools`.

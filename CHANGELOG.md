@@ -3,6 +3,38 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.10.10
+
+### English
+
+- **Overclocking page in RDNA4 Control** — Set the card's power limit (in percent or watts), highest GPU clock, highest VRAM clock (RX 9070 family) and a lower voltage, and see clocks, voltage, watts and temperatures on the same page. The driver takes nothing outside the card's own limits. The power limit applies at once; voltage, clocks and VRAM after a restart. If the Mac freezes or is forced off, the card starts at its stock values next time.
+- **Profiles that switch with the app** — Up to eight profiles, each with its own power limit, highest and lowest GPU clock and busy boost. A profile takes over when its app starts and ends with it. With a DisplayPort main monitor above 60 Hz this also works while a video plays, and the video goes on; at 60 Hz the change can wait for the video. RDNA4 Control must be running. The idea and the layout come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux; the code is our own.
+- **Smart busy boost** — A third setting beside Off and Always: games and heavy programs keep the card at full clock, browsers and video do not. An update keeps your setting; choose Smart on the Overclocking page. It no longer needs a restart.
+- **Metal speed** — Since the versions of 6 December, window drawing made the card rest between two bursts of work, which cost about 5 % in Geekbench 7. That is fixed.
+- **RDNA4 Control 1.18.5** — New window, a panel in the menu bar with the readings you choose, a Zero RPM switch, and Turkish, Japanese and Chinese texts beside English. Fan changes apply after a restart.
+- **Known issues** — Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there. Too low a voltage or too high a clock can freeze the Mac; it froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps. The screen can go black for a moment when HDR is turned on.
+- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
+
+### Türkçe
+
+- **RDNA4 Control'da Overclocking sayfası** — Kartın güç sınırını (yüzde ya da watt), en yüksek GPU hızını, en yüksek VRAM hızını (RX 9070 ailesi) ve daha düşük bir voltajı ayarlayın; hız, voltaj, watt ve sıcaklık aynı sayfada görünür. Sürücü kartın kendi sınırlarının dışında bir değer kabul etmez. Güç sınırı hemen, voltaj, hızlar ve VRAM yeniden başlatınca geçerli olur. Mac donarsa ya da zorla kapatılırsa kart bir sonraki açılışta fabrika değerleriyle başlar.
+- **Uygulamayla değişen profiller** — En çok sekiz profil; her birinin kendi güç sınırı, en yüksek ve en düşük GPU hızı ve busy boost ayarı var. Profil, uygulaması açılınca devreye girer, kapanınca biter. Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse bu, video oynarken de olur ve video durmaz; 60 Hz'de değişiklik videoyu bekleyebilir. RDNA4 Control açık olmalıdır. Fikir ve yerleşim Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan geliyor; kod bize ait.
+- **Akıllı busy boost** — Off ve Always'in yanında üçüncü seçenek: oyunlar ve ağır programlar kartı en yüksek hızda tutar, tarayıcı ve video tutmaz. Güncelleme sizin ayarınızı değiştirmez; Overclocking sayfasında Smart'ı seçin. Artık yeniden başlatma gerekmiyor.
+- **Metal hızı** — 6 Aralık sürümlerinden beri pencere çizimi, kartı iki iş arasında dinlenmeye geçiriyor ve Geekbench 7'de yaklaşık %5 kaybettiriyordu. Düzeltildi.
+- **RDNA4 Control 1.18.5** — Yeni pencere, seçtiğiniz değerleri gösteren menü çubuğu paneli, Zero RPM düğmesi ve İngilizcenin yanında Türkçe, Japonca ve Çince. Fan değişiklikleri yeniden başlatınca geçerli olur.
+- **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+
+### 简体中文
+
+- **RDNA4 Control 的 Overclocking 页面** — 可设置显卡的功耗上限（百分比或瓦特）、最高 GPU 频率、最高显存频率（RX 9070 系列）以及更低的电压，并在同一页面查看频率、电压、功耗和温度。驱动不接受超出显卡自身限制的数值。功耗上限立即生效；电压、频率和显存在重启后生效。如果 Mac 死机或被强制关机，显卡下次启动时会使用出厂值。
+- **随应用切换的配置文件** — 最多八个配置文件，各有自己的功耗上限、最高和最低 GPU 频率以及 busy boost。应用启动时配置文件生效，应用结束时恢复。主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能切换，视频不会中断；在 60 Hz 下，切换可能要等视频结束。RDNA4 Control 必须保持运行。思路和布局来自 Linux 上的 [LACT](https://github.com/ilya-zlobintsev/LACT)，代码由本项目自行编写。
+- **智能 busy boost** — 在 Off 和 Always 之外新增第三个选项：游戏和高负载程序让显卡保持最高频率，浏览器和视频则不会。更新会保留您的设置；请在 Overclocking 页面选择 Smart。现在无需重启。
+- **Metal 性能** — 自 12 月 6 日的版本起，窗口绘制会让显卡在两段工作之间进入休息状态，Geekbench 7 因此损失约 5 %。现已修复。
+- **RDNA4 Control 1.18.5** — 全新窗口、可自选读数的菜单栏面板、Zero RPM 开关，除英语外还有土耳其语、日语和中文。风扇设置在重启后生效。
+- **已知问题** — 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。电压过低或频率过高会使 Mac 死机；我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。开启 HDR 时屏幕可能短暂变黑。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.10.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.10.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
+
 ## 0.10.9
 
 ### English

@@ -36,8 +36,27 @@ more than a 160 Hz frame has time for). If the desktop or HDR stutters, choose t
 | What | How |
 |---|---|
 | **Safari on the card** (on by default since rc7l) | RDNA4 Settings -> "Safari on the card", or RDNA4 Control -> Video. Quit Safari and open it again. |
-| **Fans** (Automatic / Quiet / Cool / always on) | RDNA4 Settings (in Applications -> RDNA4). Your own curve: **RDNA4 Control** (separate DMG on the Releases page) -> Fans. Takes effect after a restart. |
-| **Busy boost, GPU clock floor** | RDNA4 Control, see [Busy boost](INSTALL.md#busy-boost-speed-or-a-cooler-card-your-choice). |
+| **Fans** (Automatic / Quiet / Cool / always on) | RDNA4 Settings (in Applications -> RDNA4). Your own curve and the Zero RPM switch: **RDNA4 Control** (separate DMG on the Releases page) -> Fan. Takes effect after a restart. |
+| **Busy boost** (Off / Smart / Always) | RDNA4 Control -> Overclocking, at once; see [Busy boost](INSTALL.md#busy-boost-speed-or-a-cooler-card-your-choice). |
+| **Power limit, clocks, VRAM, voltage** (0.10.10) | RDNA4 Control 1.18.5 -> Overclocking, then Apply. The power limit applies at once, the rest after a restart. See below. |
+| **Profiles for apps** (0.10.10) | RDNA4 Control -> the Profile button at the top left. See below. |
+
+### Overclocking, undervolting and profiles (0.10.10)
+
+Tested on one RX 9070 XT, not on an RX 9060 XT. If the driver does not find the card's own limits, these settings stay off.
+
+- **What can be set:** the power limit (on our card 70 to 110 %), the highest GPU clock, the lowest GPU clock (300 to 2000 MHz), the
+  highest VRAM clock (RX 9070 family) and a voltage up to 120 mV below stock. A voltage above stock is not possible.
+- **Go in small steps.** A voltage too low or a clock too high can freeze the Mac, sometimes only after a while in a game. After a freeze, a
+  forced power-off or a power cut the driver keeps the card at its stock values until you apply the settings again.
+- **Back to stock by hand:** `sudo nvram navi48-tune=0:0`, then restart.
+- **Profiles:** at most eight. Each has its own power limit, highest and lowest GPU clock and busy boost, and rules that say when it is used
+  (an app runs, or is in front). The first profile in the list that fits wins; when none fits, Default is used. These settings change at
+  once. Voltage, clock offset and VRAM clock are kept in every profile too, but the card takes them at a start only: choose under
+  "Loaded at the next start" whose values it gets.
+- **During a video** the profile changes and the video goes on when the main monitor is on DisplayPort above 60 Hz. At 60 Hz a change can
+  wait until the video ends, and the readings pause while it plays.
+- RDNA4 Control must be running (it can open at login). When it is closed, the card goes back to Default after about two minutes.
 
 ### RX 9060 XT sensors
 
@@ -131,7 +150,11 @@ for the same app / view. It is not a fault and needs no action.
 > - **İpucu:** 4K monitör "3008 x 1692 gibi görünür" ayarında masaüstü 160 Hz'de çok ağırlaşır; takılma olursa Ekranlar'dan
 >   varsayılan 4K boyutunu seçin.
 > - **Safari ekran kartında** (rc7l'den beri varsayılan açık): RDNA4 Settings -> "Safari on the card" ya da RDNA4 Control -> Video.
-> - **Fanlar:** RDNA4 Settings (Uygulamalar -> RDNA4); kendi eğriniz için **RDNA4 Control** -> Fans; yeniden başlatınca etkili olur.
+> - **Fanlar:** RDNA4 Settings (Uygulamalar -> RDNA4); kendi eğriniz ve Zero RPM için **RDNA4 Control** -> Fan; yeniden başlatınca etkili olur.
+> - **Hız aşırtma, voltaj düşürme ve profiller** (0.10.10; bir RX 9070 XT'de denendi): **RDNA4 Control 1.18.5** -> Overclocking, sonra Apply. Güç sınırı hemen,
+>   hızlar, VRAM ve voltaj yeniden başlatınca geçerli olur. Küçük adımlarla gidin: fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir.
+>   Donmadan sonra kart kendiliğinden fabrika değerleriyle açılır. Elle geri almak: `sudo nvram navi48-tune=0:0`, yeniden başlatın.
+>   Profiller sol üstteki Profile düğmesinde: uygulama açılınca güç sınırı, GPU hızı ve busy boost kendiliğinden değişir. RDNA4 Control açık kalmalıdır.
 > - **Sorun olursa** yeni düzeltmeleri kapatan anahtarlar (yukarıdaki tablo): boot-arg olanlar `EFI/OC/config.plist` -> NVRAM -> Add ->
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` satırının sonuna boşlukla eklenir, kaydedilip yeniden başlatılır; dosya
 >   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.
@@ -160,7 +183,11 @@ for the same app / view. It is not a fault and needs no action.
 >   之后重启。
 > - **提示：** 4K 显示器设为"看起来像 3008 x 1692"时，160 Hz 下桌面负担大得多；如有卡顿，请在显示器设置中选择默认 4K 尺寸。
 > - **Safari 使用显卡**（自 rc7l 起默认开启）：RDNA4 Settings -> "Safari on the card"，或 RDNA4 Control -> Video。
-> - **风扇：** RDNA4 Settings（应用程序 -> RDNA4）；自定义曲线用 **RDNA4 Control** -> Fans；重启后生效。
+> - **风扇：** RDNA4 Settings（应用程序 -> RDNA4）；自定义曲线和 Zero RPM 用 **RDNA4 Control** -> Fan；重启后生效。
+> - **超频、降压和配置文件**（0.10.10；在一台 RX 9070 XT 上测试过）：**RDNA4 Control 1.18.5** -> Overclocking，然后点 Apply。功耗上限立即生效，
+>   频率、显存和电压在重启后生效。请小步调整：电压过低或频率过高会使 Mac 死机。死机后显卡会自动以出厂值启动。
+>   手动恢复：`sudo nvram navi48-tune=0:0`，然后重启。配置文件在左上角的 Profile 按钮中：应用启动时，功耗上限、GPU 频率和 busy boost
+>   会自动切换。RDNA4 Control 必须保持运行。
 > - **RX 9060 XT 传感器**　传感器测试镜像默认开启。执行 `sudo nvram navi48-n44sensors=0` 关闭，设为 `1` 开启，执行 `sudo nvram -d navi48-n44sensors` 恢复安装包默认值。修改后重启。查看 [IORegistry 验证命令](#rx-9060-xt-sensors)。
 > - **iStat Menus 温度同步**　`n44sensors2` 安装包为启用 VirtualSMC 的 RX 9060 XT 添加 `SMCNavi48GPU.kext`。MacPro7,1 的“显卡 1”对应热点，“显卡 2”对应同一张卡的显存温度。要单独停用同步，在 OpenCore 的 `Kernel → Add` 中关闭此插件并重启。
 > - **出现问题时**可关闭新修复的开关（见上表）：boot-arg 类在 `EFI/OC/config.plist` -> NVRAM -> Add ->
