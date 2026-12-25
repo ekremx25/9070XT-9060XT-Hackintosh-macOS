@@ -1,4 +1,4 @@
-// Views.swift - the window (Monitor / Fan / Performance / OC / Apps / Video) and the menu bar item.
+// Views.swift - the window (the profile line, Monitor / Fan / Performance / OC / Video) and the menu bar item.
 import SwiftUI
 import Charts
 
@@ -29,7 +29,7 @@ struct MenuContent: View {
         Text("Fan: \(m.fan.map { "\($0) rpm" } ?? "–")")
         Text("Busy boost: \(m.boostInForce.name.lowercased())")
         if !m.tune.inForce.isStock { Text("OC settings: \(m.tune.inForce.text)") }
-        if let r = p.running { Text("App profile: \(r.name)") }
+        if let r = p.running { Text("Profile: \(r.name)") }
         if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))") }
         Divider()
         Button("Open window") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
@@ -39,14 +39,15 @@ struct MenuContent: View {
 
 struct MainView: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     var body: some View {
         VStack(spacing: 0) {
+            if p.supported { ProfileBar() }
             TabView {
                 MonitorView().tabItem { Label("Monitor", systemImage: "thermometer.medium") }
                 FanView().tabItem { Label("Fan", systemImage: "fanblades") }
                 PerformanceView().tabItem { Label("Performance", systemImage: "speedometer") }
                 OCView().tabItem { Label("OC", systemImage: "slider.horizontal.3") }
-                ProfilesView().tabItem { Label("Apps", systemImage: "gamecontroller") }
                 VideoView().tabItem { Label("Video", systemImage: "play.rectangle") }
             }
             .padding()
@@ -134,6 +135,7 @@ struct Gauge: View {
 // ---------------- Fan ----------------
 struct FanView: View {
     @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
     @State private var dragIndex: Int? = nil
     @State private var editing: Bool? = nil      // "Curve" was chosen and nothing is saved yet
     private var inForce: String {
@@ -144,6 +146,7 @@ struct FanView: View {
     var body: some View {
         let problem = m.editCurve.problem(m.limits)
         VStack(alignment: .leading, spacing: 12) {
+            if p.shownProfile != nil { Label("The fan settings are the same in every profile.", systemImage: "info.circle").foregroundStyle(.secondary) }
             HStack {
                 Text("Fan mode:")
                 Picker("Fan mode", selection: Binding(get: { ownCurve }, set: { choose($0) })) {
@@ -308,6 +311,8 @@ struct OCView: View {
                 statistics
                 if !t.known {
                     Label("The settings need RDNA4 kernel driver 0.1.202 or newer (installed: \(m.kernelVersion)).", systemImage: "info.circle").foregroundStyle(.secondary)
+                } else if let x = p.shownProfile {
+                    ProfileSettings(profile: x)
                 } else {
                     notices(t)
                     powerSection(t)

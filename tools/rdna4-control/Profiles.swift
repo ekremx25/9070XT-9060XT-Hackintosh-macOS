@@ -1,40 +1,100 @@
-// Profiles.swift - settings for one application (kernel driver 0.1.203): a power limit, a highest GPU clock and the busy boost that switch by themselves
-// when a game starts or comes to the front, and back when it ends. The idea and the rules (the first profile in the list that fits wins) are LACT's
-// settings profiles (https://github.com/ilya-zlobintsev/LACT, MIT); the code is this project's.
+// Profiles.swift - settings profiles (kernel driver 0.1.203): a power limit, a highest GPU clock and the busy boost that switch by themselves when a game
+// starts, and back when it ends. The idea, the layout (the Profile button, "Switch automatically", Edit Rules with any / all) and the rules (the first
+// profile in the list that fits wins) are LACT's (https://github.com/ilya-zlobintsev/LACT, MIT); the code is this project's.
 //
 // The values are saved in NVRAM (navi48-profiles, macOS asks for the administrator's password); the driver is only told the number of a saved profile
-// ("Navi48,Apply" = "profile:N") and goes back to the OC page's settings when nobody asks for 100 s. Which application belongs to which profile stays
-// in ~/Library/Application Support/RDNA4 Control/profiles.json. Voltage and fan are the same for every application: the card takes them at a start only.
+// ("Navi48,Apply" = "profile:N") and goes back to the Default settings when nobody asks for 100 s. Names and rules stay in
+// ~/Library/Application Support/RDNA4 Control/profiles.json. Voltage, VRAM clock and fan are the same in every profile: the card takes them at a start only.
 import SwiftUI
 import AppKit
+import Darwin
 import ServiceManagement
 import UniformTypeIdentifiers
 
-struct AppRule: Codable, Hashable {
-    var bundleID: String?
-    var name: String
-    var path: String?
-    init(bundleID: String?, name: String, path: String?) { self.bundleID = bundleID; self.name = name; self.path = path }
-    init(_ a: NSRunningApplication) {
-        self.init(bundleID: a.bundleIdentifier, name: a.localizedName ?? a.executableURL?.lastPathComponent ?? "?", path: (a.bundleURL ?? a.executableURL)?.path)
+/// What runs now, by every name a person may know it by.
+enum Processes {
+    struct Item { let pid: pid_t; let names: [String]; let front: Bool }
+
+    static func apps() -> [Item] {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { a -> Item in
+            let names: [String?] = [a.localizedName, a.executableURL?.lastPathComponent, a.bundleURL?.lastPathComponent, a.bundleURL?.deletingPathExtension().lastPathComponent, a.bundleIdentifier]
+            return Item(pid: a.processIdentifier, names: names.compactMap { $0 }, front: a.processIdentifier == front)
+        }
     }
-    /// Windows games (CrossOver, Wine) and Java games can share one program or have no identifier: there the name decides as well.
-    func fits(_ a: NSRunningApplication) -> Bool {
-        if let b = bundleID, !b.isEmpty { return a.bundleIdentifier == b && (!shared || a.localizedName == name) }
-        return a.localizedName == name && (a.bundleIdentifier ?? "").isEmpty
+    /// Programs without a window of their own as well: the kernel's list, names cut to 16 characters there.
+    static func everything() -> [Item] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        let one = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        var list = [kinfo_proc](repeating: kinfo_proc(), count: size / one + 32)
+        size = list.count * one
+        guard sysctl(&mib, 3, &list, &size, nil, 0) == 0 else { return [] }
+        return list.prefix(size / one).map { info -> Item in
+            var comm = info.kp_proc.p_comm
+            let name = withUnsafeBytes(of: &comm) { raw in String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            return Item(pid: info.kp_proc.p_pid, names: [name], front: false)
+        }
     }
-    private var shared: Bool { let b = (bundleID ?? "").lowercased(); return b.contains("wine") || b.contains("crossover") || b.contains("java") || b.contains("whisky") }
+    /// The command line of a process of this user; "" for anyone else's.
+    static func arguments(_ pid: pid_t) -> String {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return "" }
+        var b = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &b, &size, nil, 0) == 0, size > 4 else { return "" }
+        let count = Int(b[0]) | (Int(b[1]) << 8)
+        var i = 4
+        while i < size && b[i] != 0 { i += 1 }      // the program's path
+        while i < size && b[i] == 0 { i += 1 }
+        var out: [String] = []
+        while i < size && out.count < count {
+            var j = i
+            while j < size && b[j] != 0 { j += 1 }
+            out.append(String(decoding: b[i..<j], as: UTF8.self))
+            i = j + 1
+        }
+        return out.joined(separator: " ")
+    }
+}
+
+struct ProfileRule: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable, CaseIterable, Identifiable {
+        case process, front
+        var id: String { rawValue }
+        var title: String { self == .process ? "A process is running" : "An app is in front" }
+    }
+    var id = UUID()
+    var kind = Kind.process
+    var name = ""
+    var filterArguments = false
+    var arguments = ""
+
+    private func named(_ item: Processes.Item) -> Bool {
+        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !wanted.isEmpty else { return false }
+        return item.names.contains { n in let l = n.lowercased(); return l == wanted || (wanted.utf8.count > 16 && l.utf8.count == 16 && wanted.hasPrefix(l)) }
+    }
+    func fits(apps: [Processes.Item], all: () -> [Processes.Item]) -> Bool {
+        func ok(_ item: Processes.Item) -> Bool {
+            guard named(item) else { return false }
+            return !filterArguments || arguments.isEmpty || Processes.arguments(item.pid).localizedCaseInsensitiveContains(arguments)
+        }
+        if kind == .front { return apps.contains { $0.front && ok($0) } }
+        return apps.contains { ok($0) } || all().contains { ok($0) }
+    }
 }
 
 struct AppProfile: Codable, Identifiable, Equatable {
     static let most = 8, percents = 70...110, clocks = 1000...3500
     var id = UUID()
     var name = "New profile"
-    var percent: Int? = nil      // of the card's own power limit; nil = as on the OC page
+    var percent: Int? = nil      // of the card's own power limit; nil = as in Default
     var maxMHz: Int? = nil       // nil = no limit
-    var boost: Int? = nil        // BoostMode; nil = as saved
-    var inFront = false          // only while the application is in front; else as long as it runs
-    var apps: [AppRule] = []
+    var boost: Int? = nil        // BoostMode; nil = as in Default
+    var matchAll = false         // all rules, else any of them
+    var rules: [ProfileRule] = []
     var nvramValue: String { "\(percent ?? 0):\(maxMHz ?? 0):\(boost.map { String($0) } ?? "-")" }
     static func nvramText(_ all: [AppProfile]) -> String { all.map { $0.nvramValue }.joined(separator: ",") }
     /// What a file from elsewhere may hold is brought into the range the driver takes.
@@ -44,6 +104,10 @@ struct AppProfile: Codable, Identifiable, Equatable {
         if let v = p.maxMHz { p.maxMHz = min(max(v, Self.clocks.lowerBound), Self.clocks.upperBound) }
         if let b = p.boost, BoostMode(rawValue: b) == nil { p.boost = nil }
         return p
+    }
+    func fits(apps: [Processes.Item], all: () -> [Processes.Item]) -> Bool {
+        guard !rules.isEmpty else { return false }
+        return matchAll ? rules.allSatisfy { $0.fits(apps: apps, all: all) } : rules.contains { $0.fits(apps: apps, all: all) }
     }
 }
 
@@ -61,13 +125,13 @@ struct ProfileAnswer: Equatable {
 
 @MainActor
 final class ProfileModel: ObservableObject {
-    struct File: Codable { var mode: String = "auto"; var profiles: [AppProfile] = [] }
-    static let automatic = "auto", off = "off"      // else the id of the profile chosen by hand
+    struct File: Codable { var autoSwitch: Bool = true; var chosen: UUID? = nil; var profiles: [AppProfile] = [] }
 
     @Published var saved: [AppProfile] = []
     @Published var edited: [AppProfile] = []
-    @Published var selected: UUID? = nil
-    @Published var mode = ProfileModel.automatic
+    @Published var autoSwitch = true
+    @Published var chosen: UUID? = nil       // the profile in force without automatic switching; nil = Default
+    @Published var shown: UUID? = nil        // the profile the pages show; nil = Default
     @Published var answer: ProfileAnswer? = nil
     @Published var inNVRAM = ""
     @Published var message: String? = nil
@@ -82,9 +146,11 @@ final class ProfileModel: ObservableObject {
 
     init() {
         if let d = try? Data(contentsOf: Self.url), let f = try? JSONDecoder().decode(File.self, from: d) {
-            saved = Array(f.profiles.prefix(AppProfile.most)).map { $0.checked }; mode = f.mode
+            saved = Array(f.profiles.prefix(AppProfile.most)).map { $0.checked }
+            autoSwitch = f.autoSwitch; chosen = f.chosen
         }
-        edited = saved; selected = saved.first?.id
+        edited = saved
+        if !autoSwitch { shown = chosen }
         atLogin = SMAppService.mainApp.status == .enabled
         refresh()
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didActivateApplicationNotification] {
@@ -100,28 +166,38 @@ final class ProfileModel: ObservableObject {
     var dirty: Bool { edited != saved || AppProfile.nvramText(edited) != inNVRAM }
     /// The driver's slots are the saved list in its order; as long as the two differ no number means anything.
     private var usable: Bool { supported && !saved.isEmpty && AppProfile.nvramText(saved) == inNVRAM }
-    var running: AppProfile? { answer.flatMap { $0.inForce && saved.indices.contains($0.slot - 1) && usable ? saved[$0.slot - 1] : nil } }
+    var running: AppProfile? {
+        guard let a = answer, a.inForce, usable, saved.indices.contains(a.slot - 1) else { return nil }
+        return saved[a.slot - 1]
+    }
+    var shownProfile: AppProfile? { shown.flatMap { id in edited.first { $0.id == id } } }
+    var shownName: String { shownProfile?.name ?? "Default" }
 
     func refresh() {
-        answer = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }
-        inNVRAM = Driver.nvram("navi48-profiles") ?? ""
+        let a = Driver.bringupProperty("Navi48,Profile").flatMap { ProfileAnswer($0) }
+        if a != answer { answer = a }
+        let n = Driver.nvram("navi48-profiles") ?? ""
+        if n != inNVRAM { inNVRAM = n }
     }
 
-    /// Which profile the applications ask for now; 0 = the settings of the OC page.
+    /// The slot that should be in force now; 0 = the Default settings.
     private func wanted() -> Int {
-        if mode == Self.off { return 0 }
-        if mode != Self.automatic { return (saved.firstIndex { $0.id.uuidString == mode } ?? -1) + 1 }
-        let all: [NSRunningApplication] = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }
-        let front: [NSRunningApplication] = NSWorkspace.shared.frontmostApplication.map { [$0] } ?? []
-        for (i, p) in saved.enumerated() {
-            let looked = p.inFront ? front : all
-            for rule in p.apps where looked.contains(where: { rule.fits($0) }) { return i + 1 }
+        guard autoSwitch else {
+            guard let id = chosen, let i = saved.firstIndex(where: { $0.id == id }) else { return 0 }
+            return i + 1
         }
+        guard saved.contains(where: { !$0.rules.isEmpty }) else { return 0 }
+        let apps = Processes.apps()
+        var cached: [Processes.Item]? = nil
+        let all: () -> [Processes.Item] = { if let c = cached { return c }; let c = Processes.everything(); cached = c; return c }
+        for (i, p) in saved.enumerated() where p.fits(apps: apps, all: all) { return i + 1 }
         return 0
     }
+    func matchesNow(_ x: AppProfile) -> Bool { x.fits(apps: Processes.apps(), all: { Processes.everything() }) }
+
     /// The driver takes a profile back when nobody asks for it for 100 s: macOS must not slow this app's timer down while one is in force.
     private func stayAwake(_ on: Bool) {
-        if on, activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "an app's profile is in force") }
+        if on, activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "a settings profile is in force") }
         else if !on, let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
     }
     func look() {
@@ -133,28 +209,49 @@ final class ProfileModel: ObservableObject {
         guard slot != askedSlot || (slot != 0 && Date().timeIntervalSince(askedAt) >= 30) else { return }
         if Driver.applyLive("profile:\(slot)") { askedSlot = slot; askedAt = Date(); stayAwake(slot != 0) }
     }
-    func setMode(_ m: String) { mode = m; write(); look() }
 
-    func add() {
-        guard edited.count < AppProfile.most else { return }
-        let p = AppProfile(name: "Profile \(edited.count + 1)"); edited.append(p); selected = p.id
+    // ---- the Profile button ----
+    func setAutoSwitch(_ on: Bool) {
+        autoSwitch = on
+        if !on { chosen = shown }
+        write(); look()
     }
-    func remove(_ id: UUID) {
+    /// Without automatic switching a click puts the profile in force; with it, it only opens the profile on the pages.
+    func select(_ id: UUID?) {
+        shown = id
+        if !autoSwitch { chosen = id; write(); look() }
+    }
+    func create(_ name: String, from base: UUID?) -> UUID {
+        var x = edited.first { $0.id == base } ?? AppProfile()
+        x.id = UUID(); x.name = name; x.rules = []
+        edited.append(x); shown = x.id
+        return x.id
+    }
+    func change(_ id: UUID, _ edit: (inout AppProfile) -> Void) {
+        guard let i = edited.firstIndex(where: { $0.id == id }) else { return }
+        edit(&edited[i])
+    }
+    func delete(_ id: UUID) {
         edited.removeAll { $0.id == id }
-        if selected == id { selected = edited.first?.id }
+        if shown == id { shown = nil }
     }
     func move(_ id: UUID, by d: Int) {
         guard let i = edited.firstIndex(where: { $0.id == id }), edited.indices.contains(i + d) else { return }
         edited.swapAt(i, i + d)
     }
-    func revert() { edited = saved; if !edited.contains(where: { $0.id == selected }) { selected = edited.first?.id } }
+    func revert() {
+        edited = saved
+        if shownProfile == nil { shown = nil }
+    }
+    /// Names and rules alone need no password: nothing the driver reads changes.
+    func saveIfFree() { if AppProfile.nvramText(edited.map { $0.checked }) == inNVRAM { save() } }
 
     func save() {
         let list = edited.map { $0.checked }, text = AppProfile.nvramText(list)
         message = nil
         if text != inNVRAM {
             let set = text.isEmpty ? "( /usr/sbin/nvram -d navi48-profiles 2>/dev/null || /usr/bin/true )" : "/usr/sbin/nvram navi48-profiles=\(text)"
-            if let err = Driver.runAsAdmin([set, "/usr/sbin/nvram navi48-profiles-run=0"], prompt: "RDNA4 Control will save the settings of your apps.") {
+            if let err = Driver.runAsAdmin([set, "/usr/sbin/nvram navi48-profiles-run=0"], prompt: "RDNA4 Control will save the settings profiles.") {
                 message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)"
                 return
             }
@@ -162,21 +259,38 @@ final class ProfileModel: ObservableObject {
             _ = Driver.applyLive("profiles")
         }
         saved = list; edited = list
-        if mode != Self.automatic, mode != Self.off, !saved.contains(where: { $0.id.uuidString == mode }) { mode = Self.automatic }
+        if let c = chosen, !saved.contains(where: { $0.id == c }) { chosen = nil }
         refresh()
-        message = write() ? "Saved. It works at once, without a restart." : "The values are saved, but the list of apps could not be written."
+        message = write() ? "Saved." : "The values are saved, but the names and rules could not be written."
         look()
     }
     @discardableResult private func write() -> Bool {
         do {
             try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(File(mode: mode, profiles: saved)).write(to: Self.url, options: .atomic)
+            try JSONEncoder().encode(File(autoSwitch: autoSwitch, chosen: chosen, profiles: saved)).write(to: Self.url, options: .atomic)
             return true
         } catch { return false }
     }
+    func export(_ x: AppProfile) {
+        let s = NSSavePanel()
+        s.nameFieldStringValue = "\(x.name).json"; s.allowedContentTypes = [.json]
+        guard s.runModal() == .OK, let u = s.url else { return }
+        do { try JSONEncoder().encode(x).write(to: u, options: .atomic) } catch { message = "Could not write the file: \(error.localizedDescription)" }
+    }
+    func importFile() {
+        guard edited.count < AppProfile.most else { return }
+        let o = NSOpenPanel()
+        o.allowedContentTypes = [.json]; o.allowsMultipleSelection = false
+        guard o.runModal() == .OK, let u = o.url else { return }
+        guard let d = try? Data(contentsOf: u), let x = try? JSONDecoder().decode(AppProfile.self, from: d) else { message = "This file is not a profile of RDNA4 Control."; return }
+        var y = x.checked; y.id = UUID()
+        edited.append(y); shown = y.id
+    }
     func setAtLogin(_ on: Bool) {
-        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; message = nil }
-        catch { message = "macOS did not change the login item: \(error.localizedDescription)" }
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            message = nil
+        } catch { message = "macOS did not change the login item: \(error.localizedDescription)" }
         atLogin = SMAppService.mainApp.status == .enabled
     }
 }
@@ -193,156 +307,294 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { _ = Driver.applyLive("profile:0") }
 }
 
-struct ProfilesView: View {
-    @EnvironmentObject var m: Model
+enum ProfileDialog: Identifiable {
+    case create, rename(UUID), rules(UUID)
+    var id: String {
+        switch self {
+        case .create: return "create"
+        case .rename(let u): return "rename " + u.uuidString
+        case .rules(let u): return "rules " + u.uuidString
+        }
+    }
+}
+
+/// The line above the pages: which profile they show, which one is in force.
+struct ProfileBar: View {
     @EnvironmentObject var p: ProfileModel
+    @State private var open = false
+    @State private var dialog: ProfileDialog? = nil
     @State private var confirmAbove = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !p.supported {
-                Label("This needs the kernel driver 0.1.203 or newer.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                Spacer()
-            } else {
-                HStack {
-                    Text("Active:")
-                    Picker("Active", selection: Binding(get: { p.mode }, set: { p.setMode($0) })) {
-                        Text("Automatic, by app").tag(ProfileModel.automatic)
-                        Text("Off (OC page only)").tag(ProfileModel.off)
-                        ForEach(p.saved) { Text("Always: \($0.name)").tag($0.id.uuidString) }
-                    }.labelsHidden().fixedSize()
-                    Spacer()
-                    Toggle("Open at login", isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) }))
-                        .help("The profiles switch only while RDNA4 Control runs. Opened at login it shows in the menu bar only.")
-                }
-                Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").foregroundStyle(p.running == nil ? Color.secondary : Color.green)
-                HStack(alignment: .top, spacing: 14) {
-                    list.frame(width: 210)
-                    Divider()
-                    if let x = p.edited.first(where: { $0.id == p.selected }) { ScrollView { editor(binding(x)).padding(.trailing, 6) } }
-                    else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Settings that switch with the app").font(.headline)
-                            Text("Add a profile, choose a game and give it its own power limit, highest GPU clock and busy boost. When the game starts they are in force at once; when it ends, the settings of the OC page come back.")
-                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer()
-                    }
-                }
-                HStack {
-                    Text(p.message ?? "Voltage, VRAM clock and fan are the same for every app: the card takes them only while it starts.").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Revert") { p.revert() }.disabled(p.edited == p.saved)
-                    Button("Save") { if p.edited.contains(where: { ($0.percent ?? 0) > 100 }) && p.edited != p.saved { confirmAbove = true } else { p.save() } }.disabled(!p.dirty)
-                }
+        HStack(spacing: 12) {
+            Text("Profile").foregroundStyle(.secondary)
+            Button { open = true } label: {
+                HStack { Text(p.shownName).lineLimit(1); Spacer(); Image(systemName: "chevron.down").font(.caption) }.frame(width: 180)
+            }
+            .popover(isPresented: $open, arrowEdge: .bottom) { ProfilePicker(show: show).environmentObject(p) }
+            Label(status, systemImage: p.running == nil ? "circle" : "checkmark.circle.fill").font(.callout).lineLimit(1)
+                .foregroundStyle(p.running == nil ? Color.secondary : Color.green)
+            Spacer()
+            if let m = p.message { Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            if p.dirty {
+                Button("Revert") { p.revert() }.disabled(p.edited == p.saved)
+                Button("Save profiles") { if p.edited.contains(where: { ($0.percent ?? 0) > 100 }) { confirmAbove = true } else { p.save() } }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+        .background(.bar)
+        .sheet(item: $dialog) { d in
+            switch d {
+            case .create: NewProfileDialog { id in show(.rules(id)) }.environmentObject(p)
+            case .rename(let id): RenameProfileDialog(id: id).environmentObject(p)
+            case .rules(let id): ProfileRulesDialog(id: id).environmentObject(p)
             }
         }
         .confirmationDialog("Save a power limit above 100 %?", isPresented: $confirmAbove) {
             Button("Save it", role: .destructive) { p.save() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("The card gets hotter and louder in that app. It stays inside the card's own limits.") }
+        } message: { Text("The card gets hotter and louder in that profile. It stays inside the card's own limits.") }
     }
-
-    /// By identity, not by position: a deleted profile must not leave a binding to an index that is gone.
-    private func binding(_ x: AppProfile) -> Binding<AppProfile> {
-        Binding(get: { p.edited.first { $0.id == x.id } ?? x }, set: { v in if let i = p.edited.firstIndex(where: { $0.id == x.id }) { p.edited[i] = v } })
+    /// One window at a time: the popover (or the sheet before) closes first.
+    private func show(_ d: ProfileDialog?) {
+        open = false; dialog = nil
+        guard let d else { return }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); dialog = d }
     }
     private var status: String {
         guard let a = p.answer else { return "" }
-        if p.edited.isEmpty && p.saved.isEmpty { return "No profiles yet: the settings of the OC page are in force." }
-        if let r = p.running { return "\(r.name): \(a.text.replacingOccurrences(of: "in force: ", with: ""))" }
-        if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? "The settings of the OC page are in force." : a.text }
+        if let r = p.running { return "In force: \(r.name) (\(a.text.replacingOccurrences(of: "in force: ", with: "")))" }
+        if a.slot == 0 { return a.inForce || a.text.hasPrefix("ready") ? "In force: Default" : "Default: \(a.text)" }
         return "\(p.saved.indices.contains(a.slot - 1) ? p.saved[a.slot - 1].name : "Profile \(a.slot)"): \(a.text)"
     }
+}
 
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(p.edited) { x in
-                Button { p.selected = x.id } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(x.name.isEmpty ? "Unnamed" : x.name).fontWeight(p.running?.id == x.id ? .bold : .regular).lineLimit(1)
-                        Text(x.apps.isEmpty ? "no app yet" : x.apps.map { $0.name }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(RoundedRectangle(cornerRadius: 8).fill(p.selected == x.id ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.08)))
-            }
-            HStack {
-                Button { p.add() } label: { Label("Add profile", systemImage: "plus") }.disabled(p.edited.count >= AppProfile.most)
-                Spacer()
-                if let id = p.selected, p.edited.count > 1 {
-                    Button { p.move(id, by: -1) } label: { Image(systemName: "arrow.up") }.help("The first profile in the list that fits wins.")
-                    Button { p.move(id, by: 1) } label: { Image(systemName: "arrow.down") }
-                }
-            }
-        }
-    }
+struct ProfilePicker: View {
+    @EnvironmentObject var p: ProfileModel
+    let show: (ProfileDialog?) -> Void
 
-    private func editor(_ x: Binding<AppProfile>) -> some View {
-        let v = x.wrappedValue, watts = m.tune.watts
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("Name", text: x.name).textFieldStyle(.roundedBorder)
-                Button("Delete", role: .destructive) { p.remove(v.id) }
-            }
-            Text("Apps").font(.headline)
-            ForEach(v.apps, id: \.self) { a in
-                HStack {
-                    if let path = a.path { Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 20, height: 20) }
-                    Text(a.name)
-                    Spacer()
-                    Button { x.wrappedValue.apps.removeAll { $0 == a } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
-                }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Settings Profile").font(.headline).frame(maxWidth: .infinity)
+            Toggle("Switch automatically", isOn: Binding(get: { p.autoSwitch }, set: { p.setAutoSwitch($0) })).toggleStyle(.checkbox)
+            VStack(spacing: 4) {
+                row(nil, "Default")
+                ForEach(p.edited) { x in row(x, x.name) }
             }
             HStack {
-                Menu("Add a running app") {
-                    ForEach(candidates(v), id: \.self) { a in Button(a.name) { x.wrappedValue.apps.append(a) } }
-                }.fixedSize()
-                Button("Choose…") { choose(x) }
-                Spacer()
-                Toggle("Only while it is in front", isOn: x.inFront)
+                Button { show(.create) } label: { Image(systemName: "plus").frame(maxWidth: .infinity) }.help("Add new profile").disabled(p.edited.count >= AppProfile.most)
+                Button { show(nil); p.importFile() } label: { Image(systemName: "folder").frame(maxWidth: .infinity) }.help("Import profile from file").disabled(p.edited.count >= AppProfile.most)
             }
             Divider()
-            row("Power limit", on: Binding(get: { v.percent != nil }, set: { x.wrappedValue.percent = $0 ? 80 : nil }), off: "as on the OC page") {
-                Slider(value: Binding(get: { Double(x.wrappedValue.percent ?? 100) }, set: { x.wrappedValue.percent = Int($0.rounded()) }), in: 70...110)
-                NumberBox(value: Binding(get: { x.wrappedValue.percent ?? 100 }, set: { x.wrappedValue.percent = $0 }), range: AppProfile.percents, step: 1)
-                Text(watts > 0 ? "% = \(watts * (v.percent ?? 100) / 100) W" : "%").monospacedDigit().frame(width: 84, alignment: .leading)
+            Toggle("Open RDNA4 Control at login", isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.checkbox)
+                .help("Profiles switch only while RDNA4 Control runs. Opened at login it shows in the menu bar only.")
+        }
+        .padding(14).frame(width: 290)
+    }
+    private func row(_ x: AppProfile?, _ name: String) -> some View {
+        HStack(spacing: 6) {
+            Button { p.select(x?.id) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark").opacity(active(x) ? 1 : 0).frame(width: 14)
+                    Text(name.isEmpty ? "Unnamed" : name).lineLimit(1)
+                    Spacer()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if let x {
+                Menu {
+                    Button("Rename Profile") { show(.rename(x.id)) }
+                    Button("Edit Rules") { show(.rules(x.id)) }
+                    Button("Move up") { p.move(x.id, by: -1) }
+                    Button("Move down") { p.move(x.id, by: 1) }
+                    Button("Export to File") { show(nil); p.export(x) }
+                    Divider()
+                    Button("Delete Profile", role: .destructive) { p.delete(x.id) }
+                } label: { Image(systemName: "line.3.horizontal") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
-            row("Highest GPU clock", on: Binding(get: { v.maxMHz != nil }, set: { x.wrappedValue.maxMHz = $0 ? 2600 : nil }), off: "no limit") {
-                Slider(value: Binding(get: { Double(x.wrappedValue.maxMHz ?? 2600) }, set: { x.wrappedValue.maxMHz = Int($0.rounded()) }), in: 1000...3500)
-                NumberBox(value: Binding(get: { x.wrappedValue.maxMHz ?? 2600 }, set: { x.wrappedValue.maxMHz = $0 }), range: AppProfile.clocks, step: 1)
-                Text("MHz").frame(width: 84, alignment: .leading)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(p.shown == x?.id ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.10)))
+    }
+    private func active(_ x: AppProfile?) -> Bool { p.running?.id == x?.id }
+}
+
+struct NewProfileDialog: View {
+    @EnvironmentObject var p: ProfileModel
+    @Environment(\.dismiss) private var dismiss
+    let done: (UUID) -> Void
+    @State private var name = ""
+    @State private var base: UUID? = nil
+    init(done: @escaping (UUID) -> Void) { self.done = done }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Create Profile").font(.headline)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            Picker("Copy settings from:", selection: $base) {
+                Text("Default").tag(UUID?.none)
+                ForEach(p.edited) { Text($0.name).tag(UUID?.some($0.id)) }
             }
             HStack {
-                Text("Busy boost").frame(width: 150, alignment: .leading)
-                Picker("Busy boost", selection: x.boost) {
-                    Text("As saved").tag(Int?.none)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create") { let id = p.create(name.trimmingCharacters(in: .whitespaces), from: base); dismiss(); done(id) }
+                    .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }.padding(20).frame(width: 400)
+    }
+}
+
+struct RenameProfileDialog: View {
+    @EnvironmentObject var p: ProfileModel
+    @Environment(\.dismiss) private var dismiss
+    let id: UUID
+    @State private var name = ""
+    init(id: UUID) { self.id = id }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename Profile").font(.headline)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Rename") { p.change(id) { $0.name = name.trimmingCharacters(in: .whitespaces) }; p.saveIfFree(); dismiss() }
+                    .keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }.padding(20).frame(width: 400)
+        .onAppear { name = p.edited.first { $0.id == id }?.name ?? "" }
+    }
+}
+
+struct ProfileRulesDialog: View {
+    @EnvironmentObject var p: ProfileModel
+    @Environment(\.dismiss) private var dismiss
+    let id: UUID
+    @State private var draft = AppProfile()
+    @State private var matches = false
+    private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    init(id: UUID) { self.id = id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Activate profile '\(draft.name)' when:").font(.headline)
+            Picker("", selection: $draft.matchAll) {
+                Text("Any of the following rules are matched").tag(false)
+                Text("All of the following rules are matched").tag(true)
+            }.pickerStyle(.radioGroup).labelsHidden()
+            HStack {
+                Text("Profile Rules").font(.headline)
+                Spacer()
+                Button { draft.rules.append(ProfileRule()) } label: { Image(systemName: "plus") }.help("Add a rule")
+            }
+            ScrollView {
+                VStack(spacing: 8) {
+                    if draft.rules.isEmpty { Text("No rule yet: this profile never starts by itself.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    ForEach(draft.rules) { r in RuleRow(rule: binding(r)) { draft.rules.removeAll { $0.id == r.id } } }
+                }
+            }.frame(minHeight: 120, maxHeight: 260)
+            Label(p.autoSwitch ? (matches ? "The rules are matched now." : "The rules are not matched now.") : "Automatic profile switching is currently disabled.",
+                  systemImage: p.autoSwitch && matches ? "checkmark.circle.fill" : "minus.circle").foregroundStyle(p.autoSwitch && matches ? Color.green : Color.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let d = draft
+                    p.change(id) { $0.rules = d.rules.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }; $0.matchAll = d.matchAll }
+                    p.saveIfFree(); dismiss()
+                }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20).frame(width: 600)
+        .onAppear {
+            draft = p.edited.first { $0.id == id } ?? AppProfile()
+            if draft.rules.isEmpty { draft.rules = [ProfileRule()] }
+            matches = p.matchesNow(draft)
+        }
+        .onReceive(clock) { _ in matches = p.matchesNow(draft) }
+    }
+    private func binding(_ r: ProfileRule) -> Binding<ProfileRule> {
+        Binding(get: { draft.rules.first { $0.id == r.id } ?? r }, set: { v in if let i = draft.rules.firstIndex(where: { $0.id == r.id }) { draft.rules[i] = v } })
+    }
+}
+
+struct RuleRow: View {
+    @Binding var rule: ProfileRule
+    let remove: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("", selection: $rule.kind) { ForEach(ProfileRule.Kind.allCases) { Text($0.title).tag($0) } }.labelsHidden().fixedSize()
+                Spacer()
+                Button(action: remove) { Image(systemName: "minus") }.help("Remove Rule")
+            }
+            HStack {
+                Text("Process Name:").frame(width: 140, alignment: .leading)
+                TextField("Euro Truck Simulator 2", text: $rule.name).textFieldStyle(.roundedBorder)
+                Menu {
+                    ForEach(names(), id: \.self) { n in Button(n) { rule.name = n } }
+                } label: { Image(systemName: "list.bullet") }.fixedSize().help("Choose from the apps that run now")
+            }
+            HStack {
+                Toggle("Arguments Contain:", isOn: $rule.filterArguments).toggleStyle(.checkbox).frame(width: 140, alignment: .leading)
+                TextField("", text: $rule.arguments).textFieldStyle(.roundedBorder).disabled(!rule.filterArguments)
+            }
+        }
+        .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.10)))
+    }
+    private func names() -> [String] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let all = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own }.compactMap { $0.localizedName }
+        return Array(Set(all)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+}
+
+/// The OC page while a profile is shown: the settings a profile can hold, and the ones it shares with Default.
+struct ProfileSettings: View {
+    @EnvironmentObject var m: Model
+    @EnvironmentObject var p: ProfileModel
+    let profile: AppProfile
+    private var standard: Int { 100 - m.tuneSaved.pptCut }
+    var body: some View {
+        let watts = m.tune.watts, percent = profile.percent ?? standard
+        VStack(alignment: .leading, spacing: 14) {
+            title("Power usage limit")
+            HStack(spacing: 12) {
+                Text(watts > 0 ? "\(watts * percent / 100)/\(watts * 110 / 100) W" : "\(percent) %").monospacedDigit().frame(width: 110, alignment: .leading)
+                Slider(value: Binding(get: { Double(percent) }, set: { put($0) { x, v in x.percent = v } }), in: 70...110)
+                NumberBox(value: Binding(get: { percent }, set: { v in p.change(profile.id) { $0.percent = v } }), range: AppProfile.percents, step: 1)
+                Text("%").foregroundStyle(.secondary)
+                Button("Default") { p.change(profile.id) { $0.percent = nil } }.disabled(profile.percent == nil)
+            }
+            title("Performance")
+            HStack {
+                Text("Busy boost:").frame(width: 110, alignment: .leading)
+                Picker("Busy boost", selection: Binding(get: { profile.boost }, set: { v in p.change(profile.id) { $0.boost = v } })) {
+                    Text("As Default").tag(Int?.none)
                     ForEach([BoostMode.off, .smart, .always]) { Text($0.name).tag(Int?.some($0.rawValue)) }
                 }.pickerStyle(.segmented).labelsHidden()
             }
+            title("Clockspeed and Voltage")
+            HStack(spacing: 12) {
+                Text("Maximum GPU Clock (MHz)").frame(width: 230, alignment: .leading)
+                Slider(value: Binding(get: { Double(profile.maxMHz ?? 3500) }, set: { put($0) { x, v in x.maxMHz = v } }), in: 1000...3500)
+                NumberBox(value: Binding(get: { profile.maxMHz ?? 3500 }, set: { v in p.change(profile.id) { $0.maxMHz = v } }), range: AppProfile.clocks, step: 1)
+                Button("No limit") { p.change(profile.id) { $0.maxMHz = nil } }.disabled(profile.maxMHz == nil)
+            }
+            shared("GPU voltage offset (mV)", m.tune.inForce.uvMv == 0 ? "0" : "−\(m.tune.inForce.uvMv)")
+            shared("Maximum VRAM Clock (MHz)", m.tune.memStock > 0 ? "\(2 * (m.tune.memStock + m.tune.inForce.memUp))" : "stock")
+            Text("Voltage, VRAM clock and fan come from the Default profile: the card takes them only while it starts. Everything above changes at once when the profile does; press Save profiles at the top.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
-    private func row<C: View>(_ name: String, on: Binding<Bool>, off: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 10) {
-            Toggle(name, isOn: on).frame(width: 150, alignment: .leading)
-            if on.wrappedValue { content() } else { Text(off).foregroundStyle(.secondary); Spacer() }
-        }
+    private func put(_ v: Double, _ edit: (inout AppProfile, Int) -> Void) {
+        p.change(profile.id) { x in edit(&x, Int(v.rounded())) }
     }
-    private func candidates(_ v: AppProfile) -> [AppRule] {
-        var out: [AppRule] = []
-        for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular && a.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            let r = AppRule(a)
-            if !v.apps.contains(r) && !out.contains(r) { out.append(r) }
-        }
-        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-    private func choose(_ x: Binding<AppProfile>) {
-        let o = NSOpenPanel()
-        o.allowedContentTypes = [.application]; o.directoryURL = URL(fileURLWithPath: "/Applications"); o.allowsMultipleSelection = false
-        guard o.runModal() == .OK, let u = o.url else { return }
-        let b = Bundle(url: u)
-        let name = (b?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (b?.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? u.deletingPathExtension().lastPathComponent
-        let r = AppRule(bundleID: b?.bundleIdentifier, name: name, path: u.path)
-        if !x.wrappedValue.apps.contains(r) { x.wrappedValue.apps.append(r) }
+    private func title(_ s: String) -> some View { Text(s).font(.title3.bold()).padding(.top, 4) }
+    private func shared(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(name).frame(width: 230, alignment: .leading)
+            Text(value).monospacedDigit()
+            Text("same in every profile").font(.caption)
+            Spacer()
+        }.foregroundStyle(.secondary)
     }
 }
