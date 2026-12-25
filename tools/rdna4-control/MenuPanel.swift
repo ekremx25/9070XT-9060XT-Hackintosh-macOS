@@ -7,6 +7,7 @@ struct MenuPanel: View {
     @EnvironmentObject var m: Model
     @EnvironmentObject var p: ProfileModel
     @Environment(\.openWindow) private var openWindow
+    @State private var askRestart = false
     private let three = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
@@ -23,7 +24,10 @@ struct MenuPanel: View {
                 profiles
                 boost
             }
-            if !m.pendingChanges.isEmpty { Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))").font(.caption).foregroundStyle(.orange) }
+            Divider()
+            fan
+            if !m.pendingChanges.isEmpty { restart }
+            if let t = m.message { Text(t).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let t = p.message { Text(t).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             Divider()
             Toggle("Open at login", isOn: Binding(get: { p.atLogin }, set: { p.setAtLogin($0) })).toggleStyle(.switch).controlSize(.mini)
@@ -34,7 +38,7 @@ struct MenuPanel: View {
         }
         .padding(14).frame(width: 340)
         .onAppear { m.statsWanted.insert("panel") }
-        .onDisappear { m.statsWanted.remove("panel") }
+        .onDisappear { m.statsWanted.remove("panel"); askRestart = false }
     }
 
     // ---- readings ----
@@ -100,6 +104,45 @@ struct MenuPanel: View {
     private func icon(_ x: AppProfile) -> String {
         let v = x.percent ?? (100 - m.tuneSaved.pptCut)
         return v <= 75 ? "leaf" : v < 100 ? "scalemass" : v == 100 ? "bolt" : "flame"
+    }
+    // ---- the fan: saved here, taken by the card at its next start ----
+    private var fan: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Fan").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text("changes after a restart").font(.caption2).foregroundStyle(.secondary)
+            }
+            Picker("", selection: Binding(get: { fanMode }, set: { i in chooseFan(i) })) {
+                Text("Default").tag(0)
+                ForEach(FanCurve.presets.indices, id: \.self) { i in Text(FanCurve.presets[i].name).tag(i + 1) }
+                if fanMode < 0 { Text("Own").tag(-1) }
+            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy)
+            Toggle("Zero RPM (the fans stop while the card is cool)", isOn: Binding(get: { m.zeroSaved ?? m.zeroInForce ?? false }, set: { m.saveZero(fansMayStop: $0) }))
+                .toggleStyle(.switch).controlSize(.mini).disabled(m.busy)
+        }
+    }
+    /// 0 = the card's own speed, 1... = a ready-made curve, -1 = a curve drawn on the Fan page.
+    private var fanMode: Int {
+        guard let c = m.curveSaved else { return 0 }
+        return FanCurve.presets.firstIndex { $0.curve == c }.map { $0 + 1 } ?? -1
+    }
+    private func chooseFan(_ i: Int) {
+        guard i != fanMode, i >= 0 else { return }
+        m.saveFan(i == 0 ? nil : FanCurve.presets[i - 1].curve)
+    }
+    private var restart: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Waiting for a restart: \(m.pendingChanges.joined(separator: ", "))").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            if askRestart {
+                HStack {
+                    Text("Save your open documents first.").font(.caption)
+                    Spacer()
+                    Button("Cancel") { askRestart = false }.controlSize(.small)
+                    Button("Restart now") { askRestart = false; Driver.restart() }.controlSize(.small).tint(.red)
+                }
+            } else { Button("Restart…") { askRestart = true }.controlSize(.small) }
+        }
     }
     private var boost: some View {
         VStack(alignment: .leading, spacing: 6) {

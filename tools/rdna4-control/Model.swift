@@ -207,6 +207,16 @@ final class Model: ObservableObject {
     func saveDefaultFan() {
         save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )", "/usr/sbin/nvram navi48-fan-zero=1"], what: "Default fan profile", now: "fan")
     }
+    /// The menu bar's fan row: a ready-made curve or, with nil, the card's own speed. Zero RPM stays as it is.
+    func saveFan(_ c: FanCurve?) {
+        guard let c else {
+            save(["( /usr/sbin/nvram -d navi48-fan-curve 2>/dev/null || /usr/bin/true )"], what: "The card's own fan speed", now: "fan")
+            return
+        }
+        guard c.problem(limits) == nil else { message = "This curve does not fit the card's limits."; return }
+        editCurve = c
+        save(["/usr/sbin/nvram navi48-fan-curve=\(c.nvramValue)"], what: "Fan curve", now: "fan")
+    }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: fansMayStop ? "Zero RPM on" : "Zero RPM off", now: "fan") }
     func saveBoost(_ mode: BoostMode) { save(["/usr/sbin/nvram navi48-boost=\(mode.rawValue)"], what: "Busy boost (\(mode.name.lowercased()))", now: "boost") }
     /// The marker goes back to 0 together with the setting: "the user looked at it and wants it (again)".
