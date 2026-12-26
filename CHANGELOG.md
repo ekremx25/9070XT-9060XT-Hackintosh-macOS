@@ -7,6 +7,12 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ### English
 
+**Fix of 26 December, same version number (Metal driver 312)**
+
+- **3D pages in the browser (WebGL)** — Games and other pages that draw a lit 3D scene with one shadow map, as many three.js pages do, stayed black and slowed the whole desktop down. Their shaders were refused, and every triangle of the scene then painted the whole picture. These shaders are translated now. If a shader is ever missing in an application, that part is simply not drawn.
+- **Safari** — A page's compiled shaders can now be saved. Before, saving always failed, so they were compiled again at every start.
+- **Which download you have** — RDNA4 Install shows the Metal driver: the first 0.10.10 download has 311, the one with this fix 312. Nothing else is different. If you have the first one, install the new one over it and restart.
+
 **Overclocking and undervolting (RDNA4 Control -> Overclocking)**
 
 - **Live readings** — Voltage, target and real GPU clock, VRAM clock, GPU load, VRAM in use, watts, fan speed, three temperatures (edge, hot spot, VRAM) and what holds the card back. "Show charts" draws the last minutes.
@@ -48,7 +54,7 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 - **Metal speed** — Since the versions of 6 December, window drawing made the card rest between two bursts of work, which cost about 5 % in Geekbench 7. That is fixed.
 - **Readings during video** — Clocks, voltage, watts and load are read while a video plays too, with a DisplayPort main monitor above 60 Hz.
 - **Sleep** — The driver ends its background work on the card completely before the card goes to sleep.
-- The Metal driver (311), the Vulkan driver and all other files are those of 0.10.9.
+- Except for the Metal fix at the top, the Metal driver, the Vulkan driver and all other files are those of 0.10.9.
 
 **Known issues**
 
@@ -65,6 +71,12 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 The idea and the layout of the Overclocking page and the profiles come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux, the idea of the menu bar panel from [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils). No code of either is used.
 
 ### Türkçe
+
+**26 Aralık düzeltmesi, sürüm numarası aynı (Metal sürücüsü 312)**
+
+- **Tarayıcıda 3B sayfalar (WebGL)** — Tek gölge haritalı, ışıklı bir 3B sahne çizen oyunlar ve sayfalar (birçok three.js sayfası böyledir) siyah kalıyor ve bütün masaüstünü yavaşlatıyordu. Gölgelendiricileri reddediliyor, sahnenin her üçgeni de bütün resmi boyuyordu. Bu gölgelendiriciler artık çevriliyor. Bir uygulamada gölgelendirici yine eksik kalırsa yalnızca o parça çizilmez.
+- **Safari** — Sayfaların derlenmiş gölgelendiricileri artık kaydedilebiliyor. Önceden kayıt hep başarısız oluyor, her açılışta yeniden derleniyorlardı.
+- **Hangi dosya sizde** — RDNA4 Install, Metal sürücüsünü gösterir: ilk 0.10.10 dosyasında 311, bu düzeltmeyi içeren dosyada 312 yazar. Başka fark yoktur. Sizde ilki varsa yenisini üzerine kurup yeniden başlatın.
 
 **Hız aşırtma ve voltaj düşürme (RDNA4 Control -> Overclocking)**
 
@@ -107,7 +119,7 @@ The idea and the layout of the Overclocking page and the profiles come from [LAC
 - **Metal hızı** — 6 Aralık sürümlerinden beri pencere çizimi, kartı iki iş arasında dinlenmeye geçiriyor ve Geekbench 7'de yaklaşık %5 kaybettiriyordu. Düzeltildi.
 - **Video oynarken değerler** — Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse hız, voltaj, watt ve yük video oynarken de okunur.
 - **Uyku** — Kart uykuya geçmeden önce sürücü karttaki arka plan işini tamamen bitirir.
-- Metal sürücüsü (311), Vulkan sürücüsü ve diğer bütün dosyalar 0.10.9'dakilerle aynıdır.
+- En üstteki Metal düzeltmesi dışında Metal sürücüsü, Vulkan sürücüsü ve diğer bütün dosyalar 0.10.9'dakilerle aynıdır.
 
 **Bilinen sorunlar**
 
@@ -124,6 +136,12 @@ The idea and the layout of the Overclocking page and the profiles come from [LAC
 Overclocking sayfasının ve profillerin fikri ve yerleşimi Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan, menü çubuğu panelinin fikri [RyzenStatus](https://github.com/DrogaBox/ryzenstatus-utils)'tan geliyor. İkisinin de kodu kullanılmadı.
 
 ### 简体中文
+
+**12 月 26 日的修复，版本号不变（Metal 驱动 312）**
+
+- **浏览器中的 3D 页面（WebGL）** — 绘制带光照且使用一张阴影贴图的 3D 场景的游戏和页面（许多 three.js 页面如此）此前显示为黑色，并拖慢整个桌面。它们的着色器被拒绝，场景中的每个三角形随后都会涂满整个画面。现在这些着色器可以正常转换。如果应用中仍有着色器缺失，只是不绘制那一部分。
+- **Safari** — 现在可以保存页面已编译的着色器。此前保存总是失败，每次启动都要重新编译。
+- **如何区分下载文件** — RDNA4 Install 会显示 Metal 驱动版本：最初的 0.10.10 下载为 311，包含此修复的为 312。其他内容完全相同。如果您安装的是最初的版本，请直接覆盖安装新版本并重启。
 
 **超频与降压（RDNA4 Control -> Overclocking）**
 
@@ -166,7 +184,7 @@ Overclocking sayfasının ve profillerin fikri ve yerleşimi Linux'taki [LACT](h
 - **Metal 性能** — 自 12 月 6 日的版本起，窗口绘制会让显卡在两段工作之间进入休息状态，Geekbench 7 因此损失约 5 %。现已修复。
 - **播放视频时的读数** — 主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能读取频率、电压、功耗和负载。
 - **睡眠** — 显卡进入睡眠之前，驱动会完全结束其在显卡上的后台工作。
-- Metal 驱动（311）、Vulkan 驱动和其他所有文件与 0.10.9 相同。
+- 除顶部的 Metal 修复外，Metal 驱动、Vulkan 驱动和其他所有文件与 0.10.9 相同。
 
 **已知问题**
 

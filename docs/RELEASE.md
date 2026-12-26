@@ -17,6 +17,8 @@ For `v0.10.2`, the carried-forward files are `Adobe-AMD-Fix-1.2.dmg` (`d0e75e398
 
 `v0.10.10` carries RDNA4 Control 1.18.5, built from `tools/rdna4-control`, and the same Adobe AMD Fix 1.2. Its kernel driver (0.1.210) is the build that ran on the test Mac on 25 and 26 Dec 2026; every other driver file in the DMG is that of 0.10.9.
 
+The DMG with the fix of 26 Dec 2026 keeps the number 0.10.10. It is the first 0.10.10 DMG (`c28730aafe57c9009dd735369c7e11d0cfdca92bfabcf16e0c3333d4ab9c9d3b`) with one component replaced, `GPUBundles/Navi48Metal.bundle` (312 instead of 311), built from the source on `main`, not from the tag `v0.10.10`. The bundle's `libn48xlate.dylib` was built on Linux with Rust 1.97.0 for `x86_64-apple-darwin` (the standard library from the same compiler commit with `-Z build-std`, linked with `rust-lld`, macOS 12.0 as the lowest version) and compared on the test Mac with the previous library before use: 52 fixtures gave the same result, the new one and the 14 refused shaders of the page translated. The daemon's copy, `navi48/libn48xlate.dylib`, is unchanged.
+
 ## What is in the DMG
 
 `RDNA4-macOS-<version>.dmg` holds three apps (Install, Report, Uninstall), `READ FIRST.txt`, `README.txt`, `LICENSES` and `Tools`.
