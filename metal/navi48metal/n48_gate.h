@@ -174,6 +174,10 @@ static inline int n48g_pcache_save(int cls, int rootSaveEnv) { return cls == N48
 // The hot-swap fallback / no-op placeholder instead of an NSError: WindowServer, the two root test switches, and now a process the kernel admitted as an application (a Metal client
 // must not crash on a missing translation; the real pipeline is swapped in when the translator has produced it).
 static inline int n48g_fallback_ok(int isWs, int force, int testAsWs, int appAdmitted) { return isWs || force || testAsWs || appAdmitted; }
+// Does the placeholder's draw reach the screen? Its vertex shader makes EVERY triangle cover the whole target. WindowServer draws a few quads, so that stays as it was there (and in the two
+// root tests of it). A 3D application draws thousands of triangles per frame: each one painted the whole multisampled target, a frame took 0.3 to 0.4 s of the card, the desktop waited for
+// it, and the picture was black whatever else the application drew (a three.js game in a browser, 26 December 2026). There a draw whose shader is missing now draws nothing.
+static inline int n48g_fallback_paints(int isWs, int force, int testAsWs) { return isWs || force || testAsWs; }
 
 // ---- the AIR dump directories (0.0.641 safety rules, 0.0.652 / bundle build 6: ONE SUBDIRECTORY PER UID; C1 finding A) ----
 // /tmp/n48m was created 0700 and used only when owned by the caller. That made it per-BOOT, not per-user: the first uid to create it (WindowServer, uid 88) locked every uid-501 app out of

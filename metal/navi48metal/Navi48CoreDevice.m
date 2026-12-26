@@ -164,7 +164,9 @@ static void n48_pc_save(const char *why) {
             int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); BOOL ok = NO; int en = 0;
             if (fd >= 0) {
                 size_t put = 0, tot = sizeof hd + sz; while (put < tot) { ssize_t n = write(fd, buf + put, tot - put); if (n <= 0) break; put += (size_t)n; }
-                ok = put == tot && fsync(fd) == 0; en = errno; close(fd);
+                // Safari's GPU process may not call fsync (its sandbox answers EPERM), so its cache was never kept and every launch compiled every page's pipelines again. The header carries a
+                // hash of the payload and the loader checks it: a file torn by a power loss is dropped, not used.
+                ok = put == tot && (fsync(fd) == 0 || errno == EPERM); en = errno; close(fd);
                 if (ok && rename(tmp, N48PC.path) != 0) { ok = NO; en = errno; }
                 if (!ok) unlink(tmp);
             } else en = errno;

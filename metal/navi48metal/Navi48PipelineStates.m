@@ -81,6 +81,7 @@
             }
             if (!vsd || !fsd) {
                 fb = YES; _fallback = YES;
+                if (!n48g_fallback_paints(n48_is_ws(), n48_force_fallback(), n48_test_fb_as_ws())) _noRaster = YES;   // An application: nothing is rasterized (n48_gate.h)
                 N48LOG("FALLBACK %s / %s (%s)", vname.UTF8String, fname.UTF8String, e.localizedDescription.UTF8String);
             }
         } else { if (err) *err = e; return nil; }

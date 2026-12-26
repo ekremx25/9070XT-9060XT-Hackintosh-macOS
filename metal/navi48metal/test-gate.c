@@ -102,6 +102,8 @@ int main(int argc, char **argv) {
     CHECK("G6: WindowServer / force / test hook get the fallback as before", n48g_fallback_ok(1, 0, 0, 0) && n48g_fallback_ok(0, 1, 0, 0) && n48g_fallback_ok(0, 0, 1, 0));
     CHECK("G6: an application the kernel admitted gets it too", n48g_fallback_ok(0, 0, 0, 1));
     CHECK("G6: an unadmitted process still gets the NSError (no fallback)", !n48g_fallback_ok(0, 0, 0, 0));
+    CHECK("Metal 312: the placeholder still paints in WindowServer and in its two root tests", n48g_fallback_paints(1, 0, 0) && n48g_fallback_paints(0, 1, 0) && n48g_fallback_paints(0, 0, 1));
+    CHECK("Metal 312: an application's draw without its shader paints nothing (every triangle covered the whole target)", !n48g_fallback_paints(0, 0, 0));
     // ---- G7 ----
     CHECK("G7: the open type is 'N48N'", N48G_UC_TYPE == N48N_UC_TYPE);
     CHECK("G7: Hello / QueryInfo selectors", N48G_SEL_HELLO == (unsigned)N48N_SEL_HELLO && N48G_SEL_QUERYINFO == (unsigned)N48N_SEL_QUERYINFO);

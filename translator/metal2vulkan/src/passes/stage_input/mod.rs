@@ -947,7 +947,15 @@ pub(super) fn build_stage_input(
             // variable. One `[N x sampler]` variable at the first binding compiled, but on NVK its
             // element 1 read past that count-1 binding and sampled with the wrong sampler (GPU
             // probe 10-28: linear sampler in slot 1 returned the nearest result).
-            let array_count = declared_count.filter(|count| *count > 1);
+            // The metadata count of `array<sampler, 1>` is 1, the same as a plain sampler's: there the
+            // parameter's own type (`[1 x ptr addrspace(2)]`) tells the two apart. three.js declares one
+            // for the shadow map of a single light, so every lit material of such a page was refused.
+            let llvm_length = ptr_pointee(&defs, *pty)
+                .and_then(|pointee| array_type(&defs, pointee))
+                .map(|(_, length)| length);
+            let array_count = declared_count
+                .filter(|count| *count > 1)
+                .or_else(|| llvm_length.filter(|length| *length == 1));
             if let Some(count) = array_count {
                 let pointee = ptr_pointee(&defs, *pty).ok_or_else(|| {
                     format!("sampler array parameter {pid} type {pty} is not a pointer")

@@ -184,6 +184,29 @@ fn a_sampler_array_past_the_sampler_indices_of_a_stage_fallbacks() {
     }
 }
 
+const ONE_SHADOW_MAP: &str = include_str!("fixtures/gl/sampler_array_of_one_shadow.ll");
+
+#[test]
+fn a_sampler_array_of_one_is_read_as_an_array() {
+    // A lit three.js scene with one light: its materials were all refused ("sampler operand is a pointer
+    // whose exact sampler state was not recovered"), and the driver drew them with its placeholder.
+    let spv = translate_sanitized_native(ONE_SHADOW_MAP, Stage::Fragment, &tmp())
+        .expect("the shadow map of a single light must translate");
+    let asm = disassemble(&spv).expect("disassemble");
+    let ops = operations(&asm);
+    assert!(asm.contains("OpImageSampleDrefImplicitLod"), "the comparison must still happen:\n{asm}");
+    let combined: Vec<&str> = ops
+        .iter()
+        .filter(|(_, body)| body.starts_with("OpSampledImage "))
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(combined.len(), 1, "one texture with one sampler:\n{asm}");
+    // element 0 of the array is the sampler at the parameter's own index
+    let own = metal2vulkan::reflect::sampler_resource_binding(2).expect("sampler band");
+    assert_eq!(sampler_binding_of(&asm, &ops, combined[0]), Some(own), "sampler index 2:\n{asm}");
+    spirv_val(&spv);
+}
+
 const TEXTURE_ENV: &str = include_str!("fixtures/gl/sampler_array_through_texture_env.ll");
 
 /// The binding of the sampler variable an `OpSampledImage` combines, through its `OpLoad`.
