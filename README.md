@@ -31,7 +31,7 @@ Kernel driver · Display · Metal · Video decode & encode · One-click installe
 
 <img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal score 181335" width="420">
 
-*Geekbench 7.1.2 Metal on an RX 9070 XT: 181,335, with a test build of 0.10.10, a lowered voltage and VRAM at 2650 MHz (not the stock settings).*
+*Geekbench 7.1.2 Metal on an RX 9070 XT: 181,335, with a test build of 0.10.10
 
 ## Overview
 
