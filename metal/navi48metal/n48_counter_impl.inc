@@ -12,6 +12,10 @@ N48_SHARED void n48ctr_end(id,id);
 N48_SHARED void n48ctr_complete(id);
 N48_SHARED void n48ctr_keep_uncertain(id,VkResult);
 N48_SHARED BOOL n48m77_external_write(id,id);
+// The reserve of query pools (n48_ctrkeep.h), kept for the applications of n48_lateframes.h only
+#include "n48_ctrkeep.h"
+N48_SHARED BOOL n48ctr_keep(void);    // at device creation; NO: pools are not used again at all (/private/tmp/n48m-noqpoolreuse)
+N48_SHARED BOOL n48ctr_ahead(void);   // makes one pool for the reserve when one is missing; NO: none was, or it could not be made
 #else
 _Atomic unsigned n48ctr_live;
 _Static_assert(sizeof(MTLCounterResultTimestamp)==8 && MTLCounterErrorValue==N48CTR_ERROR && MTLCounterDontSample==UINT64_MAX,"M77 timestamp ABI");
@@ -22,6 +26,7 @@ static const char *n48ctr_cal_name;
 static NSDictionary *n48ctr_diagnostics;
 static PFN_vkCmdWriteTimestamp n48ctr_write;
 static PFN_vkCmdCopyQueryPoolResults n48ctr_copy;
+static PFN_vkCmdUpdateBuffer n48ctr_put;
 static PFN_vkGetCalibratedTimestampsEXT n48ctr_cal;
 static uint32_t n48ctr_bits;
 static VkDescriptorSetLayout n48ctr_dsl;
@@ -45,6 +50,7 @@ static BOOL n48ctr_ready(void) {
     dispatch_once(&once,^{
         n48ctr_write=(PFN_vkCmdWriteTimestamp)vkGetDeviceProcAddr(N48R.dev,"vkCmdWriteTimestamp");
         n48ctr_copy=(PFN_vkCmdCopyQueryPoolResults)vkGetDeviceProcAddr(N48R.dev,"vkCmdCopyQueryPoolResults");
+        n48ctr_put=(PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(N48R.dev,"vkCmdUpdateBuffer");
         uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd,&n,NULL);
         if(n && n<=4096){VkQueueFamilyProperties *p=calloc(n,sizeof *p);if(p){vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd,&n,p);if(N48R.qfi<n)n48ctr_bits=p[N48R.qfi].timestampValidBits;free(p);}}
         VkPhysicalDeviceFeatures features;vkGetPhysicalDeviceFeatures(N48R.pd,&features);
@@ -77,6 +83,7 @@ static BOOL n48ctr_ready(void) {
 @end
 @interface N48CounterPool : NSObject {
 @public VkQueryPool pool; uint32_t used; _Atomic BOOL complete; __weak N48CommandBuffer *owner;
+    uint64_t *vals;   // set before complete: (time, available) of every query; the pool itself has gone back then
 }
 @end
 // Timestamp query pools are recycled. While any MTLCounterSampleBuffer lives, EVERY command buffer got a new
@@ -84,19 +91,38 @@ static BOOL n48ctr_ready(void) {
 // (vkCmdWriteTimestamp) spent a third of its render thread in radv_CreateQueryPool / radv_DestroyQueryPool. A pool is given back here
 // only when nothing references it any more (its command buffer and every sample ticket are gone, i.e. the GPU finished and the results
 // were dropped); the next user resets it in its own command buffer as before. Off: /private/tmp/n48m-noqpoolreuse.
-#define N48CTR_FREE_MAX 32
-static VkQueryPool n48ctr_free[N48CTR_FREE_MAX];
-static int n48ctr_nfree;
+static n48ck n48ctr_res;
+static _Atomic int n48ctr_nomore;
 static pthread_mutex_t n48ctr_fmu=PTHREAD_MUTEX_INITIALIZER;
 static BOOL n48ctr_reuse_on(void) { static _Atomic int st; int s=atomic_load(&st); if(!s){s=access("/private/tmp/n48m-noqpoolreuse",F_OK)==0?2:1;atomic_store(&st,s);} return s==1; }
-static VkQueryPool n48ctr_take_free(void) { VkQueryPool q=VK_NULL_HANDLE; pthread_mutex_lock(&n48ctr_fmu); if(n48ctr_nfree)q=n48ctr_free[--n48ctr_nfree]; pthread_mutex_unlock(&n48ctr_fmu); return q; }
+static VkQueryPool n48ctr_take_free(void) { pthread_mutex_lock(&n48ctr_fmu); const uint64_t q=n48ck_take(&n48ctr_res); pthread_mutex_unlock(&n48ctr_fmu); return (VkQueryPool)(uintptr_t)q; }
+static BOOL n48ctr_give_free(VkQueryPool q) { pthread_mutex_lock(&n48ctr_fmu); const int kept=n48ck_give(&n48ctr_res,(uint64_t)(uintptr_t)q); pthread_mutex_unlock(&n48ctr_fmu); return kept!=0; }
+static VkResult n48ctr_make(VkQueryPool *out) { const VkQueryPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=N48CTR_QUERY_COUNT}; return vkCreateQueryPool(N48R.dev,&ci,NULL,out); }
+BOOL n48ctr_keep(void) { n48ctr_res.keep=n48ctr_reuse_on(); return n48ctr_res.keep!=0; }
+BOOL n48ctr_ahead(void) {
+    if(!n48ctr_res.keep || !atomic_load(&n48ctr_live) || atomic_load(&n48ctr_nomore) || !n48ctr_ready())return NO;
+    pthread_mutex_lock(&n48ctr_fmu);const int s=n48ck_short(&n48ctr_res);pthread_mutex_unlock(&n48ctr_fmu);if(!s)return NO;
+    VkQueryPool q=VK_NULL_HANDLE;if(n48ctr_make(&q)!=VK_SUCCESS || !q){atomic_store(&n48ctr_nomore,1);N48LOG("T1 keep: a timestamp query pool could not be made ahead, no more are");return NO;}
+    pthread_mutex_lock(&n48ctr_fmu);const int in=n48ck_add(&n48ctr_res,(uint64_t)(uintptr_t)q);pthread_mutex_unlock(&n48ctr_fmu);
+    if(!in)vkDestroyQueryPool(N48R.dev,q,NULL);return in!=0;
+}
 @implementation N48CounterPool
 - (void)dealloc {
+    free(vals);
     if(!pool || !N48R.ok)return;
-    if(n48ctr_reuse_on()){BOOL kept=NO;pthread_mutex_lock(&n48ctr_fmu);if(n48ctr_nfree<N48CTR_FREE_MAX){n48ctr_free[n48ctr_nfree++]=pool;kept=YES;}pthread_mutex_unlock(&n48ctr_fmu);if(kept)return;}
+    if(n48ctr_reuse_on() && n48ctr_give_free(pool))return;
     vkDestroyQueryPool(N48R.dev,pool,NULL);
 }
 @end
+// The GPU has finished with this pool. A sample buffer keeps its samples until the application writes them again, which can be minutes later
+// or never, and each of them held a whole pool: X-Plane had 490 of them in use with at most 60 command buffers on their way. The few results
+// are copied out here and the pool goes back at once. Called once, by the completion of the pool's command buffer, before complete is set.
+static void n48ctr_settle(N48CounterPool *p) {
+    if(!n48ctr_res.keep || !n48ctr_put || !p->pool || p->vals)return;
+    const uint32_t n=p->used;uint64_t *v=calloc(n?n:1,16);if(!v)return;
+    if(n){const VkResult r=vkGetQueryPoolResults(N48R.dev,p->pool,0,n,(size_t)n*16,v,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);if(r!=VK_SUCCESS && r!=VK_NOT_READY){free(v);return;}}
+    const VkQueryPool q=p->pool;p->vals=v;p->pool=VK_NULL_HANDLE;if(!n48ctr_give_free(q))vkDestroyQueryPool(N48R.dev,q,NULL);
+}
 @interface N48CounterTicket : NSObject {
 @public N48CounterPool *pool; uint32_t query;
 }
@@ -117,6 +143,7 @@ static VkQueryPool n48ctr_take_free(void) { VkQueryPool q=VK_NULL_HANDLE; pthrea
     @synchronized(self) {for(NSUInteger i=0;i<r.length;i++) {
         id slot=slots[r.location+i];out[i]=MTLCounterErrorValue;if(slot==[NSNull null])continue;
         N48CounterTicket *t=slot;if(!atomic_load(&t->pool->complete))continue;
+        if(t->pool->vals){const uint64_t *v=t->pool->vals+2*(size_t)t->query;out[i]=n48ctr_scale(v[0],n48ctr_bits,N48R.lim.timestampPeriod,v[1]!=0);continue;}
         uint64_t raw[2]={0,0};VkResult rc=vkGetQueryPoolResults(N48R.dev,t->pool->pool,t->query,1,sizeof raw,raw,sizeof raw,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         out[i]=n48ctr_scale(raw[0],n48ctr_bits,N48R.lim.timestampPeriod,rc==VK_SUCCESS && raw[1]);
     }}return data;
@@ -127,8 +154,10 @@ static N48CounterPool *n48ctr_pool(N48CommandBuffer *cb,BOOL create) {
     if(!p && create && n48ctr_ready()) {
         p=[N48CounterPool new];p->owner=cb;
         if(n48ctr_reuse_on())p->pool=n48ctr_take_free();   // A recycled pool (reset below like a new one)
-        VkQueryPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=N48CTR_QUERY_COUNT};
-        if(!p->pool && vkCreateQueryPool(N48R.dev,&ci,NULL,&p->pool)!=VK_SUCCESS){p->pool=VK_NULL_HANDLE;[cb n48Fail:@"M77 timestamp query pool allocation failed"];return nil;}
+        if(!p->pool) {
+            if(n48ctr_make(&p->pool)!=VK_SUCCESS){p->pool=VK_NULL_HANDLE;[cb n48Fail:@"M77 timestamp query pool allocation failed"];return nil;}
+            if(n48ctr_reuse_on()){pthread_mutex_lock(&n48ctr_fmu);n48ck_out(&n48ctr_res);pthread_mutex_unlock(&n48ctr_fmu);}
+        }
         vkCmdResetQueryPool([cb vk],p->pool,0,N48CTR_QUERY_COUNT); // caller is OUTSIDE a render pass
         objc_setAssociatedObject(cb,&n48ctr_cb_key,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }return p;
@@ -181,7 +210,7 @@ void n48ctr_keep_uncertain(id cb,VkResult result) {
 void n48ctr_complete(id obj) {
     if(!atomic_load(&n48ctr_live))return;
     N48CommandBuffer *cb=obj;N48CounterPool *p=n48ctr_pool(cb,NO);
-    if(p && [cb fence] && vkGetFenceStatus(N48R.dev,[cb fence])==VK_SUCCESS)atomic_store(&p->complete,YES);
+    if(p && [cb fence] && vkGetFenceStatus(N48R.dev,[cb fence])==VK_SUCCESS){n48ctr_settle(p);atomic_store(&p->complete,YES);}
 }
 @implementation Navi48Device (Metal77Counters)
 - (NSArray *)counterSets { return n48ctr_ready()?@[[N48CounterSet new]]:@[]; }
@@ -192,7 +221,7 @@ void n48ctr_complete(id obj) {
     }
     N48CounterBuffer *b=[N48CounterBuffer new];b->dev=self;b->lbl=[d.label copy];b->count=d.sampleCount;b->mode=d.storageMode;
     b->slots=[NSMutableArray arrayWithCapacity:b->count];for(NSUInteger i=0;i<b->count;i++)[b->slots addObject:[NSNull null]];
-    b->live=YES;atomic_fetch_add(&n48ctr_live,1);return b;
+    b->live=YES;if(!atomic_fetch_add(&n48ctr_live,1))n48km_stock();return b;
 }
 - (NSDictionary *)n48CounterDiagnostics { (void)n48ctr_ready();return n48ctr_diagnostics?:@{@"unavailable":@YES}; }
 - (void)sampleTimestamps:(MTLTimestamp *)cpu gpuTimestamp:(MTLTimestamp *)gpu {
@@ -240,7 +269,9 @@ static BOOL n48ctr_resolver(void) {
     vkCmdFillBuffer([_cb vk],[raw vkBuffer],0,r.length*16,0);n48_full_barrier([_cb vk]);
     @synchronized(b){for(NSUInteger i=0;i<r.length;i++) {
         id slot=b->slots[r.location+i];if(slot==[NSNull null])continue;N48CounterTicket *t=slot;
-        if(t->pool->owner!=_cb && !atomic_load(&t->pool->complete)){[_cb n48Fail:@"M77 resolve from another incomplete command buffer is unsupported; complete its producer first"];return;}
+        const BOOL done=atomic_load(&t->pool->complete);
+        if(done && t->pool->vals){n48ctr_put([_cb vk],[raw vkBuffer],i*16,16,t->pool->vals+2*(size_t)t->query);continue;}
+        if(t->pool->owner!=_cb && !done){[_cb n48Fail:@"M77 resolve from another incomplete command buffer is unsupported; complete its producer first"];return;}
         [_cb n48Retain:t];n48ctr_copy([_cb vk],t->pool->pool,t->query,1,[raw vkBuffer],i*16,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT|VK_QUERY_RESULT_WAIT_BIT);
     }}
     n48_full_barrier([_cb vk]);

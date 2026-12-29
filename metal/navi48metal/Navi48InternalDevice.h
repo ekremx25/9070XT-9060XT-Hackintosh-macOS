@@ -218,6 +218,7 @@ N48_SHARED VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map
 N48_SHARED void n48_mem_free(N48Mem *m);
 N48_SHARED extern _Atomic int n48_on_gpu;   // submissions the GPU has not finished
 N48_SHARED void n48_gpu_done(VkResult r);   // after the fence wait of every n48_submit_locked that succeeded
+N48_SHARED void n48km_stock(void);         // the application begins to sample counters: the reserve of query pools is made, on a thread of its own
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
 N48_SHARED void n48_fence_timeout(uint64_t s);

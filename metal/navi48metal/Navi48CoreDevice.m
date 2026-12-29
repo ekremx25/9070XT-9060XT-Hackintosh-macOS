@@ -750,8 +750,9 @@ static struct { dispatch_queue_t q; _Atomic int asked; _Atomic uint64_t tried; }
 static void n48km_idle(void) {
     if (atomic_load(&n48_on_gpu)) return;   // the next idle moment does it
     n48p_rel o; pthread_mutex_lock(&N48P.mu); const int got = n48p_idle_release(&N48P.p, n48_now(), &o); pthread_mutex_unlock(&N48P.mu);
-    if (got) vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL);
+    if (got) vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL); else n48ctr_ahead();
 }
+void n48km_stock(void) { if (N48KM.q) dispatch_async(N48KM.q, ^{ while (n48ctr_ahead()) {} }); }
 void n48_gpu_done(VkResult r) {
     if (r == VK_TIMEOUT) return;   // it may still run: the GPU never counts as idle again
     if (atomic_fetch_sub(&n48_on_gpu, 1) != 1 || !N48KM.q) return;
@@ -767,6 +768,8 @@ static void n48km_latch(void) {   // Once per process
     N48KM.q = dispatch_queue_create("navi48.keepmem", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     N48P.p.keep = (a->fixes & N48LF_KEEPMEM) && access("/private/tmp/n48m-nokeepmem", F_OK) != 0;
     N48LOG("T1 keep: memory the application gives up is used again: %s, up to %llu MiB for %llu s (latched at device creation); /private/tmp/n48m-nokeepmem disables", N48P.p.keep ? "ON" : "OFF", (unsigned long long)(N48P.p.recCap >> 20), (unsigned long long)(N48P_KEEP_NS / NSEC_PER_SEC));
+    const BOOL ctr = (a->fixes & N48LF_KEEPCTR) && access("/private/tmp/n48m-nokeepctr", F_OK) != 0 && n48ctr_keep();
+    N48LOG("T1 keep: timestamp query pools go back when the GPU has finished with them, %d are made ahead: %s (latched at device creation); /private/tmp/n48m-nokeepctr disables", N48CK_STOCK, ctr ? "ON" : "OFF");
 }
 static void n48_pool_tick(void) {
     n48_tq_drain();
