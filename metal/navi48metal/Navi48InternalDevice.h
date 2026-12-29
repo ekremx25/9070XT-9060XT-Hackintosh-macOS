@@ -424,6 +424,7 @@ N48_SHARED uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs);
 // committing thread waits for completions (at most 50 ms in all). The GPU stays busy (the queue is never empty while the application is
 // ahead), so a GPU-bound application loses nothing, and WindowServer's work is at most that far behind. Off: /private/tmp/n48m-nobacklogcap.
 #define N48BK_CAP_NS 8000000ull
+#define N48BK_XCAP_NS 30000000ull
 // ---- defined in Navi48CoreImport.m
 N48_SHARED BOOL n48bk_on(void);
 N48_SHARED void n48bk_push(void);
@@ -431,6 +432,9 @@ N48_SHARED void n48bk_pop(void);
 N48_SHARED extern __thread int n48bk_tl_completion;
 N48_SHARED void n48bk_tl_clear(int *x);
 N48_SHARED void n48bk_wait(void);
+// X-Plane loads Apple's OpenGL layer for its plug-ins, so -commit left it without a limit, and it got 100 - 200 ms ahead of the GPU over water: then it
+// waited that long for a free drawable, or behind a call that waits for all queued work. It commits 6 - 7 times a frame. 30 ms is about two frames.
+N48_SHARED extern uint64_t n48bk_xcap;   // set at device creation; 0: not on the list of n48_lateframes.h, or switched off
 struct N48WW_s { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; };
 N48_SHARED extern struct N48WW_s N48WW;
 N48_SHARED void n48ww_wait(IOSurfaceRef s);

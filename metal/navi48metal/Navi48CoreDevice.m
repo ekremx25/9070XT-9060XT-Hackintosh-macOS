@@ -770,6 +770,8 @@ static void n48km_latch(void) {   // Once per process
     N48LOG("T1 keep: memory the application gives up is used again: %s, up to %llu MiB for %llu s (latched at device creation); /private/tmp/n48m-nokeepmem disables", N48P.p.keep ? "ON" : "OFF", (unsigned long long)(N48P.p.recCap >> 20), (unsigned long long)(N48P_KEEP_NS / NSEC_PER_SEC));
     const BOOL ctr = (a->fixes & N48LF_KEEPCTR) && access("/private/tmp/n48m-nokeepctr", F_OK) != 0 && n48ctr_keep();
     N48LOG("T1 keep: timestamp query pools go back when the GPU has finished with them, %d are made ahead: %s (latched at device creation); /private/tmp/n48m-nokeepctr disables", N48CK_STOCK, ctr ? "ON" : "OFF");
+    n48bk_xcap = (a->fixes & N48LF_LIMIT) && access("/private/tmp/n48m-nobacklogx", F_OK) != 0 ? N48BK_XCAP_NS : 0;
+    N48LOG("T1 keep: as a client of the OpenGL layer the application is at most about %d ms ahead of the GPU: %s (latched at device creation); /private/tmp/n48m-nobacklogx disables", (int)(N48BK_XCAP_NS / 1000000ull), n48bk_xcap ? "ON" : "OFF");
 }
 static void n48_pool_tick(void) {
     n48_tq_drain();

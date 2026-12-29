@@ -230,7 +230,7 @@ BOOL n48_is_gl_client(void) {
         if (fast) atomic_fetch_add_explicit(&N48DO.busyBuffers, fast, memory_order_relaxed);
     }
     [super commit];
-    if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
+    if (n48bk_on() && (!n48_is_gl_client() || n48bk_xcap)) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
 }
 // -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
 // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /

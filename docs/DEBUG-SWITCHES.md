@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-234 names.
+235 names.
 
 | Name | Read by |
 |---|---|
@@ -50,6 +50,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-noasyncimport` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
 | `/private/tmp/n48m-nob199` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nobacklogcap` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-nobacklogx` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nobarrierdev` | **translator/metal2vulkan**: `translator/metal2vulkan/src/native/emitter/ops/air_calls.rs` |
 | `/private/tmp/n48m-nobary254` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nobatch` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
