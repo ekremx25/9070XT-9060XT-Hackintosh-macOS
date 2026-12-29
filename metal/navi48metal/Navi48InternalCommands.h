@@ -51,6 +51,7 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
     NSMutableArray *_pdr;   // Drawables to present when the GPU has finished this command buffer (applications)
     NSMutableArray *_canon;   // Textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
     n48cr_cb _room; _Atomic uint32_t _work[2]; BOOL _late;   // n48_cbroom.h: what _vk has room for, what this use may have taken, and whether it still has to be reset
+    uint32_t _evEnd; uint64_t _evFrame;   // n48_even.h: this buffer ends a frame, in a window of so many pixels; the number of that frame from -commit until the GPU has finished it
     BOOL _bkIn;   // This buffer is counted in the process's GPU backlog (from its submission to its end)
     dispatch_semaphore_t _swSem;   // -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
     IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
@@ -80,7 +81,7 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
 - (void)n48M77DidDispatch;
 - (BOOL)n48M77CPUIndirect;
 - (void)n48PdFire;
-- (void)n48BkIn;
+- (void)n48BkIn; - (void)n48FrameEnd:(uint32_t)area;
 - (void)n48Work:(uint64_t)bytes words:(uint64_t)words;   // n48cr_on only: a render encoder has ended, a dispatch, a copy. The most RADV can take for it (n48_cbroom.h)
 #define N48CR_COPIES(cb, n) do { if (n48cr_on) [(cb) n48Work:512u * (uint64_t)(n) words:900u + 400u * (uint64_t)(n)]; } while (0)   // n: slices, RADV copies them one by one
 - (BOOL)n48GiveVk:(VkCommandBuffer)c;

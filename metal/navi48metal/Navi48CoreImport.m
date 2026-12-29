@@ -736,6 +736,18 @@ void n48bk_pop(void) {
 }
 __thread int n48bk_tl_completion;   // 1 on the completion queue's thread while it finishes a command buffer: a -commit from a completion handler must not wait for completions that only this thread delivers
 void n48bk_tl_clear(int *x) { (void)x; n48bk_tl_completion = 0; }
+NSString *n48ev_label; static n48ev n48ev_x;   // the second under N48BK.mu
+uint64_t n48bk_frame(uint32_t area) { pthread_mutex_lock(&N48BK.mu); const uint64_t f = n48ev_made(&n48ev_x, n48_now(), area); pthread_mutex_unlock(&N48BK.mu); return f; }
+void n48bk_frame_done(uint64_t f) { pthread_mutex_lock(&N48BK.mu); n48ev_done(&n48ev_x, f); pthread_cond_broadcast(&N48BK.cv); pthread_mutex_unlock(&N48BK.mu); }
+void n48bk_even(uint64_t f) {
+    if (n48bk_tl_completion || !n48bk_on()) return;
+    const uint64_t t0 = n48_now(); pthread_mutex_lock(&N48BK.mu);
+    while (n48ev_early(&n48ev_x, f) && n48_now() - t0 < 50000000ull) {
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts);
+    }
+    pthread_mutex_unlock(&N48BK.mu);
+}
 void n48bk_wait(void) {
     if (n48bk_tl_completion) return;
     const uint64_t t0 = n48_now(); int waited = 0, out = 0;
@@ -746,6 +758,7 @@ void n48bk_wait(void) {
         if (age) { if (now < oldest || now - oldest <= N48BK_CAP_NS) break; }
         else {   // Up to the cap's worth of work stays queued; less for a moment when n48_cbroom.h needs a pause
             uint32_t least = 2; const uint64_t cap = n48cr_on ? n48cr_cap(&n48bk_pause, top, atomic_load(&n48cr_waiting), atomic_load(&n48cr_since), now, &least) : top;
+            if (n48ev_label && cap >= top && n48ev_steady(&n48ev_x, now)) break;   // n48bk_even does it, except for those pauses
             if (N48BK.n < least || (uint64_t)N48BK.n * N48BK.avgNs <= cap) break;
         }
         if (now - t0 >= 50000000ull) { out = 1; break; }

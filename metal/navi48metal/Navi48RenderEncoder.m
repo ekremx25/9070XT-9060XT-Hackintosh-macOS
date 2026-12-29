@@ -1231,6 +1231,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
                                 _ptVB[1], _ptVB[2], _ptVB[0], _ptIB[1], _ptIB[2], _ptIB[0]];
         n48pt_end(_cb, _ptq - 1u, label);
     }
+    if (n48ev_label && [_lbl isEqualToString:n48ev_label]) [_cb n48FrameEnd:_w * _h];
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
     [super endEncoding];

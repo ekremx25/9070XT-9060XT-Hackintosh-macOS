@@ -28,8 +28,9 @@ static BOOL n48pd_late(void) {
 - (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
 - (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+- (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
 - (void)n48PdFire {
-    { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Off the GPU
+    { BOOL was; uint64_t fr; @synchronized (self) { was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
     { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
     [self n48PwClear];   // The GPU is finished with (or never got) this buffer's writes
     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
@@ -229,7 +230,10 @@ BOOL n48_is_gl_client(void) {
         }
         if (fast) atomic_fetch_add_explicit(&N48DO.busyBuffers, fast, memory_order_relaxed);
     }
+    uint64_t frame = 0;
+    if (_evEnd) { frame = n48bk_frame(_evEnd); _evEnd = 0; @synchronized (self) { _evFrame = frame; } }   // before the base implementation: the GPU may have finished it when that returns
     [super commit];
+    if (frame) n48bk_even(frame);
     if (n48bk_on() && (!n48_is_gl_client() || n48bk_xcap)) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
 }
 // -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
@@ -419,6 +423,7 @@ static BOOL n48_gl_present_caller(void) {
     [self n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // native retention precedes releasing any command-buffer source/reference
     if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Never completed (or never submitted): record nothing, release the retained surfaces
     if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // A committed buffer that never reached its end
+    if (_evFrame) { n48bk_frame_done(_evFrame); _evFrame = 0; }
     if (_bkIn) { _bkIn = NO; n48bk_pop(); }
     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved

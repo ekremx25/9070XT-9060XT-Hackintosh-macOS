@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-236 names.
+237 names.
 
 | Name | Read by |
 |---|---|
@@ -71,6 +71,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nodylib255` | **metal/navi48metal**: `metal/navi48metal/n48_rt76_dynamic.inc` |
 | `/private/tmp/n48m-nodyncache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-noearlyfree` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-noeven` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofbcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofencepool` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofinalrule235` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |

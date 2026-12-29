@@ -775,6 +775,8 @@ static void n48km_latch(void) {   // Once per process
     n48cr_put = vkGetDeviceProcAddr ? (PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(N48R.dev, "vkCmdUpdateBuffer") : NULL;
     n48cr_on = (a->fixes & N48LF_ROOM) && access("/private/tmp/n48m-nolatereset", F_OK) != 0;
     N48LOG("T1 keep: command buffers that may have outgrown their memory are reset, and given room, when the GPU is idle: %s%s (latched at device creation); /private/tmp/n48m-nolatereset disables", n48cr_on ? "ON" : "OFF", n48cr_put ? "" : ", but no vkCmdUpdateBuffer");
+    n48ev_label = (a->fixes & N48LF_EVEN) && a->last && n48bk_xcap && access("/private/tmp/n48m-noeven", F_OK) != 0 ? @(a->last) : nil;
+    N48LOG("T1 keep: one wait a frame, at its end, until the frame before it is finished: %s (latched at device creation); /private/tmp/n48m-noeven disables", n48ev_label ? "ON" : "OFF");
 }
 static void n48_pool_tick(void) {
     n48_tq_drain();

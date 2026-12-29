@@ -10,7 +10,7 @@ int main(void) {
     CK(!n48lf_find(NULL), "no name is found");
     for (unsigned i = 0; i < sizeof n48lf_apps / sizeof n48lf_apps[0]; i++) {
         const n48lf_app *a = &n48lf_apps[i]; CK(a->name && *a->name && a->fixes, "entry %u is empty", i); CK(n48lf_find(a->name) == a, "%s is there twice", a->name);
-        CK(n48lf_for(a->name, 0) == a && n48lf_for(a->name, 1) == a, "%s: the list decides", a->name);
+        CK(n48lf_for(a->name, 0) == a && n48lf_for(a->name, 1) == a, "%s: the list decides", a->name); CK(!(a->fixes & N48LF_EVEN) || ((a->fixes & N48LF_LIMIT) && a->last && *a->last), "%s: N48LF_EVEN needs N48LF_LIMIT and the label of the last pass", a->name);
     }
     CK(!n48lf_for("Safari", 0), "neither listed nor named"); CK(n48lf_for("Safari", 1) && n48lf_for("Safari", 1)->fixes == N48LF_TRIED, "named"); CK(!n48lf_for("WindowServer", 1) && !n48lf_for(NULL, 1), "never");
     printf(fails ? "test-lateframes: %d FAILED\n" : "test-lateframes: all passed\n", fails); return fails != 0;
