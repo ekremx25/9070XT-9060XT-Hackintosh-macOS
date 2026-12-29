@@ -155,7 +155,7 @@ typedef struct {
     // Metal 52 END rpso_ivar
     BOOL _b284;   // The vertex layout was borrowed (Metal 282/283)
     BOOL _noRaster;   // d.isRasterizationEnabled == NO (e.g. WebKit WebGPU vsUintIndexClamp): vertex-only rasterizerDiscardEnable pipeline
-    VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed;
+    VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed; _Atomic uint32_t _drawBytes;
     VkPipelineColorBlendAttachmentState _cba[8]; uint32_t _na; char _vep[128], _fep[128];
     NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _fallback;
     char _vnm[64], _fnm[64];   // native #12 P1: vertex / fragment function names (CoreDisplay's final pass = fragment "GPUPass")
@@ -185,6 +185,7 @@ typedef struct {
 - (BOOL)n48IndirectReady;
 - (BOOL)n48Heap;
 // Metal 52 END rpso_api
+- (uint32_t)n48DrawBytes;
 - (const uint32_t *)needBindings; - (uint32_t)nNeed; - (BOOL)n48Borrowed284;
 - (BOOL)fetch; - (uint32_t)fetchMax;
 - (const char *)n48VName; - (const char *)n48FName;

@@ -919,6 +919,7 @@ N48_DNR(N48BlitEncoder)
     VkCommandBuffer cmd = [_cb vk];
     n48_tex_to(cmd, t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy bic = n48_bic(t, doff, bpr, bpi, sl, ss, so, sz);
+    N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
     vkCmdCopyImageToBuffer(cmd, [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [b vkBuffer], 1, &bic);
     VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                            .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
@@ -946,6 +947,7 @@ N48_DNR(N48BlitEncoder)
     VkCommandBuffer cmd = [_cb vk];
     n48_tex_to(cmd, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy bic = n48_bic(t, so, bpr, bpi, dl, ds, dorg, sz);
+    N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
     vkCmdCopyBufferToImage(cmd, [(N48Buffer *)src vkBuffer], [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
     n48_full_barrier(cmd);
 }
@@ -1004,6 +1006,7 @@ N48_DNR(N48BlitEncoder)
     VkImageCopy ic = { .srcSubresource = { [a n48Aspects], (uint32_t)sl + [a n48ViewLevel], a3 ? 0 : (uint32_t)ss + [a n48ViewSlice], 1 }, .srcOffset = { (int32_t)so.x, (int32_t)so.y, a3 ? (int32_t)so.z : 0 },
         .dstSubresource = { [b n48Aspects], (uint32_t)dl + [b n48ViewLevel], b3 ? 0 : (uint32_t)ds + [b n48ViewSlice], 1 }, .dstOffset = { (int32_t)dorg.x, (int32_t)dorg.y, b3 ? (int32_t)dorg.z : 0 },
         .extent = { (uint32_t)sz.width, (uint32_t)sz.height, (a3 || b3) ? (uint32_t)sz.depth : 1 } };
+    N48CR_COPIES(_cb, (a3 || b3) ? (uint32_t)sz.depth : 1u);
     vkCmdCopyImage(cmd, [a vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [b vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
     n48_full_barrier(cmd);
 }
@@ -1013,6 +1016,7 @@ N48_DNR(N48BlitEncoder)
     [_cb n48Retain:src]; [_cb n48Retain:dst];
     if ([_cb n48LinAny]) { [_cb n48LinBufUse:src written:NO]; [_cb n48LinBufUse:dst written:YES]; }
     VkBufferCopy bc = { so, doff, size };
+    N48CR_COPIES(_cb, 1);
     vkCmdCopyBuffer([_cb vk], [(N48Buffer *)src vkBuffer], [(N48Buffer *)dst vkBuffer], 1, &bc);
     n48_full_barrier([_cb vk]);
 }
@@ -1021,6 +1025,7 @@ N48_DNR(N48BlitEncoder)
     [_cb n48Retain:buf];
     if ([_cb n48LinAny]) [_cb n48LinBufUse:buf written:YES];
     uint32_t w = v * 0x01010101u;
+    N48CR_COPIES(_cb, 1);
     vkCmdFillBuffer([_cb vk], [(N48Buffer *)buf vkBuffer], r.location, r.length, w);
     n48_full_barrier([_cb vk]);
 }
@@ -1049,6 +1054,7 @@ N48_ENCODER_NOOPS
         int32_t dw = (int32_t)MAX((NSUInteger)1, [t width] >> L), dh = (int32_t)MAX((NSUInteger)1, [t height] >> L), dd = (int32_t)MAX((NSUInteger)1, [t depth] >> L);
         VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, gl0 + L - 1, gs0, gsn }, .srcOffsets = { { 0, 0, 0 }, { sw, sh, sd } },
                            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, gl0 + L, gs0, gsn }, .dstOffsets = { { 0, 0, 0 }, { dw, dh, dd } } };
+        N48CR_COPIES(_cb, MAX(gsn, (uint32_t)dd));
         vkCmdBlitImage(cmd, [t vkImage], VK_IMAGE_LAYOUT_GENERAL, [t vkImage], VK_IMAGE_LAYOUT_GENERAL, 1, &bl, fl);
     }
     n48_full_barrier(cmd);
@@ -1124,9 +1130,11 @@ void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_regi
             .imageExtent = { (uint32_t)sz.width, (uint32_t)sz.height, 1 },
         };
         if (upload) {
+            N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
             vkCmdCopyBufferToImage(cmd, [b vkBuffer], [t vkImage], lay, 1, &bic);
             n48_full_barrier(cmd);
         } else {
+            N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
             vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [b vkBuffer], 1, &bic);
             VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                                    .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
@@ -1198,9 +1206,11 @@ void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_regi
     if (upload) {
         vkCmdCopyBuffer(cmd, [b vkBuffer], [stage vkBuffer], regionCount, regions);
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &xferMb, 0, NULL, 0, NULL);
+        N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
         vkCmdCopyBufferToImage(cmd, [stage vkBuffer], [t vkImage], lay, 1, &bic);
         n48_full_barrier(cmd);
     } else {
+        N48CR_COPIES(_cb, (uint64_t)MAX(bic.imageExtent.depth, 1u) * MAX(bic.imageSubresource.layerCount, 1u));
         vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [stage vkBuffer], 1, &bic);
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &xferMb, 0, NULL, 0, NULL);
         vkCmdCopyBuffer(cmd, [stage vkBuffer], [b vkBuffer], regionCount, regions);

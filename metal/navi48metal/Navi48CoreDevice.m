@@ -745,7 +745,7 @@ static void n48_pool_drain(void) {
 // ---- applications of n48_lateframes.h: nothing waits for the GPU in the middle of a frame ----
 // The kernel frees GPU memory when all queued work of the process is done, and holds up the process's other calls meanwhile. With a frame or two queued,
 // each call that frees something costs a late frame. What such an application gives up is kept, and freed when the GPU has nothing of this process.
-_Atomic int n48_on_gpu;
+_Atomic int n48_on_gpu; BOOL n48cr_on;
 static struct { dispatch_queue_t q; _Atomic int asked; _Atomic uint64_t tried; } N48KM;   // q: only in an application of the list
 static void n48km_idle(void) {
     if (atomic_load(&n48_on_gpu)) return;   // the next idle moment does it
@@ -772,6 +772,9 @@ static void n48km_latch(void) {   // Once per process
     N48LOG("T1 keep: timestamp query pools go back when the GPU has finished with them, %d are made ahead: %s (latched at device creation); /private/tmp/n48m-nokeepctr disables", N48CK_STOCK, ctr ? "ON" : "OFF");
     n48bk_xcap = (a->fixes & N48LF_LIMIT) && access("/private/tmp/n48m-nobacklogx", F_OK) != 0 ? N48BK_XCAP_NS : 0;
     N48LOG("T1 keep: as a client of the OpenGL layer the application is at most about %d ms ahead of the GPU: %s (latched at device creation); /private/tmp/n48m-nobacklogx disables", (int)(N48BK_XCAP_NS / 1000000ull), n48bk_xcap ? "ON" : "OFF");
+    n48cr_put = vkGetDeviceProcAddr ? (PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(N48R.dev, "vkCmdUpdateBuffer") : NULL;
+    n48cr_on = (a->fixes & N48LF_ROOM) && access("/private/tmp/n48m-nolatereset", F_OK) != 0;
+    N48LOG("T1 keep: command buffers that may have outgrown their memory are reset, and given room, when the GPU is idle: %s%s (latched at device creation); /private/tmp/n48m-nolatereset disables", n48cr_on ? "ON" : "OFF", n48cr_put ? "" : ", but no vkCmdUpdateBuffer");
 }
 static void n48_pool_tick(void) {
     n48_tq_drain();

@@ -715,7 +715,7 @@ uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
 // (buffers on the GPU) x (that average) is more than the cap. The queue therefore always holds up to 8 ms of work and never empties while
 // the application is ahead; WindowServer's composite is still at most about that far behind. /private/tmp/n48m-agecap brings the old rule back.
 static struct { pthread_mutex_t mu; pthread_cond_t cv; uint64_t t[512]; uint32_t head, n; uint64_t lastPop, avgNs; _Atomic int state, age; _Atomic uint64_t waits, waitedUs, ranOut; } N48BK = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
-uint64_t n48bk_xcap;
+uint64_t n48bk_xcap; static n48cr_pause n48bk_pause;   // the second under N48BK.mu
 static uint64_t n48bk_top(void) { return n48bk_xcap && n48_is_gl_client() ? n48bk_xcap : N48BK_CAP_NS; }
 BOOL n48bk_on(void) {
     int v = atomic_load(&N48BK.state);
@@ -744,7 +744,10 @@ void n48bk_wait(void) {
     while (N48BK.n) {
         const uint64_t now = n48_now(), oldest = N48BK.t[N48BK.head & 511];
         if (age) { if (now < oldest || now - oldest <= N48BK_CAP_NS) break; }
-        else if (N48BK.n < 2u || (uint64_t)N48BK.n * N48BK.avgNs <= top) break;   // Up to the cap's worth of work stays queued
+        else {   // Up to the cap's worth of work stays queued; less for a moment when n48_cbroom.h needs a pause
+            uint32_t least = 2; const uint64_t cap = n48cr_on ? n48cr_cap(&n48bk_pause, top, atomic_load(&n48cr_waiting), atomic_load(&n48cr_since), now, &least) : top;
+            if (N48BK.n < least || (uint64_t)N48BK.n * N48BK.avgNs <= cap) break;
+        }
         if (now - t0 >= 50000000ull) { out = 1; break; }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
         pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts); waited = 1;

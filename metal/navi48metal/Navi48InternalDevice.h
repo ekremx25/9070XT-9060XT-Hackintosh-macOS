@@ -435,6 +435,10 @@ N48_SHARED void n48bk_wait(void);
 // X-Plane loads Apple's OpenGL layer for its plug-ins, so -commit left it without a limit, and it got 100 - 200 ms ahead of the GPU over water: then it
 // waited that long for a free drawable, or behind a call that waits for all queued work. It commits 6 - 7 times a frame. 30 ms is about two frames.
 N48_SHARED extern uint64_t n48bk_xcap;   // set at device creation; 0: not on the list of n48_lateframes.h, or switched off
+// n48_cbroom.h
+N48_SHARED extern BOOL n48cr_on; N48_SHARED extern _Atomic int n48cr_waiting; N48_SHARED extern _Atomic uint64_t n48cr_since;   // waiting: held ones of all queues, since: the oldest
+N48_SHARED extern PFN_vkCmdUpdateBuffer n48cr_put;
+N48_SHARED void n48cr_idle(void);   // at the end of a completion: resets held ones while the GPU has nothing of this process
 struct N48WW_s { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; };
 N48_SHARED extern struct N48WW_s N48WW;
 N48_SHARED void n48ww_wait(IOSurfaceRef s);

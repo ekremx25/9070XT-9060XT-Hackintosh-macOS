@@ -120,6 +120,7 @@ static BOOL n48_zero284_on(void) {
         if (ca.loadAction == MTLLoadActionClear && wholeImg && tsm <= 1 && vkCmdClearColorImage && ![t n48Rt3D] && ([t depth] > 1 || (layeredPass && [t n48Layers] > 1))) {
             n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             const VkImageSubresourceRange lr = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + [t n48ViewLevel], 1, [t n48ViewSlice], [t n48Layers] };
+            N48CR_COPIES(_cb, MAX((NSUInteger)[t depth], (NSUInteger)[t n48Layers]));
             vkCmdClearColorImage([_cb vk], [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &_cvs[na].color, 1, &lr);
             n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             N48_ONCE("Metal 166: a clearing pass on a 3D or layered attachment: every depth plane / layer of the level is cleared (first: %lux%lux%lu pf %lu, %s)", (unsigned long)t.width, (unsigned long)t.height, (unsigned long)[t depth], (unsigned long)[t pixelFormat], layeredPass ? "layered pass" : "plain pass");
@@ -1000,6 +1001,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
             } else packedVB = VK_NULL_HANDLE;
         }
     }
+    if (n48cr_on) { _crBytes += [_pso n48DrawBytes]; _crDraws++; }   // n48_cbroom.h
     if (_dcOn) {   // P5b item 2: RADV's radv_CmdBindPipeline re-marks descriptors dirty and re-binds dynamic state even for the same pipeline; viewport / scissor / blend are set below every draw anyway
         _dc.draws++;
         if (!n48dc_enc_pipe_same(&_dc, (uint64_t)(uintptr_t)vkp)) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkp);
@@ -1206,6 +1208,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
         }
         atomic_fetch_add(&N48DO.pipesSkipped, _dc.pipesSkipped); atomic_fetch_add(&N48DO.pipesBound, _dc.pipesBound); atomic_fetch_add(&N48DO.pcHits, _dc.pcHits);
     }
+    if (_crDraws) { [_cb n48Work:_crBytes words:_crDraws * N48CR_DRAW + (_dcOn ? _dc.pipesBound : _crDraws) * N48CR_PIPE]; _crDraws = 0; _crBytes = 0; }   // n48_cbroom.h
     if (_inPass) { [self n48EndPass]; }
     if (n48dl_on()) { char a[600] = "", l[64] = ""; for (uint32_t k = 0; k < _na + _nd && k < 9; k++) { n48dl_tex(a, sizeof a, k < _na ? 'A' : 'D', (int)k, _tex[k]); snprintf(l + strlen(l), sizeof l - strlen(l), " %u/%u", (unsigned)_ads[k].loadOp, (unsigned)_ads[k].storeOp); }
         n48dl_put("E %05lx %ux%u%s load/store%s\n", (unsigned long)(((uintptr_t)self >> 4) & 0xfffff), _w, _h, a, l); }

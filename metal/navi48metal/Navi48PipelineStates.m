@@ -618,6 +618,13 @@ N48_DNR(N48RenderPipelineState)
 // Metal 52 BEGIN rpso_impl: step E
 - (BOOL)n48Heap { return _m3Heap; }
 // Metal 52 END rpso_impl
+// What RADV uploads for a draw at most: a descriptor for every dynamic buffer of the layout and one for every vertex attribute, and the push constants (n48_cbroom.h)
+- (uint32_t)n48DrawBytes {
+    uint32_t v = atomic_load_explicit(&_drawBytes, memory_order_relaxed); if (v) return v;
+    uint32_t dyn = 0; for (uint32_t i = 0; i < _npbV; i++) if (_pbV[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC || _pbV[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) dyn += _pbV[i].count;
+    for (uint32_t i = 0; i < _npbF; i++) if (_pbF[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC || _pbF[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) dyn += _pbF[i].count;
+    v = n48cr_upload(16u * dyn) + n48cr_upload(16u * MAX(_nvia, _nvib)) + n48cr_upload(_m59PushSize) + N48CR_DRAWBYTES; atomic_store_explicit(&_drawBytes, v, memory_order_relaxed); return v;
+}
 - (const uint32_t *)needBindings { return _need; } - (uint32_t)nNeed { return _nneed; } - (BOOL)n48Borrowed284 { return _b284; }
 - (id)device { return _dev; }
 - (NSString *)label { return _lbl; }
