@@ -89,6 +89,7 @@
 #pragma clang diagnostic ignored "-Wunused-function"   // written for one source file: not every part uses every function of it
 #include "n48_spvcanon.h"   // The Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
 #pragma clang diagnostic pop
+#include "n48_lateframes.h"  // Which applications get the fixes against late frames (host test: test-lateframes.c)
 #include "n48_pool.h"      // P1 memory pooling decisions (fence-gated deferred frees, 4 MiB slabs, recycle cache; host test: test-pool.c)
 #include "n48_fresh.h"     // Which never-written textures start from zeros (host test: test-fresh250.c)
 #include "n48_texmemo.h"   // Which bound textures a draw need not visit again (host test: test-texmemo.c)

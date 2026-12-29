@@ -85,7 +85,7 @@ VkResult n48_submit_locked(const VkCommandBuffer *cmd, uint32_t count, VkFence f
     VkCommandBuffer combined[N48B_MAX+1];
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = count, .pCommandBuffers = cmd };
     *prefix = NULL;
-    if (!p) return vkQueueSubmit(N48R.q, 1, &si, fence);
+    if (!p) { const VkResult q = vkQueueSubmit(N48R.q, 1, &si, fence); if (q == VK_SUCCESS) atomic_fetch_add(&n48_on_gpu, 1); return q; }
     if (count > N48B_MAX) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = n48gl_upload_record(p);
     if (r != VK_SUCCESS) return r;
@@ -95,6 +95,7 @@ VkResult n48_submit_locked(const VkCommandBuffer *cmd, uint32_t count, VkFence f
     si.commandBufferCount++;
     r = vkQueueSubmit(N48R.q, 1, &si, fence);
     if (r != VK_SUCCESS) return r;
+    atomic_fetch_add(&n48_on_gpu, 1);
     *prefix = p;
     n48up.pending = NULL;
     atomic_fetch_add(&N48DO.uploadWrites, n48up.writes);
@@ -116,7 +117,7 @@ VkResult n48gl_upload_drain_locked(void) {
     r = n48_submit_locked(NULL, 0, f, &p);
     if (r != VK_SUCCESS) { vkDestroyFence(N48R.dev, f, NULL); return r; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        VkResult w = vkWaitForFences(N48R.dev, 1, &f, VK_TRUE, 60000000000ull);
+        VkResult w = vkWaitForFences(N48R.dev, 1, &f, VK_TRUE, 60000000000ull); n48_gpu_done(w);
         if (w != VK_SUCCESS) { N48LOG("GL upload: idle fence failed %d", w); return; }
         vkDestroyFence(N48R.dev, f, NULL);
         n48gl_upload_done(p, w);

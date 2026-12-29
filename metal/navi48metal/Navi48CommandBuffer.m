@@ -134,6 +134,7 @@ void n48b_flush_locked(int why) {
             wr = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
             if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
         }
+        n48_gpu_done(wr);
         NSError *werr = wr == VK_SUCCESS ? nil : n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", wr, wr == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : wr == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
         if (wr == VK_SUCCESS) box->gpuDone = YES;
         n48gl_upload_done(prefix, wr);
@@ -325,6 +326,7 @@ N48_DNR(N48CommandQueue)
                 r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
                 if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
             }
+            n48_gpu_done(r);
             n48gl_upload_done(prefix, r);
             n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
             n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory

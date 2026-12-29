@@ -8,6 +8,10 @@
 //      and map class). Free ranges are kept sorted and coalesced. A slab that has been empty for >= N48P_IDLE_NS is released by n48p_trim.
 //  (c) RECYCLE.  Whole allocations of N48P_SUB_MAX < size <= N48P_REC_MAX are kept, after the fence has cleared, in a cache keyed by (key, size), total <= N48P_REC_CAP
 //      (oldest evicted first); an entry unused for > N48P_IDLE_NS is released by n48p_trim.
+//  (e) KEEP.  Giving memory back is expensive while the GPU works: the kernel waits for all of this process's work and holds the lock its other calls need
+//      (X-Plane: 40 ms, one late frame each). With `keep` set, a request takes any cached allocation of its key up to a quarter larger, cached memory is not
+//      released by age, and the cache may go N48P_OVER over its cap. n48p_idle_release, called when nothing is on the GPU, brings it back under the cap and
+//      releases what was unused for N48P_KEEP_NS.
 //  The pool never calls Vulkan: memory it gives up goes to a release queue (n48p_pop_release) that the caller drains and vkFreeMemory's outside its mutex.
 //  (d) A fence-gated FIFO of opaque 64-bit handles (descriptor pools): n48p_h_push / n48p_h_pop.
 // Not reused: n48_heapalloc.h (N48Heap's budget allocator) stores USED blocks of one heap and has neither a fence nor coalescing of free ranges, so it does not fit.
@@ -24,6 +28,10 @@
 #define N48P_REC_CAP     (256ULL << 20)
 #define N48P_IDLE_NS     2000000000ULL
 #define N48P_DEFER_MAX   (512ULL << 20)   // whole allocations waiting for the fence beyond this are freed at once (the kernel's idle wait protects them, as today)
+#ifndef N48P_KEEP_NS                    // tests make it shorter
+#define N48P_KEEP_NS     120000000000ULL
+#endif
+#define N48P_OVER        (256ULL << 20)
 #define N48P_BUCKETS     16u              // O(1) direct slab bucket per key = mt * 2 + map (mt < 8 -> keys 0..15)
 
 typedef struct { uint64_t off, size; } n48p_rng;
@@ -47,6 +55,7 @@ typedef struct {
     uint64_t *hv, *hs; size_t hh, hn, hc;                                    // (d) handle FIFO
     // statistics
     uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc, timeoutCloses;
+    int keep; uint64_t recNear, relIdle;                                     // (e) and its statistics: larger ones used, released by n48p_idle_release
     uint64_t recMax, recCap, deferMax;   // The recycle / defer limits (N48P_REC_MAX / N48P_REC_CAP / N48P_DEFER_MAX unless the caller raises them)
 } n48p_pool;
 
@@ -145,9 +154,10 @@ static inline void n48p_rec_drop(n48p_pool *p, size_t i) {
     p->recBytes -= p->rc[i].size; n48p_release(p, p->rc[i].mem, p->rc[i].map, p->rc[i].size, p->rc[i].key, 0); p->recRel++;
     memmove(&p->rc[i], &p->rc[i + 1], (p->nrc - i - 1) * sizeof *p->rc); p->nrc--;
 }
+static inline size_t n48p_rec_oldest(const n48p_pool *p) { size_t o = 0; for (size_t i = 1; i < p->nrc; i++) if (p->rc[i].lastUse < p->rc[o].lastUse) o = i; return o; }   // p->nrc = 0: none
 static inline void n48p_rec_put(n48p_pool *p, uint32_t key, uint64_t size, void *mem, void *map, uint64_t now) {
     if (size > p->recCap) { n48p_release(p, mem, map, size, key, 0); p->recRel++; return; }
-    while (p->nrc && p->recBytes + size > p->recCap) { size_t o = 0; for (size_t i = 1; i < p->nrc; i++) if (p->rc[i].lastUse < p->rc[o].lastUse) o = i; n48p_rec_drop(p, o); }
+    while (p->nrc && p->recBytes + size > p->recCap + (p->keep ? N48P_OVER : 0)) n48p_rec_drop(p, n48p_rec_oldest(p));
     N48P_GROW(p->rc, p->nrc, p->crc, n48p_rec); p->rc[p->nrc++] = (n48p_rec){ key, size, now, mem, map }; p->recBytes += size;
 }
 
@@ -169,8 +179,8 @@ static inline void n48p_defer(n48p_pool *p, n48p_def d) {
 
 // ---- allocation ----------------------------------------------------------------------------------------------------------------
 enum { N48P_R_SUB = 1, N48P_R_REC, N48P_R_NEED_SLAB, N48P_R_NEED_WHOLE, N48P_R_DIRECT };
-typedef struct { int kind; uint64_t slab, off; void *mem, *map; } n48p_res;
-// SUB: *off in slab r->slab (mem/map are the slab's: bind at off, contents = map + off). REC: a recycled whole allocation. NEED_SLAB: the caller allocates a slab
+typedef struct { int kind; uint64_t slab, off, size; void *mem, *map; } n48p_res;
+// SUB: *off in slab r->slab (mem/map are the slab's: bind at off, contents = map + off). REC: a recycled whole allocation of r->size bytes (>= the request; it is given back with that size). NEED_SLAB: the caller allocates a slab
 // (N48P_SLAB_SIZE, key), calls n48p_add_slab and asks again. NEED_WHOLE: the caller allocates exactly `size`; give it back with n48p_free_whole.
 // DIRECT: too large / over-aligned: the caller allocates and frees it itself, as before.
 static inline int n48p_alloc(n48p_pool *p, uint32_t key, uint64_t size, uint64_t align, uint64_t now, n48p_res *r) {
@@ -186,8 +196,14 @@ static inline int n48p_alloc(n48p_pool *p, uint32_t key, uint64_t size, uint64_t
         r->kind = N48P_R_NEED_SLAB; return r->kind;
     }
     if (size > N48P_SUB_MAX && size <= p->recMax) {
-        for (size_t i = 0; i < p->nrc; i++) if (p->rc[i].key == key && p->rc[i].size == size) {
-            r->kind = N48P_R_REC; r->mem = p->rc[i].mem; r->map = p->rc[i].map; p->recBytes -= size;
+        size_t i = p->nrc;
+        for (size_t j = 0; j < p->nrc; j++) {
+            const n48p_rec *c = &p->rc[j]; if (c->key != key || c->size < size) continue;
+            if (c->size == size) { i = j; break; }
+            if (p->keep && c->size - size <= size / 4 && (i == p->nrc || c->size < p->rc[i].size)) i = j;   // (e) the smallest that fits
+        }
+        if (i < p->nrc) {
+            r->kind = N48P_R_REC; r->mem = p->rc[i].mem; r->map = p->rc[i].map; r->size = p->rc[i].size; p->recBytes -= r->size; if (r->size != size) p->recNear++;
             memmove(&p->rc[i], &p->rc[i + 1], (p->nrc - i - 1) * sizeof *p->rc); p->nrc--; p->recHit++; p->avoided++; return r->kind;
         }
         p->recMiss++; r->kind = N48P_R_NEED_WHOLE; return r->kind;
@@ -220,20 +236,36 @@ static inline int n48p_free_whole(n48p_pool *p, uint32_t key, uint64_t size, voi
 
 // ---- trimming ------------------------------------------------------------------------------------------------------------------
 // Moves recycle entries unused for > N48P_IDLE_NS and slabs empty for >= N48P_IDLE_NS to the release queue. flushAll (out of memory): every cleared cached entry and empty slab.
+static inline void n48p_slab_drop(n48p_pool *p, size_t i) {
+    n48p_slab *s = p->sl[i]; n48p_bkt_unlink(p, s);
+    n48p_release(p, s->mem, s->map, s->size, s->key, 1); p->slabRel++; free(s->fr); free(s);
+    memmove(&p->sl[i], &p->sl[i + 1], (p->nsl - i - 1) * sizeof *p->sl); p->nsl--;
+}
 static inline void n48p_trim_x(n48p_pool *p, uint64_t now, int flushAll) {
     n48p_reap(p, now);
+    if (p->keep && !flushAll) return;                                        // (e) n48p_idle_release does it
     for (size_t i = 0; i < p->nrc;) { if (flushAll || (now > p->rc[i].lastUse && now - p->rc[i].lastUse > N48P_IDLE_NS)) n48p_rec_drop(p, i); else i++; }
     for (size_t i = 0; i < p->nsl;) {
-        n48p_slab *s = p->sl[i];
-        if (s->empty && (flushAll || (now >= s->emptySince && now - s->emptySince >= N48P_IDLE_NS))) {
-            n48p_bkt_unlink(p, s);
-            n48p_release(p, s->mem, s->map, s->size, s->key, 1); p->slabRel++; free(s->fr); free(s);
-            memmove(&p->sl[i], &p->sl[i + 1], (p->nsl - i - 1) * sizeof *p->sl); p->nsl--;
-        } else i++;
+        const n48p_slab *s = p->sl[i];
+        if (s->empty && (flushAll || (now >= s->emptySince && now - s->emptySince >= N48P_IDLE_NS))) n48p_slab_drop(p, i); else i++;
     }
 }
 static inline void n48p_trim(n48p_pool *p, uint64_t now) { n48p_trim_x(p, now, 0); }
 static inline void n48p_flush(n48p_pool *p, uint64_t now) { n48p_trim_x(p, now, 1); }
+// (e) Call with nothing on the GPU. Returns 1 and one memory object to vkFreeMemory now: the cached one or empty slab unused for longest, when it was unused
+// for N48P_KEEP_NS; before that a cached one, when the cache is over its cap. 0: nothing has to go.
+static inline int n48p_idle_release(n48p_pool *p, uint64_t now, n48p_rel *o) {
+    if (!p->on || !p->keep) return 0;
+    n48p_reap(p, now);
+    if (!p->nrl) {
+        const size_t r = n48p_rec_oldest(p); size_t s = p->nsl;
+        for (size_t i = 0; i < p->nsl; i++) if (p->sl[i]->empty && (s == p->nsl || p->sl[i]->emptySince < p->sl[s]->emptySince)) s = i;
+        if (r < p->nrc && (p->recBytes > p->recCap || (now > p->rc[r].lastUse && now - p->rc[r].lastUse > N48P_KEEP_NS))) n48p_rec_drop(p, r);
+        else if (s < p->nsl && now > p->sl[s]->emptySince && now - p->sl[s]->emptySince > N48P_KEEP_NS) n48p_slab_drop(p, s);
+    }
+    if (!n48p_pop_release(p, o)) return 0;
+    p->relIdle++; return 1;
+}
 
 // ---- (d) fence-gated handle FIFO (descriptor pools) ----------------------------------------------------------------------------------
 // push: 0 when the list already holds `cap` handles (the caller destroys it). pop: the oldest handle whose stamp is cleared, or 0.
@@ -258,9 +290,10 @@ static inline int n48p_fmt(const n48p_pool *p, char *out, size_t cap) {
         seen[ns++] = k; unsigned n = 0; for (size_t q = 0; q < p->nsl; q++) n += p->sl[q]->key == k;
         int w = snprintf(sk + o, sizeof sk - o, "%s%u:%u", o ? "," : "", (unsigned)k, n); if (w < 0 || (size_t)w >= sizeof sk - o) break; o += (size_t)w;
     }
-    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu timeout_closes=%llu",
+    char kept[96]; kept[0] = 0; if (p->keep) snprintf(kept, sizeof kept, " kept: larger ones used=%llu released at idle moments=%llu", (unsigned long long)p->recNear, (unsigned long long)p->relIdle);
+    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu timeout_closes=%llu%s",
         sk, (unsigned long long)p->slabNew, (unsigned long long)p->slabRel, (unsigned long long)(p->subAlloc - p->subFree), (unsigned long long)p->recHit, (unsigned long long)p->recMiss,
         p->nrc, (unsigned long long)(p->recBytes >> 10), (unsigned long long)p->dpReuse, (unsigned long long)p->dpCreate, n48p_h_count(p), n48p_waiting(p), (unsigned long long)p->avoided,
-        (unsigned long long)p->submitted, (unsigned long long)p->completed, (unsigned long long)p->timeoutCloses);
+        (unsigned long long)p->submitted, (unsigned long long)p->completed, (unsigned long long)p->timeoutCloses, kept);
 }
 #endif

@@ -216,6 +216,8 @@ N48_SHARED BOOL n48_adobe_media_app(void);
 N48_SHARED VkResult n48_pool_vkalloc(uint32_t mt, uint64_t size, BOOL map, VkDeviceMemory *mem, uint8_t **mp);
 N48_SHARED VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map, BOOL zero, VkBuffer b, VkImage i, N48Mem *m);
 N48_SHARED void n48_mem_free(N48Mem *m);
+N48_SHARED extern _Atomic int n48_on_gpu;   // submissions the GPU has not finished
+N48_SHARED void n48_gpu_done(VkResult r);   // after the fence wait of every n48_submit_locked that succeeded
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
 N48_SHARED void n48_fence_timeout(uint64_t s);
