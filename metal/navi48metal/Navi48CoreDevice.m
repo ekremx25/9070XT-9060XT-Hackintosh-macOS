@@ -1020,6 +1020,13 @@ VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fe
     if (N48P.rdp(N48R.dev, dp, 0) != VK_SUCCESS) { vkDestroyDescriptorPool(N48R.dev, dp, NULL); return VK_NULL_HANDLE; }
     return dp;
 }
+// ---- n48_lol.h ----
+int n48lol_on(int what) {
+    static dispatch_once_t once; static int v;
+    dispatch_once(&once, ^{ v = n48_is_ws() ? 0 : n48lol_read(getprogname(), n48lol_has);
+        if (n48lol_app(getprogname())) N48LOG("League of Legends: written order %s (/private/tmp/n48m-nololorder disable)", v & N48LOL_ORDER ? "ON" : "OFF"); });
+    return v & what;
+}
 // ---- n48_setcache.h ----
 struct N48KS_s N48KS = { .mu = PTHREAD_MUTEX_INITIALIZER };
 unsigned n48fx_on;

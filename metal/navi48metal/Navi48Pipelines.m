@@ -1127,8 +1127,10 @@ VkShaderModule n48_spv_module(const void *code, size_t bytes, const char *role, 
         if (!o && !co) {
             unsigned cnt[2] = { 0, 0 }; static _Atomic uint64_t nmod, nch;
             BOOL strictPosition = [[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"];
-            can = n48_spv_canon_position_mode((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL, strictPosition ? 2 : 0);   // 2: its functions number the same buffer differently, one order would pull them apart (n48_spvcanon.h)
+            const BOOL lolOrder = n48lol_on(N48LOL_ORDER) != 0;   // n48_lol.h: the hover outline of League of Legends
+            can = n48_spv_canon_position_mode((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL, strictPosition || lolOrder ? 2 : 0);   // 2: its functions number the same buffer differently, one order would pull them apart (n48_spvcanon.h)
             if (strictPosition && can) N48_ONCE("Shadow: position arithmetic stays in the order the game wrote, fused multiply-adds taken apart, without contraction");
+            if (lolOrder && can) N48_ONCE("League of Legends: position arithmetic stays in the order the game wrote, without contraction");
             const uint64_t k = atomic_fetch_add(&nmod, 1) + 1; if (can) atomic_fetch_add(&nch, 1);
             if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 175: vertex module #%llu: %s (%u sums, %u dot products); %llu rewritten so far", (unsigned long long)k, can ? "position arithmetic reordered" : "left as it is", cnt[0], cnt[1], (unsigned long long)atomic_load(&nch));
             if (can) { code = can; bytes = nwc * 4u; }
