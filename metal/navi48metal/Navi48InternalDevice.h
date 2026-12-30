@@ -239,8 +239,9 @@ struct N48KS_s {
 };
 N48_SHARED extern struct N48KS_s N48KS;
 N48_SHARED void n48ks_latch(void);
-// Shorter ways through a draw, for the applications of n48_setcache.h. Switched off by a file that is looked for once, at device creation.
-enum { N48FX_SAME = 1u };   // steps whose slots are unchanged are left out (n48_samedraw.h). Off: /private/tmp/n48m-nosamedraw
+// Shorter ways through a draw, for the applications of n48_setcache.h. Each is switched off by a file that is looked for once, at device creation.
+enum { N48FX_SAME = 1u,     // steps whose slots are unchanged are left out (n48_samedraw.h). Off: /private/tmp/n48m-nosamedraw
+       N48FX_DIRECT = 2u }; // buffers, textures and samplers are read without a message and a reference for each. Off: /private/tmp/n48m-nodirect
 N48_SHARED extern unsigned n48fx_on;
 N48_SHARED VkDescriptorPool n48_set_pool(VkResult *r);   // A pool of the one shape every command buffer and the cache use (they share the free list)
 N48_SHARED VkDescriptorSet n48ks_find(const n48sc_key *k);

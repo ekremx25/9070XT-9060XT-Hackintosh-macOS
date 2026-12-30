@@ -141,7 +141,7 @@ typedef struct {
     const N48PB *pb[2]; uint32_t n[2]; const uint32_t *need; uint32_t nneed;
     VkFormat dsVk; unsigned samples; VkPipelineLayout layout; VkDescriptorSetLayout dsl[2];
     uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
-    n48sd_use use[2];   // n48_samedraw.h: the slots each stage reads
+    BOOL hasStencil; n48sd_use use[2];   // n48_samedraw.h: the slots each stage reads
 } N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
     N48PsoInfo _info;

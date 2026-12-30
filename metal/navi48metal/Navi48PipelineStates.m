@@ -438,6 +438,7 @@
             _info.hasDS = _dsVk != VK_FORMAT_UNDEFINED; _info.hasDepth = _dpf != MTLPixelFormatInvalid; _info.dsVk = _dsVk; _info.samples = _pc.samples;
             _info.layout = _pl; _info.dsl[0] = _dsl[0]; _info.dsl[1] = _dsl[1];
             for (int i = 0; i < 2; i++) _info.stage[i] = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
+            _info.hasStencil = _spf != MTLPixelFormatInvalid;
             for (int s = 0; s < 2; s++) {
                 n48sd_use *u = &_info.use[s]; n48sd_use_begin(u);
                 for (uint32_t i = 0; i < _info.n[s] && u->simple; i++) {

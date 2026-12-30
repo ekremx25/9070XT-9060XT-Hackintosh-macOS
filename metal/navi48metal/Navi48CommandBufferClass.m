@@ -597,6 +597,15 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     [_refs addObject:o];
     if (!_heapNoted && n48_heap_note_reference(self, o) && N48DO.plainDraw) _heapNoted = YES;   // The mark is set once and stays
 }
+void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o) {
+    if (!o) return;
+    if (!cb->_pser) [cb n48Ser243];
+    const uintptr_t k = (uintptr_t)(__bridge void *)o;
+    if (cb->_rcap) for (uint32_t h = (uint32_t)((k >> 4) * 2654435761u) & (cb->_rcap - 1); cb->_rset[h]; h = (h + 1) & (cb->_rcap - 1)) if (cb->_rset[h] == k) return;   // in _refs already
+    if (n48_rdedupe_on() && ![cb n48RSetAdd:k]) return;
+    [cb->_refs addObject:o];
+    if (!cb->_heapNoted && n48_heap_note_reference(cb, o) && N48DO.plainDraw) cb->_heapNoted = YES;
+}
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
     if (!_encErr) _encErr = n48_err(66, why);

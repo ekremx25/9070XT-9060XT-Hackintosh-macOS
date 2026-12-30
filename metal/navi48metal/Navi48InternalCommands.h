@@ -35,6 +35,7 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
 @end
 
 @interface N48CommandBuffer : _MTLCommandBuffer {
+@public   // read directly by the draw path (N48FX_DIRECT)
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
@@ -143,6 +144,7 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
 - (VkFence)fence;
 - (void)setFence:(VkFence)f;
 - (void)n48Retain:(id)o;
+N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o);   // -n48Retain:, without references of its own
 - (BOOL)n48ResolveEmbedded:(const N48PB *)pb count:(uint32_t)n state:(N48StageState *)st;
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
@@ -299,6 +301,7 @@ typedef struct {
     BOOL _pdOn, _pbOn; uint8_t _attState;   // N48DO.plainDraw. _attState: 1 = no attachment is a shadowed or a display surface, 2 = one is
     const N48PsoInfo *_pi; __unsafe_unretained N48RenderPipelineState *_piFor;
     unsigned _fx; n48sd_texs _sx[2]; n48sd_sets _sd[2];   // N48FX_*, n48_samedraw.h: 0 = vertex, 1 = fragment stage
+    struct { const void *pso; uint32_t topo, cull, front; VkPipeline p; } _pcs[16];   // N48FX_DIRECT: pipeline variants this encoder has used
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder
@@ -326,8 +329,8 @@ typedef struct {
 - (void)n48Barrier:(const char *)what;
 - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i;
 - (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
-- (void)n48SetTexture:(id)t index:(NSUInteger)i frag:(BOOL)f;
-- (void)n48SetSampler:(id)s index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetTexture:(__unsafe_unretained id)t index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetSampler:(__unsafe_unretained id)s index:(NSUInteger)i frag:(BOOL)f;
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo;
 - (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset;
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset;

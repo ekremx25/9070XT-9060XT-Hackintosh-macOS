@@ -43,7 +43,7 @@ N48_SHARED BOOL n48tw220_want(NSUInteger opts, NSUInteger len, void *caller);
 N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 @class N48Buffer;
 @interface N48Buffer : _MTLResource {
-@public   // read directly by the draw path (N48FX_SAME)
+@public   // read directly by the draw path (N48FX_DIRECT)
     N48Buffer *_tw;   // The CPU copy of a twin (Managed) buffer; nil = one allocation
     NSArray *_twc;    // The CPU copy in imported pieces of <= 256 MiB (_tw = the first); nil = one piece
     id _dev; NSUInteger _len; void *_ptr; VkBuffer _vkbuf; VkDeviceMemory _vkmem; NSString *_lbl; NSUInteger _opts; NSUInteger _asz;
@@ -143,6 +143,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 // N48Texture: VkImage (optimal, DEVICE_LOCAL), always TRANSFER_SRC|DST (10c).
 // ---------------------------------------------------------------------------------------------------------------
 @interface N48Texture : _MTLResource {
+@public   // read directly by the draw path (N48FX_DIRECT)
     id _dev; NSUInteger _w, _h; MTLPixelFormat _pf; const N48Fmt *_fmt; NSUInteger _usage; NSUInteger _opts;
     VkImageUsageFlags _m3ImageUsage; VkImageView _m3StorageView; BOOL _m3StorageTried; uint64_t _m3Published;
     VkImage _img; VkDeviceMemory _mem; VkImageView _view; VkImageLayout _layout; NSString *_lbl; NSUInteger _size;
@@ -334,7 +335,7 @@ typedef struct { int minF, magF, mipF, as, at, ar, border, cmp; BOOL unnorm; flo
 // ---- defined in Navi48HeapSampler.m
 N48_SHARED VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err);
 
-@interface N48SamplerState : NSObject { uint64_t _uid; id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
+@interface N48SamplerState : NSObject { @public uint64_t _uid; id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLSamplerDescriptor *)d error:(NSError **)err;
 - (VkSampler)vkSampler;
 - (uint64_t)n48KeyId;   // n48_setcache.h
