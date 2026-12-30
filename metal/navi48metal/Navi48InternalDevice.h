@@ -111,6 +111,7 @@ struct N48R_s {
     VkPhysicalDeviceMemoryProperties mp; pthread_mutex_t qlock; VkPhysicalDeviceLimits lim; VkCommandPool opool; VkPipelineCache pc;   // pc: T2 persisted pipeline cache (VK_NULL_HANDLE = none)
     BOOL bcEnabled, indirectFirstInstance; // M59: requested outside WindowServer only
     BOOL occPrecise, occOK;   // build 18 (P2): occlusionQueryPrecise enabled on the device; every query entry point resolved
+    BOOL pipeLibs;  // n48_lolpipes.inc: VK_EXT_graphics_pipeline_library with fast linking is enabled
     BOOL dbClamp;   // bundle 10: depthBiasClamp enabled on the device (a non-zero clamp in setDepthBias is passed on only then)
     BOOL dualSrc;   // roadmap-4k160 Metal 33: dualSrcBlend enabled on the device (Source1* blend factors map to VK_BLEND_FACTOR_SRC1_*)
     BOOL hostExt; uint64_t hostAlign; uint64_t impTotal;   // 11h.6: external_memory_host enabled, minImportedHostPointerAlignment, bytes currently imported
@@ -358,6 +359,7 @@ N48_SHARED n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t b
 N48_SHARED void n48sh_put(n48sh_e *e);
 N48_SHARED BOOL n48sh_current(n48sh_e *e, uint32_t *seedOut);
 N48_SHARED int n48lol_on(int what);              // n48_lol.h: read once per process
+N48_SHARED void n48lol_pipes_end(void);         // n48_lolpipes.inc: at exit
 N48_SHARED _Atomic uint64_t n48lol_keyHits, n48lol_keyMiss, n48lol_modHits, n48lol_modMiss;   // n48_lolmem.h
 N48_SHARED BOOL n48lol_plain(id fn, BOOL set);  // n48_lolmem.h: known to be no ray function / remember that
 N48_SHARED void n48sh_set_seed(n48sh_e *e, uint32_t seed);

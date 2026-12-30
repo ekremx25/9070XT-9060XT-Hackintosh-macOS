@@ -177,7 +177,7 @@ static void n48_pc_save(const char *why) {
     free(buf);
     pthread_mutex_unlock(&N48PC.mu);
 }
-static void n48_pc_atexit(void) { n48_pc_save("exit"); }
+static void n48_pc_atexit(void) { n48lol_pipes_end(); n48_pc_save("exit"); }
 
 static void n48_pool_latch(void);
 static void n48_pool_tick(void);
@@ -525,8 +525,27 @@ static BOOL n48_radv_open_once(NSError **err) {
         BOOL pushEnabled = pushOffered && !n48_is_ws() && vkGetDeviceProcAddr &&
             dci.enabledExtensionCount < sizeof devExts / sizeof *devExts && access("/private/tmp/n48m-noglpush", F_OK) != 0;
         if (pushEnabled) devExts[dci.enabledExtensionCount++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+        // n48_lolpipes.inc: asked for in League of Legends only
+        VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT lolCC = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES_EXT };
+        VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT lolGL = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT, .pNext = &lolCC };
+        const void *lolNext = dci.pNext; const uint32_t lolExt = dci.enabledExtensionCount; N48R.pipeLibs = NO;
+        if (n48lol_on(N48LOL_PIPES) && vkGetPhysicalDeviceFeatures2 && vkGetPhysicalDeviceProperties2 && lolExt + 3 <= sizeof devExts / sizeof *devExts) {
+            VkPhysicalDeviceFeatures2 lq = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &lolGL }; vkGetPhysicalDeviceFeatures2(N48R.pd, &lq);
+            VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT lp = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT };
+            VkPhysicalDeviceProperties2 lp2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &lp }; vkGetPhysicalDeviceProperties2(N48R.pd, &lp2);
+            if (lolGL.graphicsPipelineLibrary && lolCC.pipelineCreationCacheControl && lp.graphicsPipelineLibraryFastLinking) {
+                devExts[dci.enabledExtensionCount++] = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME; devExts[dci.enabledExtensionCount++] = VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME;
+                devExts[dci.enabledExtensionCount++] = VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME;
+                lolCC.pNext = (void *)dci.pNext; dci.pNext = &lolGL; N48R.pipeLibs = YES;
+            }
+            N48LOG("League of Legends: pipelines: libraries %u, fast linking %u, cache control %u -> %s", lolGL.graphicsPipelineLibrary, lp.graphicsPipelineLibraryFastLinking, lolCC.pipelineCreationCacheControl, N48R.pipeLibs ? "ON" : "OFF");
+        }
         n48gl109_chain(&dci,NO,VK_SUCCESS);
         r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        if (r != VK_SUCCESS && N48R.pipeLibs) {   // Never at the cost of the device. (The OpenGL chain is empty in this process.)
+            N48LOG("League of Legends: vkCreateDevice = %d with pipeline libraries; retrying without them", r);
+            N48R.pipeLibs = NO; dci.pNext = lolNext; dci.enabledExtensionCount = lolExt; r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
         if (r != VK_SUCCESS && pushEnabled) {
             pushEnabled = NO;
             dci.enabledExtensionCount--;
@@ -987,7 +1006,7 @@ _Atomic uint64_t n48lol_keyHits, n48lol_keyMiss, n48lol_modHits, n48lol_modMiss;
 int n48lol_on(int what) {
     static dispatch_once_t once; static int v;
     dispatch_once(&once, ^{ v = n48_is_ws() ? 0 : n48lol_read(getprogname(), n48lol_has);
-        if (n48lol_app(getprogname())) N48LOG("League of Legends: written order %s, shader memory %s (/private/tmp/n48m-nololorder, /private/tmp/n48m-nololmem disable)", v & N48LOL_ORDER ? "ON" : "OFF", v & N48LOL_MEM ? "ON" : "OFF"); });
+        if (n48lol_app(getprogname())) N48LOG("League of Legends: written order %s, shader memory %s, linked pipelines %s (/private/tmp/n48m-nololorder, /private/tmp/n48m-nololmem, /private/tmp/n48m-nololpipes disable)", v & N48LOL_ORDER ? "ON" : "OFF", v & N48LOL_MEM ? "ON" : "OFF", v & N48LOL_PIPES ? "ON" : "OFF"); });
     return v & what;
 }
 // ---- n48_setcache.h ----
