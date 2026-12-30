@@ -284,3 +284,36 @@ static inline void n48air_texture(const char *tn, uint32_t *ttype, uint32_t *dt,
     char comp[16] = ""; size_t o = 0; while (*p && *p != ',' && *p != '>' && o + 1 < sizeof comp) comp[o++] = *p++;
     comp[o] = 0; *dt = n48air_dtype(comp); if (!*dt) *dt = 3;
 }
+// ---- one function's answer as a file (<cache>/<plain sha of the bitcode>.refl) ------------------------------------------------------------
+// The thread that asks for a pipeline's reflection waits while the AIR is printed and read (League of Legends: about 430 functions each time it starts).
+// The file is data: every count, index and string is checked before use, and a file of another layout or version is no answer.
+#define N48AIR_FILE_MAGIC 0x5246384eu   // "N8FR"
+#define N48AIR_FILE_VERSION 1u          // Raise it when n48air_parse or a name in n48air_fn changes its meaning
+typedef struct { uint32_t magic, version, argsz, memsz, stsz; int32_t narg, nmem, nst, stage; uint32_t pad; uint64_t sum; } n48air_file;
+static inline uint64_t n48air_sum(const n48air_file *h, const void *p, size_t n) {
+    uint64_t s = 0xcbf29ce484222325ull; n48air_file c = *h; c.sum = 0;
+    for (size_t i = 0; i < sizeof c; i++) s = (s ^ ((const unsigned char *)&c)[i]) * 0x100000001b3ull;
+    for (size_t i = 0; i < n; i++) s = (s ^ ((const unsigned char *)p)[i]) * 0x100000001b3ull;
+    return s;
+}
+static inline void *n48air_pack(const n48air_fn *f, size_t *len) {   // malloc'd, or NULL
+    const size_t a = (size_t)f->narg * sizeof f->arg[0], m = (size_t)f->nmem * sizeof f->mem[0], s = (size_t)f->nst * sizeof f->st[0];
+    char *o = (char *)calloc(1, sizeof(n48air_file) + a + m + s); if (!o) return NULL;
+    n48air_file h; memset(&h, 0, sizeof h); h.magic = N48AIR_FILE_MAGIC; h.version = N48AIR_FILE_VERSION;
+    h.argsz = sizeof f->arg[0]; h.memsz = sizeof f->mem[0]; h.stsz = sizeof f->st[0]; h.narg = f->narg; h.nmem = f->nmem; h.nst = f->nst; h.stage = f->stage;
+    memcpy(o + sizeof h, f->arg, a); memcpy(o + sizeof h + a, f->mem, m); memcpy(o + sizeof h + a + m, f->st, s);
+    h.sum = n48air_sum(&h, o + sizeof h, a + m + s); memcpy(o, &h, sizeof h); *len = sizeof h + a + m + s; return o;
+}
+static inline int n48air_unpack(const void *p, size_t len, n48air_fn *f) {   // 1 = f is filled
+    n48air_file h; if (!p || len < sizeof h) return 0;
+    memcpy(&h, p, sizeof h);
+    if (h.magic != N48AIR_FILE_MAGIC || h.version != N48AIR_FILE_VERSION || h.argsz != sizeof f->arg[0] || h.memsz != sizeof f->mem[0] || h.stsz != sizeof f->st[0]) return 0;
+    if (h.narg < 0 || h.narg > N48AIR_MAXARG || h.nmem < 0 || h.nmem > N48AIR_MAXMEM || h.nst < 0 || h.nst > N48AIR_MAXST || h.stage < 1 || h.stage > 3) return 0;
+    const size_t a = (size_t)h.narg * h.argsz, m = (size_t)h.nmem * h.memsz, s = (size_t)h.nst * h.stsz; const char *b = (const char *)p + sizeof h;
+    if (len != sizeof h + a + m + s || n48air_sum(&h, b, a + m + s) != h.sum) return 0;
+    memset(f, 0, sizeof *f); memcpy(f->arg, b, a); memcpy(f->mem, b + a, m); memcpy(f->st, b + a + m, s); f->narg = h.narg; f->nmem = h.nmem; f->nst = h.nst; f->stage = h.stage;
+    for (int i = 0; i < f->narg; i++) { n48air_arg *x = &f->arg[i]; if (x->st < -1 || x->st >= f->nst) return 0; x->name[sizeof x->name - 1] = 0; x->tname[sizeof x->tname - 1] = 0; }
+    for (int i = 0; i < f->nmem; i++) { n48air_member *x = &f->mem[i]; if (x->st < -1 || x->st >= f->nst) return 0; x->name[sizeof x->name - 1] = 0; x->tname[sizeof x->tname - 1] = 0; }
+    for (int i = 0; i < f->nst; i++) if (f->st[i].first < 0 || f->st[i].n < 0 || f->st[i].first > f->nmem || f->st[i].n > f->nmem - f->st[i].first) return 0;
+    return 1;
+}

@@ -1627,6 +1627,7 @@ static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
             {
                 char vp[N48X_PATH_MAX];
                 if (n48x_file_path(vp, sizeof vp, dir, e[i].sha, N48X_EXT_VARY)) n48x_unlink_reg_sized(vp, NULL);
+                if (n48x_file_path(vp, sizeof vp, dir, e[i].sha, N48X_EXT_REFL)) n48x_unlink_reg_sized(vp, NULL);
             }
             n48x_key_unlock(klock);
             removed++;

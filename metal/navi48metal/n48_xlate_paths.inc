@@ -38,6 +38,7 @@ static inline size_t n48x_legacy_parent_path(char *out, size_t n, const char *us
 #define N48X_EXT_RETRY    ".retry"   // Leftover dead .inflight history (v3 <tries_used> <backoff_until_sec> <last_tok>)
 #define N48X_EXT_LOCK     ".lock"    // Persistent per-key flock mutex file; NEVER unlinked while version is live
 #define N48X_EXT_PUB      ".pub"     // Atomic same-generation publish manifest ("v1 <gen> <spv_sha256> <meta_sha256> <spv_len> <meta_len>\n")
+#define N48X_EXT_REFL     ".refl"   // The function's bindings (n48_airrefl.h, n48air_pack), under the PLAIN sha of its bitcode
 #define N48X_EXT_VARY     ".vary"   // The stage's varyings (location + name), under the PLAIN sha of its bitcode
 static inline size_t n48x_file_path(char *out, size_t n, const char *dir, const char *sha, const char *ext) {
     if (!out || n == 0) return 0;
