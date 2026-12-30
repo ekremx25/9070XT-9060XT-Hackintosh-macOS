@@ -1065,12 +1065,14 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     static int done; if (done) return; done = 1;
     if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
+    N48KS.more = N48KS.on && access("/private/tmp/n48m-noslots", F_OK) != 0;
     N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
     n48fx_on = (access("/private/tmp/n48m-nosamedraw", F_OK) != 0 ? N48FX_SAME : 0) | (access("/private/tmp/n48m-nodirect", F_OK) != 0 ? N48FX_DIRECT : 0) | (access("/private/tmp/n48m-nostampfast", F_OK) != 0 ? N48FX_STAMP : 0);
     N48LOG("T1 draws: unchanged steps are left out: %s (latched at device creation); /private/tmp/n48m-nosamedraw disables", n48fx_on & N48FX_SAME ? "ON" : "OFF");
     N48LOG("T1 draws: resources are read directly: %s (latched at device creation); /private/tmp/n48m-nodirect disables", n48fx_on & N48FX_DIRECT ? "ON" : "OFF");
     N48LOG("T1 draws: time stamps make no objects: %s (latched at device creation); /private/tmp/n48m-nostampfast disables", n48fx_on & N48FX_STAMP ? "ON" : "OFF");
+    N48LOG("T1 draws: more buffer slots move: %s (latched at device creation); /private/tmp/n48m-noslots disables", N48KS.more ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)

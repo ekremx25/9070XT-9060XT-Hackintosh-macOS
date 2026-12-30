@@ -112,11 +112,17 @@ static void slots(void) {
    static N48sRefl v, f; memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
    for (uint32_t b = 0; b < 8; b++) { v.bind[0][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; f.bind[1][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; }
    v.bind[0][2].type = 6; f.bind[1][4].count = 2; f.bind[1][3].used = 0;
-   CHECK(n48s_moving_slots(&v, &f, 0) == 0 && !v.glRange[4], "no room, but a slot was taken");
-   CHECK(n48s_moving_slots(&v, &f, 1) == 1 && v.glRange[4] == N48S_WHOLE && !v.glRange[3], "room for one");
+   CHECK(n48s_moving_slots(&v, &f, 0, 1) == 0 && !v.glRange[4], "no room, but a slot was taken");
+   CHECK(n48s_moving_slots(&v, &f, 1, 1) == 1 && v.glRange[4] == N48S_WHOLE && !v.glRange[3], "room for one");
    memset(v.glRange, 0, sizeof v.glRange);
-   CHECK(n48s_moving_slots(&v, &f, 8) == 3, "three slots qualify");
+   CHECK(n48s_moving_slots(&v, &f, 8, 0) == 3, "three slots qualify");
    for (uint32_t b = 0; b < 8; b++) CHECK(!v.glRange[b] == !(b == 3 || b == 4) && !f.glRange[b] == (b != 2), "slot %u", b);
+   // the second list: only the places the first one leaves free, in its order
+   memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
+   for (uint32_t b = 0; b < 12; b++) { v.bind[0][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; f.bind[1][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; }
+   CHECK(n48s_moving_slots(&v, &f, 8, 1) == 8 && f.glRange[8] == N48S_WHOLE && f.glRange[1] == N48S_WHOLE && !v.glRange[1] && f.glRange[3] == N48S_WHOLE, "six of the first list, two of the second");
+   memset(v.glRange, 0, sizeof v.glRange); memset(f.glRange, 0, sizeof f.glRange); f.bind[1][8].count = 2; v.bind[0][4].used = 0;
+   CHECK(n48s_moving_slots(&v, &f, 8, 1) == 8 && !v.glRange[4] && v.glRange[1] && v.glRange[8] && f.glRange[1] && !f.glRange[8] && !f.glRange[5], "the next ones follow");
 }
 int main(void) {
    slots();
