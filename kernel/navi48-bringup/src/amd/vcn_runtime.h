@@ -45,6 +45,7 @@ void vcnrtPstateTrial(uint32_t bits);            // (vcn_runtime_dcn.inc) NVRAM 
 uint32_t vcnrtPstateBegin();
 void vcnrtPstateEnd(uint32_t token);
 void vcnrtPstateReport(char *out,size_t n);
+void vcnrtPstateBrief(char *out,size_t n);
 }
 namespace amdgpu {
 bool vcnrtOwnerAcquire();

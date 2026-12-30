@@ -281,3 +281,18 @@ void vcnrtPstateReport(char*out,size_t n) {
  snprintf(out,n,"trial %u: %u power request(s), allow forced %u time(s), refused %u; ARB_DRAM_STATE_CNTL %#x -> %#x -> %#x; last request %#x: response %#x after %u us",
           gVcnrtPsBits,gVcnrtPs.calls,gVcnrtPs.forced,gVcnrtPs.refused,gVcnrtPs.before,gVcnrtPs.during,gVcnrtPs.after,m,rp,us);
 }
+// Compact state for failure lines: this call's probed blank / watermark, the
+// allow force state and the register values. Never reads or writes hardware.
+void vcnrtPstateBrief(char*out,size_t n) {
+ if(!out||!n)return;
+ out[0]=0;
+ if(!gVcnrtPsBits){snprintf(out,n,"off");return;}
+ if(gVcnrtPsBits==4u){
+  snprintf(out,n,"auto calls=%u forced=%u short=%u kept=%u refused=%u blank=%u/%uus ctl=%#x->%#x",
+           gVcnrtPs.calls,gVcnrtPs.forced,gVcnrtAuto.shortSeen,gVcnrtAuto.kept,gVcnrtPs.refused,
+           gVcnrtAuto.lastVbUs,gVcnrtAuto.lastWmUs,gVcnrtPs.before,gVcnrtPs.after);
+  return;
+ }
+ snprintf(out,n,"trial %u calls=%u forced=%u refused=%u ctl=%#x->%#x->%#x",
+          gVcnrtPsBits,gVcnrtPs.calls,gVcnrtPs.forced,gVcnrtPs.refused,gVcnrtPs.before,gVcnrtPs.during,gVcnrtPs.after);
+}

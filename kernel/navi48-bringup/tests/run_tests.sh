@@ -78,6 +78,7 @@ TESTS=(
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
   "tests/vcn_contract_test.cpp|"
+  "tests/vcn_ring_pstate_test.cpp|src/amd/vcn_ring.cpp src/amd/vcn_firmware.cpp"
   "tests/m6_forget_test.cpp|"
   "tests/m6_arrival_test.cpp|"
   "tests/vcn_dp4k_test.cpp|"

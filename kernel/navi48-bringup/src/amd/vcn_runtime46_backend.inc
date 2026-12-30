@@ -63,7 +63,7 @@ Code decodeTest(amdgpu::BringupContext&ctx,Report&r){
  if(!flush(&b))return Code::Resources;
  resource.ibArea=0;
  n48vcn::RingIO io{&b,power,current,current,unusedRoutes,read,write,shared,mode,words,unusedPublish,flush,delay,table,words,fence};
- io.work=work46;r.test.phase=4;
+ io.work=work46;io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;r.test.phase=4;
  r.test.ring=n48vcn::startDpgAndTest(resource,io);r.test.phase=5;
  if(n48psp::poisoned())return Code::PspUncertain;
  if(!r.test.ring.stopped)return Code::StopFailed;

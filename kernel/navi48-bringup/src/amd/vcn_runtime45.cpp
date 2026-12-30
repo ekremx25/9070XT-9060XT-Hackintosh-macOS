@@ -22,6 +22,8 @@
 #include "amdgpu_sysmem.h" // REVIEW 936
 extern "C" {extern const uint8_t fw_vcn_5_0_0[];extern const size_t fw_vcn_5_0_0_size;}
 namespace n48vcnrt {
+static uint32_t pstateBegin(void*){return n48dcn::vcnrtPstateBegin();}
+static void pstateEnd(void*,uint32_t token){n48dcn::vcnrtPstateEnd(token);}
 // All mutable fields below are accessed under the R1 busy admission. Allocator
 // records survive partial allocation, failure, down and subsequent up brackets.
 static amdgpu::VRAMAllocation areas[4]{};
@@ -176,6 +178,7 @@ Code test(amdgpu::BringupContext&ctx,bool ib,Report&r) {
  Backend b{*ctx.dev,ctx.psp,r};
  resource.ibArea=ib?areas[3].gpu_va:0;
  n48vcn::RingIO io{&b,power,current,current,unusedRoutes,read,write,shared,mode,words,unusedPublish,flush,delay,table,words,fence};
+ io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;
  r.test.phase=4;
  r.test.ring=n48vcn::startDpgAndTest(resource,io);
  const auto&x=r.test.ring;

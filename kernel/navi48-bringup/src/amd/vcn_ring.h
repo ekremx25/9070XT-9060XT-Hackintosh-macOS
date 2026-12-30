@@ -55,6 +55,11 @@ struct RingIO {
     // Runtime R5 only; legacy callers leave null. Runs before the mandatory stop.
     bool (*work)(void *,const RingResources&,RingResult&)=nullptr;
 // VCN46-END
+    // 0.1.219: optional p-state allow guard for a runtime DPG start (RX 9060 XT at
+    // 75 Hz: the 369 us vertical blank is shorter than the 404 us UCLK p-state
+    // watermark). Stop-only cleanups and the boot stage leave both null.
+    uint32_t (*pstateBegin)(void *)=nullptr;
+    void (*pstateEnd)(void *,uint32_t)=nullptr;
 };
 enum class RingError : uint32_t { Ok, Prerequisite, Address, Owner, IO, PowerTimeout, BootTimeout, RingTimeout, Sram /* 913 */, IbTimeout /* 914 */ };
 struct RingResult {

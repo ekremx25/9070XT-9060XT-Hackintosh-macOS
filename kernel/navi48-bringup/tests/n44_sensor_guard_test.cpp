@@ -24,6 +24,13 @@ int main(int argc, char **argv) {
     const std::string smu = slurp(src + "/amd/smu_v14_0.cpp");
     const std::string api = slurp(src + "/amd/smu_live_telemetry_api.h");
     const std::string rt = slurp(src + "/amd/vcn_runtime.h");
+    const std::string dcn = slurp(src + "/amd/vcn_runtime_dcn.inc");
+    const std::string ring = slurp(src + "/amd/vcn_ring.cpp");
+    const std::string ringh = slurp(src + "/amd/vcn_ring.h");
+    const std::string be = slurp(src + "/amd/vcn_service_backend.inc");
+    const std::string rt45 = slurp(src + "/amd/vcn_runtime45.cpp");
+    const std::string rt46 = slurp(src + "/amd/vcn_runtime46_backend.inc");
+    const std::string stage = slurp(src + "/amd/vcn_stage.cpp");
     const size_t np = std::string::npos;
     auto at = [&](const std::string &s, const char *t, size_t from = 0) { return s.find(t, from); };
     auto count = [&](const std::string &s, const char *t) {
@@ -34,6 +41,7 @@ int main(int argc, char **argv) {
 
     CHECK(!vcn.empty() && !dal.empty() && !live.empty() && !tlm.empty() && !sensors.empty());
     CHECK(!smu.empty() && !api.empty() && !rt.empty());
+    CHECK(!dcn.empty() && !ring.empty() && !ringh.empty() && !be.empty() && !rt45.empty() && !rt46.empty() && !stage.empty());
 
     // Refresh-rate changes are a pause, not a failure: check before and after
     // taking the VCN turn and before the TABLE5 transaction.
@@ -89,6 +97,32 @@ int main(int argc, char **argv) {
     CHECK(api.find("void n44_sensor_log(") != np);
     CHECK(rt.find("bool mainRateBusy();") != np);
     CHECK(live.find("smu_other_owner_why") != np);
+
+    // 75 Hz: the VCN ring start itself needs the p-state allow guard, before
+    // the firmware test, with the guard released before any failure stop.
+    CHECK(ringh.find("pstateBegin") != np && ringh.find("pstateEnd") != np);
+    const size_t pbegin = at(ring, "pstate.begin()");
+    const size_t prelease = at(ring, "pstate.release()");
+    const size_t stopAt = at(ring, "// Evidence, then vcn_v5_0_0_stop");
+    CHECK(pbegin != np && prelease != np && pbegin < prelease);
+    CHECK(stopAt == np || prelease < stopAt);
+
+    // CREATE and ringRestart wire the guard; stop() and the boot stage do not.
+    CHECK(count(be, "ringIO(b,true)") == 2u);
+    CHECK(count(be, "auto io=ringIO(b);") == 1u);
+    CHECK(be.find("if(pstateGuard){io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;}") != np);
+    CHECK(rt45.find("io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;") != np);
+    CHECK(rt46.find("io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;") != np);
+    CHECK(stage.find("pstateBegin") == np && stage.find("vcnrtPstate") == np);
+
+    // A failed ring start records the p-state state (blank/watermark, force,
+    // register values, refusals) alongside the existing failure evidence.
+    const size_t failedLog = at(be, "\"ring start FAILED at CREATE");
+    CHECK(failedLog != np);
+    CHECK(at(be, "n48dcn::vcnrtPstateBrief(ps", failedLog) != np);
+    CHECK(at(be, "p-state %s", failedLog) != np);
+    CHECK(rt.find("void vcnrtPstateBrief(char *out,size_t n);") != np);
+    CHECK(dcn.find("void vcnrtPstateBrief(char*out,size_t n)") != np);
 
     std::printf("n44_sensor_guard_test: %d checks, %d failed\n", checks, bad);
     return bad ? 1 : 0;

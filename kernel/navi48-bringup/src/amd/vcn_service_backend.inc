@@ -41,9 +41,11 @@ void close(uint64_t owner){
  retirementWake(); // also schedules metadata retirement after quarantine
 }
 bool pending(){for(auto&v:closedOwner)if(__atomic_load_n(&v,__ATOMIC_ACQUIRE))return true;return false;}
-static n48vcn::RingIO ringIO(n48vcnrt::Backend&b){
+static n48vcn::RingIO ringIO(n48vcnrt::Backend&b,bool pstateGuard=false){
  using namespace n48vcnrt;
- return {&b,power,current,current,unusedRoutes,read,write,shared,mode,words,unusedPublish,flush,delay,table,words,fence};
+ n48vcn::RingIO io{&b,power,current,current,unusedRoutes,read,write,shared,mode,words,unusedPublish,flush,delay,table,words,fence};
+ if(pstateGuard){io.pstateBegin=pstateBegin;io.pstateEnd=pstateEnd;}
+ return io;
 }
 static bool stop(amdgpu::BringupContext&ctx,n48vcnrt::Report&r){
  using namespace n48vcnrt;if(!running)return !uncertain;
@@ -679,7 +681,7 @@ static n48vcnrt::Code ringRestart(amdgpu::BringupContext&ctx,const uint8_t*disc,
  using namespace n48vcnrt;
  Code rc=prepare(ctx,disc,discBytes,r,replayKeep());   // 10 Dec: the firmware's context stays (see prepare())
  if(rc!=Code::Ok)return rc;
- Backend b{*ctx.dev,ctx.psp,r};auto io=ringIO(b);
+ Backend b{*ctx.dev,ctx.psp,r};auto io=ringIO(b,true);
  resource.ibArea=0;resource.keepRunning=true;resource.stopOnly=false;
  r.test.ring=n48vcn::startDpgAndTest(resource,io);resource.keepRunning=false;
  running=r.test.ring.error==n48vcn::RingError::Ok&&!r.test.ring.stopped;wptr=r.test.ring.wptr;
@@ -739,7 +741,7 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   if(!n48psp::acquire(true)){freeSession(ctx,idx);return Code::PspBusy;}
   if(!running){
    rc=prepare(ctx,disc,discBytes,r);
-   if(rc==Code::Ok){Backend b{*ctx.dev,ctx.psp,r};auto io=ringIO(b);
+   if(rc==Code::Ok){Backend b{*ctx.dev,ctx.psp,r};auto io=ringIO(b,true);
     resource.ibArea=0;resource.keepRunning=true;resource.stopOnly=false;
     r.test.ring=n48vcn::startDpgAndTest(resource,io);resource.keepRunning=false;
     running=r.test.ring.error==n48vcn::RingError::Ok&&!r.test.ring.stopped;wptr=r.test.ring.wptr;
@@ -780,10 +782,12 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    const bool stopped=stop(ctx,r);   // one bounded stop, as before
    if(!l.enc)decStop=stopped?1u:2u;
    // local vcn-recover: what the failed ring start saw (it was a bare "reply-unavailable" in the bridge before).
-   if(rc==Code::RingFailed)
-    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop rptr %x, stop %s",
+   if(rc==Code::RingFailed){
+    char ps[160];n48dcn::vcnrtPstateBrief(ps,sizeof ps);
+    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop rptr %x, stop %s, p-state %s",
      unsigned(r.test.ring.error),r.test.ring.waitedUs,r.test.ring.rptrBefore,r.test.ring.rptrAfter,r.test.ring.wptr,unsigned(r.test.ring.bootReady),
-     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopRptr,r.test.ring.stopped?"proven":"NOT proven");
+     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopRptr,r.test.ring.stopped?"proven":"NOT proven",ps);
+   }
    // local vcn-recover: a decoder's FIRST ring start that failed, with the hardware stop of that start proven (startDpgAndTest
    // runs the stop sequence after every failed start and reports it in stopped), while this is the only session: no firmware
    // ever ran anything of any session. Free it, keep the service, power the VCN down so the next CREATE starts cold (as
@@ -831,7 +835,8 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    const bool keep=replayKeep();
    if(rc==Code::Ok&&!keep&&!job(ctx,*s,idx,0,nullptr,t,o,r))rc=Code::DecodeFailed;
    if(rc!=Code::Ok){
-    AMDGPU_LOG("vcnrt","yield: replay of decoder session %u FAILED (code %u)",idx,uint32_t(rc));
+    char ps[160];n48dcn::vcnrtPstateBrief(ps,sizeof ps);
+    AMDGPU_LOG("vcnrt","yield: replay of decoder session %u FAILED (code %u, p-state %s)",idx,uint32_t(rc),ps);
     s->uncertain=true;uncertain=true;decStop=stop(ctx,r)?1u:2u;n48psp::release();decReport();fill(s,o);return rc;
    }
    n48psp::release();replay[idx]=false;
