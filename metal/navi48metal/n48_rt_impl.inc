@@ -690,10 +690,11 @@ NSData *n48_rt_spv(id fn,const char *role,NSError **error,NSString **name,NSDict
     // AIR bitcode keeps symbol names as plain bytes (checked on the run-time compiler's output and on MPS's shipped kernels): when the
     // function's own name is found that way and neither intersection intrinsic name is, the function is not a ray function. Bitcode whose
     // names are not plain bytes (the entry name is not found) still takes the exact, slow test below.
+    if(n48lol_plain(fn,NO))return nil;   // n48_lolmem.h: this function passed the test below before
     { NSData *bc=n48x_prop(fn,"bitcodeData");const char *nm=[[fn name] UTF8String];const size_t nl=nm?strlen(nm):0;
-      if([bc isKindOfClass:[NSData class]] && bc.length && nl && memmem(bc.bytes,bc.length,nm,nl) && !memmem(bc.bytes,bc.length,"air.intersect",13) && !memmem(bc.bytes,bc.length,"intersection_query",18))return nil; }
+      if([bc isKindOfClass:[NSData class]] && bc.length && nl && memmem(bc.bytes,bc.length,nm,nl) && !memmem(bc.bytes,bc.length,"air.intersect",13) && !memmem(bc.bytes,bc.length,"intersection_query",18)){n48lol_plain(fn,YES);return nil;} }
     NSError *e=nil;NSString *ll=n48_mesh_air(fn,&e);
-    if(![ll containsString:@"air.intersect."] && ![ll containsString:@"_intersection_query."])return nil;
+    if(![ll containsString:@"air.intersect."] && ![ll containsString:@"_intersection_query."]){if(ll.length)n48lol_plain(fn,YES);return nil;}   // The exact test's answer holds as well; without a text there was no answer
     *handled=YES;objc_setAssociatedObject(fn,&n48rt_ray_key,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 #define RT_PIPE_FAIL(s) do{if(error)*error=n48_err(72,(s));return nil;}while(0)
     for(int slot=0;slot<3;slot++){NSDictionary *failed=(__bridge NSDictionary *)n48rt_link_errors[slot];if(failed[@"fn"]==fn)RT_PIPE_FAIL([@"Metal 72: unresolved linked functions: " stringByAppendingString:failed[@"why"]]);}
