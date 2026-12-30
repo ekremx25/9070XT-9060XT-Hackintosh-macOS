@@ -84,13 +84,36 @@ void sampleN44Sensors(const amdgpu::DeviceContext &dev, const n48captureboot::Re
                       Navi48LiveTelemetry &out) {
     out.status = N48LiveBusy;
     out.reason = N48LiveOwner;
-    if (!enter()) return;
+    auto pause = [&](const char *why) { amdgpu::n44_sensor_log(why, out.status, out.reason); };
+    if (n48dcn::mainRateBusy()) {
+        pause("sample: main-rate-busy");
+        return;
+    }
+    if (!enter()) {
+        pause("sample: vcn-turn-busy");
+        return;
+    }
     struct Exit { ~Exit() { leave(); } } exit;
-    if (__atomic_load_n(&closing, __ATOMIC_ACQUIRE) || __atomic_load_n(&gYield, __ATOMIC_ACQUIRE) ||
-        state.quarantined || n48vcn50::window() || n48vcn50::requested() || keptOwnerReservation() || reserved()) return;
-    if (state.powered != powerReserved() || state.reserved != state.powered) return;
-    if (state.powered && (!context || context->dev != &dev || !amdgpu::vcnrtOwnerHeld() ||
-                          n48vcn48::pending() || n48vcn48::faulted())) return;
+    if (n48dcn::mainRateBusy()) {
+        pause("sample: main-rate-busy-late");
+        return;
+    }
+    if (__atomic_load_n(&closing, __ATOMIC_ACQUIRE)) { pause("sample: closing"); return; }
+    if (__atomic_load_n(&gYield, __ATOMIC_ACQUIRE)) { pause("sample: vcn-yield"); return; }
+    if (state.quarantined) { pause("sample: vcn-quarantined"); return; }
+    if (n48vcn50::window()) { pause("sample: mode2-window"); return; }
+    if (n48vcn50::requested()) { pause("sample: mode2-requested"); return; }
+    if (keptOwnerReservation()) { pause("sample: kept-owner"); return; }
+    if (reserved()) { pause("sample: display-held"); return; }
+    if (state.powered != powerReserved()) { pause("sample: power-state"); return; }
+    if (state.reserved != state.powered) { pause("sample: reserved-state"); return; }
+    if (state.powered) {
+        if (!context) { pause("sample: no-context"); return; }
+        if (context->dev != &dev) { pause("sample: context-device"); return; }
+        if (!amdgpu::vcnrtOwnerHeld()) { pause("sample: vcn-owner"); return; }
+        if (n48vcn48::pending()) { pause("sample: vcn-pending"); return; }
+        if (n48vcn48::faulted()) { pause("sample: vcn-faulted"); return; }
+    }
     amdgpu::dal_n44_sensors(dev, ticket, out);
 }
 

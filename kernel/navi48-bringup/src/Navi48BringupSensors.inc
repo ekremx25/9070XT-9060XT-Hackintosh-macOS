@@ -97,4 +97,14 @@ void Navi48Bringup::refreshSensors(IOService *accel) {
 	         !ok ? "publish failed" : valid ? "published" : "partial", reading.status, reading.reason,
 	         reading.changed_bytes, (unsigned long long)reading.sequence);
 	setProperty("Navi48,N44Sensors", status);
+	static uint32_t loggedStatus = UINT32_MAX, loggedReason = UINT32_MAX;
+	static uint8_t loggedKind = 0xff;
+	static uint64_t loggedUs = 0;
+	const uint8_t kind = !ok ? 1u : valid ? 2u : 0u;
+	const bool changed = reading.status != loggedStatus || reading.reason != loggedReason || kind != loggedKind;
+	const bool repeat = kind != 2u && (now < loggedUs || now - loggedUs >= 1500000ull);
+	if (changed || repeat) {
+		loggedStatus = reading.status; loggedReason = reading.reason; loggedKind = kind; loggedUs = now;
+		N48LOG("sensors: Navi48,N44Sensors = %s", status);
+	}
 }

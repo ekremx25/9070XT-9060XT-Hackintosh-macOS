@@ -116,6 +116,14 @@ struct Engine {
         return write(lo,uint32_t(mc)) && write(hi,uint32_t(mc>>32)) && write(off,0) && write(size,bytes);
     }
 };
+struct PstateHold {
+    const RingIO &io;
+    uint32_t token=0;
+    bool held=false;
+    ~PstateHold(){ release(); }
+    void begin(){ if(io.pstateBegin&&io.pstateEnd){token=io.pstateBegin(io.ctx);held=true;} }
+    void release(){ if(held){held=false;io.pstateEnd(io.ctx,token);} }
+};
 }
 RingResult startAndTest(const RingResources &r,const RingIO &io) {
     RingResult o={}; o.error=RingError::Prerequisite;
@@ -306,7 +314,9 @@ RingResult startDpgAndTest(const RingResources &r,const RingIO &io) {
     if (!io.ownerPowerUp(io.ctx,r.instance)) {o.error=RingError::Owner;return o;}
     o.error=RingError::IO;
     const uint64_t sharedMC=r.workspace+0xa0000u;
+    PstateHold pstate{io};
     auto start=[&]()->bool {
+        pstate.begin();
         if (!e.current() || (r.useDoorbell && !io.routes(io.ctx,r.instance,range,db,119,160))) return false;
         uint8_t shared[24]; sharedHeader(shared);
         if (!io.sharedInit(io.ctx,sharedMC,shared,sizeof(shared)) || !io.flush(io.ctx)) return false;
@@ -406,6 +416,7 @@ RingResult startDpgAndTest(const RingResources &r,const RingIO &io) {
 // VCN46-BEGIN
 #endif
 // VCN46-END
+    pstate.release();
 // VCN48-BEGIN
     if(r.keepRunning && !r.stopOnly && o.error==RingError::Ok){o.quarantine=false;return o;}
 // VCN48-END
