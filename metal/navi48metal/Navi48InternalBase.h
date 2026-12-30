@@ -89,10 +89,14 @@
 #pragma clang diagnostic ignored "-Wunused-function"   // written for one source file: not every part uses every function of it
 #include "n48_spvcanon.h"   // The Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
 #pragma clang diagnostic pop
+#include "n48_lateframes.h"  // Which applications get the fixes against late frames (host test: test-lateframes.c)
 #include "n48_pool.h"      // P1 memory pooling decisions (fence-gated deferred frees, 4 MiB slabs, recycle cache; host test: test-pool.c)
 #include "n48_fresh.h"     // Which never-written textures start from zeros (host test: test-fresh250.c)
 #include "n48_texmemo.h"   // Which bound textures a draw need not visit again (host test: test-texmemo.c)
+#include "n48_cbroom.h"    // Which finished command buffers may be reset at once (host test: test-cbroom.c)
+#include "n48_even.h"      // When an application ahead of the GPU waits for it (host test: test-even.c)
 #include "n48_setcache.h"  // Descriptor sets kept across command buffers (host test: test-setcache.c)
+#include "n48_samedraw.h"  // Which steps of a draw can be left out because nothing they read has changed (host test: test-samedraw.c)
 #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)
 #include "n48_fbcache.h"   // Lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache (host test: test-fbcache.c)
 #include "n48_computehazard.h" // Write-hazard tracking between the dispatches of a compute encoder (host test: test-computehazard.c)

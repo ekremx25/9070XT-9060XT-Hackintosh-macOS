@@ -245,6 +245,56 @@ int main(void) {
         n48p_destroy(&p);
     }
 
+    // ---- 8. keep: memory given up is used again, and released only when nothing is on the GPU ----------------------------------
+    {
+        n48p_init(&p, 1); p.keep = 1; const uint64_t K = N48P_KEEP_NS;
+        n48p_free_whole(&p, 2, 1200 * KIB, (void *)0xA1, NULL, 1); n48p_free_whole(&p, 2, 1100 * KIB, (void *)0xA2, NULL, 2); n48p_free_whole(&p, 2, 1 * MIB, (void *)0xA3, NULL, 3); n48p_free_whole(&p, 3, 1100 * KIB, (void *)0xA4, NULL, 3);
+        CHECK("keep: the exact size comes first", n48p_alloc(&p, 2, 1 * MIB, 4096, 4, &r) == N48P_R_REC && r.mem == (void *)0xA3 && r.size == 1 * MIB && p.recNear == 0, "mem %p size %llu", r.mem, (unsigned long long)r.size);
+        CHECK("keep: then the smallest that fits, with its own size", n48p_alloc(&p, 2, 1 * MIB, 4096, 4, &r) == N48P_R_REC && r.mem == (void *)0xA2 && r.size == 1100 * KIB && p.recNear == 1, "mem %p size %llu", r.mem, (unsigned long long)r.size);
+        CHECK("keep: up to a quarter larger, not more, not smaller, never another key", n48p_alloc(&p, 2, 959 * KIB, 4096, 4, &r) == N48P_R_NEED_WHOLE && n48p_alloc(&p, 2, 1201 * KIB, 4096, 4, &r) == N48P_R_NEED_WHOLE &&
+              n48p_alloc(&p, 2, 960 * KIB, 4096, 4, &r) == N48P_R_REC && r.mem == (void *)0xA1 && n48p_alloc(&p, 2, 1 * MIB, 4096, 4, &r) == N48P_R_NEED_WHOLE && p.recBytes == 1100 * KIB, "cached %zu, %llu KiB", p.nrc, (unsigned long long)(p.recBytes / KIB));
+        sid = fill_slab(&p, 6, 5, off); for (int i = 0; i < 16; i++) n48p_free_sub(&p, sid, off[i], 256 * KIB, 5);
+        n48p_trim(&p, 60 * SEC); CHECK("keep: age alone releases nothing", p.nrc == 1 && p.nsl == 1 && !n48p_pop_release(&p, &rel), "cached %zu slabs %zu", p.nrc, p.nsl);
+        CHECK("keep: an idle moment releases nothing that was used lately", !n48p_idle_release(&p, K, &rel) && p.nrc == 1 && p.nsl == 1, "cached %zu slabs %zu", p.nrc, p.nsl);
+        const int one = n48p_idle_release(&p, K + 10, &rel); const void *m1 = rel.mem; const size_t left = p.nrc + p.nsl; const int two = n48p_idle_release(&p, K + 10, &rel);
+        CHECK("keep: after its time it goes, one piece at an idle moment", one && m1 == (void *)0xA4 && left == 1 && two && rel.size == N48P_SLAB_SIZE && p.nrc + p.nsl == 0 && !n48p_idle_release(&p, K + 10, &rel) && p.relIdle == 2, "released %llu", (unsigned long long)p.relIdle);
+        n48p_destroy(&p);
+
+        n48p_init(&p, 1); p.keep = 1; const uint64_t top = p.recCap + N48P_OVER; uintptr_t m = 0; int early = 0;
+        for (uint64_t sum_ = 0; sum_ + 32 * MIB <= top; sum_ += 32 * MIB) { m++; n48p_free_whole(&p, 2, 32 * MIB, (void *)m, NULL, m); if (n48p_pop_release(&p, &rel)) early++; }
+        CHECK("keep: the cache may go N48P_OVER over its cap", !early && p.recBytes == top, "%llu MiB", (unsigned long long)(p.recBytes / MIB));
+        m++; n48p_free_whole(&p, 2, 32 * MIB, (void *)m, NULL, m); const int got = n48p_pop_release(&p, &rel);
+        CHECK("keep: beyond that the one unused for longest goes at once", got && rel.mem == (void *)1 && !n48p_pop_release(&p, &rel) && p.recBytes == top, "mem %p, %llu MiB", rel.mem, (unsigned long long)(p.recBytes / MIB));
+        int idle = 0; while (n48p_idle_release(&p, m + 1, &rel)) idle++;
+        CHECK("keep: idle moments bring it back to the cap", p.recBytes == p.recCap && idle == (int)(N48P_OVER / (32 * MIB)), "%d released, %llu MiB", idle, (unsigned long long)(p.recBytes / MIB));
+        n48p_flush(&p, m); int all = 0; while (n48p_pop_release(&p, &rel)) all++;
+        CHECK("keep: a flush (no memory left) still gives everything back", all == (int)(p.recCap / (32 * MIB)) && p.nrc == 0 && p.recBytes == 0, "%d released", all);
+        n48p_destroy(&p);
+
+        // random work against a model: nothing is handed out twice, too small, too large, of another key, or before the GPU is done with it
+        n48p_init(&p, 1); p.keep = 1; p.recMax = 8 * MIB; p.recCap = 48 * MIB; srand(5);
+        enum { N = 6000 }; static struct { uint64_t size, stamp; uint32_t key; uint8_t st; } o[N]; int no = 1, wrong = 0, near_ = 0, held = 0, idleRel = 0; uint64_t now = 1, open[8]; int nopen = 0;   // st 1 = in use, 2 = given back, 3 = freed
+        static int live_[256]; int nlive = 0;
+        for (int i = 0; i < 60000 && no < N; i++) {
+            now += (uint64_t)(rand() % 40) * 1000000ULL; const int op = rand() % 16;
+            if (op < 2 && nopen < 8) open[nopen++] = n48p_submit(&p);
+            else if (op < 5 && nopen) { const int j = rand() % nopen; n48p_done(&p, open[j]); open[j] = open[--nopen]; }
+            else if (op < 10 && nlive < 256) {
+                const uint64_t sz = (300 + (uint64_t)(rand() % 60) * (uint64_t)(1 + rand() % 90)) * KIB; const uint32_t key = (uint32_t)(rand() % 3); const int kk = n48p_alloc(&p, key, sz, 4096, now, &r);
+                if (kk == N48P_R_NEED_WHOLE) { o[no].size = sz; o[no].key = key; o[no].st = 1; live_[nlive++] = no++; }
+                else if (kk == N48P_R_REC) { const int x = (int)(uintptr_t)r.mem; if (o[x].st != 2 || o[x].key != key || o[x].size != r.size || r.size < sz || o[x].stamp > p.completed || (r.size != sz && r.size - sz > sz / 4)) wrong++; if (r.size != sz) near_++; o[x].st = 1; live_[nlive++] = x; }
+                else if (kk != N48P_R_DIRECT) wrong++;
+            } else if (op < 14 && nlive) {
+                const int j = rand() % nlive, x = live_[j]; live_[j] = live_[--nlive]; o[x].stamp = p.submitted; if (n48p_free_whole(&p, o[x].key, o[x].size, (void *)(uintptr_t)x, NULL, now)) o[x].st = 2; else o[x].st = 3;
+            } else if (op == 14) n48p_trim(&p, now);
+            else if (!nopen && n48p_idle_release(&p, now, &rel)) { const int x = (int)(uintptr_t)rel.mem; if (o[x].st != 2) wrong++; o[x].st = 3; idleRel++; }
+            while (n48p_pop_release(&p, &rel)) { const int x = (int)(uintptr_t)rel.mem; if (o[x].st != 2 || o[x].stamp > p.completed) wrong++; o[x].st = 3; }
+            uint64_t b = 0; for (size_t j = 0; j < p.nrc; j++) b += p.rc[j].size; if (b != p.recBytes || b > p.recCap + N48P_OVER) held++;
+        }
+        CHECK("keep: random work, checked against a model", !wrong && !held && near_ > 200 && idleRel > 20 && p.recHit > 1000, "%d wrong, %d over the bound, used again %llu (nearly fitting %d), new %d, released at idle moments %d", wrong, held, (unsigned long long)p.recHit, near_, no - 1, idleRel);
+        n48p_destroy(&p);
+    }
+
     // ---- stats line -----------------------------------------------------------------------------------------------------------
     n48p_init(&p, 1); fill_slab(&p, 7, 0, off); char line[512]; n48p_fmt(&p, line, sizeof line);
     CHECK("stats: the T1 line names slabs per key, live sub-allocations, recycle, descriptor pools, deferred, avoided", strstr(line, "slabs(key:n)=[7:1]") && strstr(line, "live_sub=16") && strstr(line, "kernel_allocs_avoided=") && strstr(line, "timeout_closes="), "%s", line);

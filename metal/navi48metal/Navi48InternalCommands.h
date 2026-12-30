@@ -12,10 +12,12 @@
 // bound resource (released when the command buffer is, i.e. after the fence) and a sticky NSError from encoding (delivered as the
 // completion error instead of submitting).
 // ---------------------------------------------------------------------------------------------------------------
+N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);   // vkResetCommandBuffer, and how long it took
 @interface N48CommandQueue : _MTLCommandQueue {
     VkCommandPool _pool; dispatch_queue_t _cq; id _ndev;
     NSUInteger _gprio, _bprio; id _compQ;   // gap census: SkyLight's priority / completion-queue setters (recorded only)
     pthread_mutex_t _plk;   // Guards _pool (allocate / free of command buffers) instead of the queue-submit lock
+    n48cr *_cr;   // with n48cr_on instead of the next three, under _rcl (n48_cbroom.h)
     os_unfair_lock _rcl; VkCommandBuffer _rc[256]; int _nrc;   // Finished Vulkan command buffers kept for the next command buffer (begin resets them)
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err;
@@ -24,9 +26,17 @@
 - (dispatch_queue_t)n48CQ;
 - (VkCommandBuffer)n48TakeCB;
 - (BOOL)n48GiveCB:(VkCommandBuffer)c;
+- (BOOL)n48Room;                                     // it has them with their room: the next three instead of the last two
+- (BOOL)n48TakeRoom:(n48cr_cb *)c;
+- (BOOL)n48GiveRoom:(n48cr_cb)c later:(BOOL)later;   // later: it is not reset yet
+- (BOOL)n48Used:(const n48cr_cb *)c work:(const uint32_t *)work;   // YES: this use may have outgrown it
+- (void)n48Missed:(const n48cr_cb *)c work:(const uint32_t *)work took:(uint64_t)ns;   // it had, although it could not
+- (BOOL)n48ResetHeld:(int)what;                      // 0 a held one that needs no more room, 1 one that does, 2 room for one that is ready; NO: there is none
 @end
 
 @interface N48CommandBuffer : _MTLCommandBuffer {
+@public   // read directly by the draw path (N48FX_DIRECT)
+    id _ctrPool; struct { const void *enc; uint32_t n; BOOL slow; struct { __strong id b; NSUInteger i[2]; } e[4]; } _ctrEnd;   // N48FX_STAMP: the query pool, and the samples an encoder takes when it ends
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
@@ -42,6 +52,8 @@
     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
     NSMutableArray *_pdr;   // Drawables to present when the GPU has finished this command buffer (applications)
     NSMutableArray *_canon;   // Textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
+    n48cr_cb _room; _Atomic uint32_t _work[2]; BOOL _late;   // n48_cbroom.h: what _vk has room for, what this use may have taken, and whether it still has to be reset
+    uint32_t _evEnd; uint64_t _evFrame;   // n48_even.h: this buffer ends a frame, in a window of so many pixels; the number of that frame from -commit until the GPU has finished it
     BOOL _bkIn;   // This buffer is counted in the process's GPU backlog (from its submission to its end)
     dispatch_semaphore_t _swSem;   // -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
     IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
@@ -71,7 +83,10 @@
 - (void)n48M77DidDispatch;
 - (BOOL)n48M77CPUIndirect;
 - (void)n48PdFire;
-- (void)n48BkIn;
+- (void)n48BkIn; - (void)n48FrameEnd:(uint32_t)area;
+- (void)n48Work:(uint64_t)bytes words:(uint64_t)words;   // n48cr_on only: a render encoder has ended, a dispatch, a copy. The most RADV can take for it (n48_cbroom.h)
+#define N48CR_COPIES(cb, n) do { if (n48cr_on) [(cb) n48Work:512u * (uint64_t)(n) words:900u + 400u * (uint64_t)(n)]; } while (0)   // n: slices, RADV copies them one by one
+- (BOOL)n48GiveVk:(VkCommandBuffer)c;
 - (void)n48CanonNote:(id)t;
 - (BOOL)n48LateSchedule;
 - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;
@@ -130,6 +145,7 @@
 - (VkFence)fence;
 - (void)setFence:(VkFence)f;
 - (void)n48Retain:(id)o;
+N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o);   // -n48Retain:, without references of its own
 - (BOOL)n48ResolveEmbedded:(const N48PB *)pb count:(uint32_t)n state:(N48StageState *)st;
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
@@ -254,6 +270,8 @@ typedef struct {
     __unsafe_unretained N48Texture *texture;
     __unsafe_unretained N48SamplerState *sampler;
 } N48GLStageSnapshot;
+// Every place that writes _sv / _sf without a setter says so (n48_samedraw.h)
+#define N48_SLOTS_WRITTEN do { for (int s_ = 0; s_ < 2; s_++) { n48sd_all(&_sd[s_].chg); n48sd_all(&_sx[s_].chg); } } while (0)
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
@@ -280,8 +298,11 @@ typedef struct {
     BOOL _tmOn; uint64_t _tmSkipped, _tmVisited; __unsafe_unretained N48Texture *_tmDummy;   // n48_texmemo.h: 0 = vertex, 1 = fragment stage
     n48tm_ent _tm[2][N48TM_SLOTS];
     BOOL _ksOn; uint64_t _ksFound, _ksBuilt, _ksOther;   // n48_setcache.h
+    uint64_t _crBytes, _crDraws;   // n48_cbroom.h
     BOOL _pdOn, _pbOn; uint8_t _attState;   // N48DO.plainDraw. _attState: 1 = no attachment is a shadowed or a display surface, 2 = one is
     const N48PsoInfo *_pi; __unsafe_unretained N48RenderPipelineState *_piFor;
+    unsigned _fx; n48sd_texs _sx[2]; n48sd_sets _sd[2];   // N48FX_*, n48_samedraw.h: 0 = vertex, 1 = fragment stage
+    struct { const void *pso; uint32_t topo, cull, front; VkPipeline p; } _pcs[16];   // N48FX_DIRECT: pipeline variants this encoder has used
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder
@@ -309,8 +330,8 @@ typedef struct {
 - (void)n48Barrier:(const char *)what;
 - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i;
 - (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f;
-- (void)n48SetTexture:(id)t index:(NSUInteger)i frag:(BOOL)f;
-- (void)n48SetSampler:(id)s index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetTexture:(__unsafe_unretained id)t index:(NSUInteger)i frag:(BOOL)f;
+- (void)n48SetSampler:(__unsafe_unretained id)s index:(NSUInteger)i frag:(BOOL)f;
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo;
 - (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset;
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset;

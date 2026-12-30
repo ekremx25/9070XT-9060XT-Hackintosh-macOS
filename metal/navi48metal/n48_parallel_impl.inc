@@ -100,7 +100,7 @@ static char n48pr_parents;
 @implementation N48RenderEncoder (N48ParallelReplay)
 - (void)n48ParallelReset {
     [self n48OccEndQuery]; if (_occ) { int endq=0; (void)n48occ_set(_occ,0,0,&endq); }
-    _pso=nil; memset(&_sv,0,sizeof _sv); memset(&_sf,0,sizeof _sf);
+    _pso=nil; memset(&_sv,0,sizeof _sv); memset(&_sf,0,sizeof _sf); N48_SLOTS_WRITTEN;
     for (unsigned i=0;i<_na;i++) _sf.att[i]=_tex[i];
     _m3Uses=nil; _m3Write=NO; _m3Dirty=YES;
     _dsi=n48_dsinfo_default(); memset(_sref,0,sizeof _sref); memset(_bias,0,sizeof _bias);

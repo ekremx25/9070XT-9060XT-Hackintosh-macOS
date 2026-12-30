@@ -715,10 +715,12 @@ uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
 // (buffers on the GPU) x (that average) is more than the cap. The queue therefore always holds up to 8 ms of work and never empties while
 // the application is ahead; WindowServer's composite is still at most about that far behind. /private/tmp/n48m-agecap brings the old rule back.
 static struct { pthread_mutex_t mu; pthread_cond_t cv; uint64_t t[512]; uint32_t head, n; uint64_t lastPop, avgNs; _Atomic int state, age; _Atomic uint64_t waits, waitedUs, ranOut; } N48BK = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+uint64_t n48bk_xcap; static n48cr_pause n48bk_pause;   // the second under N48BK.mu
+static uint64_t n48bk_top(void) { return n48bk_xcap && n48_is_gl_client() ? n48bk_xcap : N48BK_CAP_NS; }
 BOOL n48bk_on(void) {
     int v = atomic_load(&N48BK.state);
     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nobacklogcap", F_OK) == 0) ? 2 : 1; atomic_store(&N48BK.state, v); atomic_store(&N48BK.age, access("/private/tmp/n48m-agecap", F_OK) == 0);
-        if (v == 1) N48LOG("Metal 176: at most %d ms of this process's work waits on the GPU, measured as %s (/private/tmp/n48m-nobacklogcap turns it off, /private/tmp/n48m-agecap = the rule of Metal 161)", (int)(N48BK_CAP_NS / 1000000ull), atomic_load(&N48BK.age) ? "the age of the oldest buffer" : "buffers x average GPU time"); }
+        if (v == 1) N48LOG("Metal 176: at most %d ms of this process's work waits on the GPU, measured as %s (/private/tmp/n48m-nobacklogcap turns it off, /private/tmp/n48m-agecap = the rule of Metal 161)", (int)(n48bk_top() / 1000000ull), atomic_load(&N48BK.age) ? "the age of the oldest buffer" : "buffers x average GPU time"); }
     return v == 1;
 }
 void n48bk_push(void) { pthread_mutex_lock(&N48BK.mu); if (N48BK.n < 512) { N48BK.t[(N48BK.head + N48BK.n) & 511] = n48_now(); N48BK.n++; } pthread_mutex_unlock(&N48BK.mu); }
@@ -734,15 +736,31 @@ void n48bk_pop(void) {
 }
 __thread int n48bk_tl_completion;   // 1 on the completion queue's thread while it finishes a command buffer: a -commit from a completion handler must not wait for completions that only this thread delivers
 void n48bk_tl_clear(int *x) { (void)x; n48bk_tl_completion = 0; }
+NSString *n48ev_label; static n48ev n48ev_x;   // the second under N48BK.mu
+uint64_t n48bk_frame(uint32_t area) { pthread_mutex_lock(&N48BK.mu); const uint64_t f = n48ev_made(&n48ev_x, n48_now(), area); pthread_mutex_unlock(&N48BK.mu); return f; }
+void n48bk_frame_done(uint64_t f) { pthread_mutex_lock(&N48BK.mu); n48ev_done(&n48ev_x, f); pthread_cond_broadcast(&N48BK.cv); pthread_mutex_unlock(&N48BK.mu); }
+void n48bk_even(uint64_t f) {
+    if (n48bk_tl_completion || !n48bk_on()) return;
+    const uint64_t t0 = n48_now(); pthread_mutex_lock(&N48BK.mu);
+    while (n48ev_early(&n48ev_x, f) && n48_now() - t0 < 50000000ull) {
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts);
+    }
+    pthread_mutex_unlock(&N48BK.mu);
+}
 void n48bk_wait(void) {
     if (n48bk_tl_completion) return;
     const uint64_t t0 = n48_now(); int waited = 0, out = 0;
     pthread_mutex_lock(&N48BK.mu);
-    const int age = atomic_load(&N48BK.age);
+    const int age = atomic_load(&N48BK.age); const uint64_t top = n48bk_top();
     while (N48BK.n) {
         const uint64_t now = n48_now(), oldest = N48BK.t[N48BK.head & 511];
         if (age) { if (now < oldest || now - oldest <= N48BK_CAP_NS) break; }
-        else if (N48BK.n < 2u || (uint64_t)N48BK.n * N48BK.avgNs <= N48BK_CAP_NS) break;   // Up to the cap's worth of work stays queued
+        else {   // Up to the cap's worth of work stays queued; less for a moment when n48_cbroom.h needs a pause
+            uint32_t least = 2; const uint64_t cap = n48cr_on ? n48cr_cap(&n48bk_pause, top, atomic_load(&n48cr_waiting), atomic_load(&n48cr_since), now, &least) : top;
+            if (n48ev_label && cap >= top && n48ev_steady(&n48ev_x, now)) break;   // n48bk_even does it, except for those pauses
+            if (N48BK.n < least || (uint64_t)N48BK.n * N48BK.avgNs <= cap) break;
+        }
         if (now - t0 >= 50000000ull) { out = 1; break; }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
         pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts); waited = 1;
@@ -850,6 +868,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
         dispatch_async(q, ^{
             int slices = 0; VkResult w = VK_TIMEOUT; VkFence ff = f; VkCommandBuffer cc = c;
             while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
+            n48_gpu_done(w);
             if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
             n48gl_upload_done(prefix, w);
             vkDestroyFence(N48R.dev, ff, NULL);
@@ -862,6 +881,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     if (r == VK_SUCCESS) {
         int slices = 0; r = VK_TIMEOUT;
         while (r == VK_TIMEOUT && slices++ < 30) r = vkWaitForFences(N48R.dev, 1, &f, VK_TRUE, 2000000000ULL);
+        n48_gpu_done(r);
     }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
     n48gl_upload_done(prefix, r);

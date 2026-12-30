@@ -128,7 +128,8 @@
                 n48s_gl_ranges(&mf, fsp.bytes, fsp.length / 4, 1, rf, &slots, N48R.lim.maxStorageBufferRange);
         }
         else if (!bad && !_gl92 && N48KS.on && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction)) {
-            n48s_moving_slots(rv, rf, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u));
+            n48s_moving_slots(rv, rf, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u), N48KS.more);
+            if (N48KS.sizes) { n48s_reach(&mv, vsd.bytes, vsd.length / 4, 0, rv); n48s_reach(&mf, fsp.bytes, fsp.length / 4, 1, rf); }
         }
         n48s_free(&mv); n48s_free(&mf);
         if (bad) { free(rv); free(rf); return nil; }
@@ -438,6 +439,20 @@
             _info.hasDS = _dsVk != VK_FORMAT_UNDEFINED; _info.hasDepth = _dpf != MTLPixelFormatInvalid; _info.dsVk = _dsVk; _info.samples = _pc.samples;
             _info.layout = _pl; _info.dsl[0] = _dsl[0]; _info.dsl[1] = _dsl[1];
             for (int i = 0; i < 2; i++) _info.stage[i] = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
+            _info.hasStencil = _spf != MTLPixelFormatInvalid;
+            for (int s = 0; s < 2; s++) {
+                n48sd_use *u = &_info.use[s]; n48sd_use_begin(u);
+                for (uint32_t i = 0; i < _info.n[s] && u->simple; i++) {
+                    const N48PB *p = &_info.pb[s][i]; if (p->embedded.kind || p->dynamicRange) { u->simple = 0; break; }
+                    switch (p->type) {
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: if (p->moving) n48sd_use_move(u, p->binding, p->count, p->tail); else u->simple = 0; break;
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: n48sd_use_buf(u, p->binding, p->count, 0); break;
+                    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: if (p->binding >= 32) n48sd_use_tex(u, p->binding - 32, p->count); else u->simple = 0; break;
+                    case VK_DESCRIPTOR_TYPE_SAMPLER: if (p->binding >= 160) n48sd_use_smp(u, p->binding - 160, p->count); else u->simple = 0; break;
+                    default: u->simple = 0;
+                    }
+                }
+            }
             _info.plain = !_gl92 && !_fallback && !_fetch && !_m3Heap && !_b284 && !(_npbV && _pbV[0].embedded_head) && !(_npbF && _pbF[0].embedded_head) &&
                 n48_mesh_draw_allowed(nil, self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self);
             atomic_store_explicit(&_info.ready, 1, memory_order_release);
@@ -618,6 +633,13 @@ N48_DNR(N48RenderPipelineState)
 // Metal 52 BEGIN rpso_impl: step E
 - (BOOL)n48Heap { return _m3Heap; }
 // Metal 52 END rpso_impl
+// What RADV uploads for a draw at most: a descriptor for every dynamic buffer of the layout and one for every vertex attribute, and the push constants (n48_cbroom.h)
+- (uint32_t)n48DrawBytes {
+    uint32_t v = atomic_load_explicit(&_drawBytes, memory_order_relaxed); if (v) return v;
+    uint32_t dyn = 0; for (uint32_t i = 0; i < _npbV; i++) if (_pbV[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC || _pbV[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) dyn += _pbV[i].count;
+    for (uint32_t i = 0; i < _npbF; i++) if (_pbF[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC || _pbF[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) dyn += _pbF[i].count;
+    v = n48cr_upload(16u * dyn) + n48cr_upload(16u * MAX(_nvia, _nvib)) + n48cr_upload(_m59PushSize) + N48CR_DRAWBYTES; atomic_store_explicit(&_drawBytes, v, memory_order_relaxed); return v;
+}
 - (const uint32_t *)needBindings { return _need; } - (uint32_t)nNeed { return _nneed; } - (BOOL)n48Borrowed284 { return _b284; }
 - (id)device { return _dev; }
 - (NSString *)label { return _lbl; }

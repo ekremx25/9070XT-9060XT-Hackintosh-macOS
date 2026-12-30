@@ -206,7 +206,7 @@ N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger inde
         ran++;
     }
     n48m77_restore_extra(self,extra0);
-    _pso = pso0; memcpy(_sv.buf, v0, sizeof v0); memcpy(_sf.buf, f0, sizeof f0); _cull = cull0; _wind = wind0; memcpy(_bias, bias0, sizeof bias0); _dsi = dsi0;
+    _pso = pso0; memcpy(_sv.buf, v0, sizeof v0); memcpy(_sf.buf, f0, sizeof f0); N48_SLOTS_WRITTEN; _cull = cull0; _wind = wind0; memcpy(_bias, bias0, sizeof bias0); _dsi = dsi0;
     N48LOGR("executeCommandsInBuffer (render): %lu of %lu command(s) replayed", (unsigned long)ran, (unsigned long)r.length);
 }
 @end

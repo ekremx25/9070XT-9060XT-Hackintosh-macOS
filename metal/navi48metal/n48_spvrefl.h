@@ -31,6 +31,7 @@ typedef struct {
    uint32_t sc;        /* storage class (variable, pointer) */
    uint32_t dim, sampled, ms; /* ms: OpTypeImage MS operand (roadmap-4k160 Metal 38) */
    uint32_t cval;      /* OpConstant low word */
+   uint32_t chi;       /* and its second word, 0 when it has one word */
    uint32_t *mem;      /* struct members */
    uint32_t *moff, *mstride; /* member Offset / MatrixStride decorations (0xffffffff = none) */
    int set, bind, loc, builtin; /* -1 = none */
@@ -134,7 +135,7 @@ static int n48s_parse(const uint32_t *w, size_t nw, N48sMod *m, char *why, size_
                  if (!t->mem) { snprintf(why, whyn, "no memory for a struct of %u members", wc - 2); return 1; }
                  t->op = op; t->n = wc - 2; for (uint32_t k = 0; k < t->n; k++) t->mem[k] = a[1 + k]; break; }
       case 32: { N48sId *t = ID(a[0]); t->op = op; t->sc = a[1]; t->elem = a[2]; break; }
-      case 43: /* OpConstant type id value */ { N48sId *t = ID(a[1]); t->op = op; t->elem = a[0]; t->cval = a[2]; break; }
+      case 43: /* OpConstant type id value */ { N48sId *t = ID(a[1]); t->op = op; t->elem = a[0]; t->cval = a[2]; t->chi = wc >= 5 ? a[3] : 0; break; }
       case 59: /* OpVariable type id sc */ { N48sId *t = ID(a[1]); t->op = op; t->elem = a[0]; t->sc = a[2]; break; }
       }
       p += wc;
@@ -186,6 +187,7 @@ typedef struct { int used; VkDescriptorType type; uint32_t count; int ms; int wr
 typedef struct {
    N48sBind bind[N48S_MAXSET][N48S_MAXBIND]; int maxset;
    uint32_t glRange[31];  /* byte range of a dynamic GL storage descriptor, zero for static */
+   uint32_t reach[31];   /* n48s_reach: the bytes the stage reads of each storage buffer, 0 = not known */
    uint32_t pc_size;
    VkVertexInputAttributeDescription va[32]; VkVertexInputBindingDescription vb[32]; int nva;
    int nout; int frag_depth; uint32_t outmask;   /* outmask: bit n set = the fragment stage writes output Location n (11e-2: an unwritten attachment keeps its contents, Metal semantics) */
@@ -378,14 +380,116 @@ static void n48s_free(N48sMod *m)
    free(m->id); m->id = NULL;
 }
 
-/* n48_setcache.h: the buffer slots X-Plane moves from draw to draw (measured: 99.6 % of its changed offsets), most moved first, become dynamic
- * descriptors that hold the whole buffer. rv = vertex stage (set 0), rf = fragment stage (set 1); both share `left`, the device's limit. */
-#define N48S_WHOLE UINT32_MAX   /* glRange: the whole buffer */
-static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t left)
+/* How many bytes from its start a stage reads or writes of each storage buffer (set `set`), where the code says so: r->reach, 0 = not known.
+ * Called after parse + reflect on the same words. A buffer is one struct of a known size, or { runtime array } of which every access names its
+ * element with a constant. Anything else done with the variable or with a pointer into it (a computed index, a constant one outside its
+ * array, pointer arithmetic, a phi, a call, OpArrayLength) leaves it not known. */
+static inline int n48s_runtime(N48sMod *m, uint32_t t, int depth)   /* 1 = holds a runtime array, or it can not be told */
 {
-   static const struct { uint8_t f, b; } sl[] = { { 0, 4 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 4 }, { 1, 3 } };
-   uint32_t n = 0;
-   for (size_t i = 0; i < sizeof sl / sizeof sl[0] && n < left; i++) {
+   N48sId *x = n48s_at(m, t);
+   if (depth > 32 || !m->budget) return 1;
+   m->budget--;
+   switch (x->op) {
+   case 20: case 21: case 22: return 0;
+   case 23: case 24: case 28: return n48s_runtime(m, x->elem, depth + 1);
+   case 30: if (!x->mem) return 1; for (uint32_t k = 0; k < x->n; k++) if (n48s_runtime(m, x->mem[k], depth + 1)) return 1; return 0;
+   }
+   return 1;
+}
+static inline uint32_t n48s_inside(N48sMod *m, uint32_t t, uint32_t index)   /* the type constant `index` names in a value of type t, 0 = not a constant or not in it */
+{
+   N48sId *x = n48s_at(m, t), *i = n48s_at(m, index); uint32_t n = x->n;
+   if (i->op != 43 || i->chi || n48s_at(m, i->elem)->op != 21) return 0;
+   if (x->op == 30) return x->mem && i->cval < n ? x->mem[i->cval] : 0;
+   if (x->op == 28) { N48sId *l = n48s_at(m, x->n); n = l->op == 43 && !l->chi ? l->cval : 0; }
+   else if (x->op != 23 && x->op != 24) return 0;
+   return i->cval < n ? x->elem : 0;
+}
+static inline uint32_t n48s_operands(uint32_t op, uint32_t n)   /* how many leading operand words can be ids; the words after them are literals */
+{
+   uint32_t k = n;
+   switch (op) {
+   case 8: case 54: case 248: case 317: k = 0; break;             /* OpLine, OpFunction, OpLabel, OpNoLine */
+   case 247: case 251: k = 1; break;                              /* OpSelectionMerge, OpSwitch */
+   case 62: case 63: case 246: k = 2; break;                      /* OpStore, OpCopyMemory, OpLoopMerge */
+   case 61: case 81: case 250: k = 3; break;                      /* OpLoad, OpCompositeExtract, OpBranchConditional */
+   case 79: case 82: k = 4; break;                                /* OpVectorShuffle, OpCompositeInsert */
+   default: if (op >= 87 && op <= 99) k = 0;                      /* image sampling, fetches, reads and writes: no operand is a pointer */
+   }
+   return k < n ? k : n;
+}
+static inline void n48s_reach(N48sMod *m, const uint32_t *w, size_t nw, int set, N48sRefl *r)
+{
+   memset(r->reach, 0, sizeof r->reach);
+   if (set < 0 || set >= N48S_MAXSET) return;
+   struct { uint32_t type; uint8_t slot; } *at = calloc((size_t)m->bound + 1, sizeof *at);   /* for the variable and for every pointer into it: binding + 1, and the type it points to */
+   if (!at) return;
+   uint32_t bad = 0, seen = 0; uint64_t bytes[31] = {0};
+   m->budget = N48S_BUDGET;
+   for (uint32_t id = 1; id <= m->bound; id++) {
+      const N48sId *v = &m->id[id];
+      if (v->op != 59 || v->bind < 0 || v->bind >= 31 || (v->set < 0 ? 0 : v->set) != set) continue;
+      const uint32_t bit = 1u << v->bind; N48sId *block = n48s_at(m, n48s_at(m, v->elem)->elem);
+      seen |= bit; at[id].slot = (uint8_t)(v->bind + 1); at[id].type = n48s_at(m, v->elem)->elem;
+      if (v->sc != 12 || block->op != 30 || !block->block || !block->mem) { bad |= bit; continue; }
+      if (!n48s_runtime(m, n48s_at(m, v->elem)->elem, 0)) {
+         const uint64_t s = n48s_tsize(m, n48s_at(m, v->elem)->elem, 0);
+         if (!s || !m->budget) bad |= bit; else if (s > bytes[v->bind]) bytes[v->bind] = s;
+         continue;
+      }
+      N48sId *arr = n48s_at(m, block->mem[0]);
+      if (block->n != 1 || !block->moff || block->moff[0] != 0 || arr->op != 29 || !arr->stride || n48s_runtime(m, arr->elem, 0)) bad |= bit;
+   }
+   int function = 0;
+   for (size_t p = 5; p < nw && (seen & ~bad); ) {
+      const uint32_t wc = w[p] >> 16, op = w[p] & 0xffff, *a = w + p + 1;
+      if (!wc || wc > nw - p) { bad = seen; break; }
+      p += wc;
+      if (op == 54) function = 1;   /* OpFunction */
+      if (!function) continue;
+      if (op == 245 && wc >= 2 && n48s_at(m, a[0])->op == 32) { bad = seen; break; }   /* a phi can name a pointer before its definition */
+      const uint32_t n = n48s_operands(op, wc - 1);
+      for (uint32_t j = 0; j < n; j++) {
+         if (op == 12 && j == 3) continue;   /* the number of an extended instruction */
+         const uint32_t id = a[j];
+         if (id > m->bound || !at[id].slot) continue;
+         const uint32_t b = at[id].slot - 1u, bit = 1u << b; const N48sId *v = &m->id[id];
+         const int root = v->op == 59, whole = root && !n48s_runtime(m, n48s_at(m, v->elem)->elem, 0);
+         m->budget = N48S_BUDGET;
+         if ((op == 65 || op == 66) && j == 2 && wc >= 5 && a[1] && a[1] <= m->bound) {   /* OpAccessChain, OpInBoundsAccessChain */
+            uint32_t k = 3, t = at[id].type;
+            if (root && !whole) {
+               N48sId *block = n48s_at(m, n48s_at(m, v->elem)->elem), *arr = n48s_at(m, block->mem ? block->mem[0] : 0), *mi = n48s_at(m, a[3]), *e = wc >= 6 ? n48s_at(m, a[4]) : &m->junk;
+               if (mi->op != 43 || mi->cval || mi->chi || e->op != 43 || e->chi || n48s_at(m, e->elem)->op != 21) { bad |= bit; continue; }
+               const uint64_t end = ((uint64_t)e->cval + 1) * arr->stride;
+               if (end > bytes[b]) bytes[b] = end;
+               k = 5; t = arr->elem;
+            }
+            for (; k < wc - 1 && t; k++) t = n48s_inside(m, t, a[k]);
+            if (!t) { bad |= bit; continue; }
+            at[a[1]].slot = at[id].slot; at[a[1]].type = t;
+         } else if (op == 83 && j == 2 && !root && wc == 4 && a[1] && a[1] <= m->bound) at[a[1]] = at[id];   /* OpCopyObject */
+         else if ((op == 61 && j == 2) || (op == 62 && j == 0) || (op == 63 && j < 2) || (op == 228 && j == 0) || ((op == 227 || (op >= 229 && op <= 242)) && j == 2)) { if (root && !whole) bad |= bit; }   /* loads, stores, copies, atomics */
+         else bad |= bit;
+      }
+   }
+   free(at);
+   for (unsigned b = 0; b < 31; b++) {
+      const N48sBind *d = &r->bind[set][b];
+      if ((seen & ~bad & (1u << b)) && d->used && d->count == 1 && d->type == 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */ && bytes[b] <= UINT32_MAX) r->reach[b] = (uint32_t)bytes[b];
+   }
+}
+
+/* n48_setcache.h: the buffer slots X-Plane moves from draw to draw (measured: 99.6 % of its changed offsets), most moved first, become dynamic
+ * descriptors that hold the whole buffer. rv = vertex stage (set 0), rf = fragment stage (set 1); both share `left`, the device's limit.
+ * more: the places these leave free go to the slots that caused the most sets to be made anew, most first. */
+#define N48S_WHOLE UINT32_MAX   /* glRange: the whole buffer */
+static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t left, int more)
+{
+   static const struct { uint8_t f, b; } sl[] = { { 0, 4 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 4 }, { 1, 3 },
+      { 1, 8 }, { 1, 1 }, { 0, 1 }, { 0, 8 }, { 1, 5 }, { 1, 6 }, { 0, 5 }, { 1, 9 }, { 1, 10 }, { 0, 10 }, { 1, 7 }, { 0, 6 }, { 0, 7 } };
+   uint32_t n = 0; const size_t all = more ? sizeof sl / sizeof sl[0] : 6;
+   for (size_t i = 0; i < all && n < left; i++) {
       N48sRefl *r = sl[i].f ? rf : rv; const N48sBind *a = &r->bind[sl[i].f][sl[i].b];
       if (!a->used || a->count != 1 || a->type != 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */) continue;
       r->glRange[sl[i].b] = N48S_WHOLE; n++;

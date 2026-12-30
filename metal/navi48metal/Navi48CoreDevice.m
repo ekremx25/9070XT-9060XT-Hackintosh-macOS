@@ -183,6 +183,7 @@ static void n48_pool_latch(void);
 static void n48_pool_tick(void);
 static void n48_pool_report(unsigned tick);
 static void n48_drawopt_latch(void);
+static void n48km_latch(void);
 static void n48_drawopt_report(unsigned tick);
 static void n48_t1_report(void) {
     static unsigned tick;
@@ -620,6 +621,7 @@ static BOOL n48_radv_open_once(NSError **err) {
         n48_imp_latch();    // P4: reads the kill file /private/tmp/n48m-noimpcache ONCE (build 16: the cache is ON by default)
         n48_drawopt_latch();   // P5b: reads /private/tmp/n48m-drawopt ONCE
         n48ks_latch();   // n48_setcache.h: after the pool and the draw caches
+        n48km_latch();   // after the pool
         N48R.ok = YES;
         n48_t1_start();
         N48LOG("radv open: OK (queue family %u)", qfi);
@@ -740,6 +742,42 @@ static void n48_pool_drain(void) {
         vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL);
     }
 }
+// ---- applications of n48_lateframes.h: nothing waits for the GPU in the middle of a frame ----
+// The kernel frees GPU memory when all queued work of the process is done, and holds up the process's other calls meanwhile. With a frame or two queued,
+// each call that frees something costs a late frame. What such an application gives up is kept, and freed when the GPU has nothing of this process.
+_Atomic int n48_on_gpu; BOOL n48cr_on;
+static struct { dispatch_queue_t q; _Atomic int asked; _Atomic uint64_t tried; } N48KM;   // q: only in an application of the list
+static void n48km_idle(void) {
+    if (atomic_load(&n48_on_gpu)) return;   // the next idle moment does it
+    n48p_rel o; pthread_mutex_lock(&N48P.mu); const int got = n48p_idle_release(&N48P.p, n48_now(), &o); pthread_mutex_unlock(&N48P.mu);
+    if (got) vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL); else n48ctr_ahead();
+}
+void n48km_stock(void) { if (N48KM.q) dispatch_async(N48KM.q, ^{ while (n48ctr_ahead()) {} }); }
+void n48_gpu_done(VkResult r) {
+    if (r == VK_TIMEOUT) return;   // it may still run: the GPU never counts as idle again
+    if (atomic_fetch_sub(&n48_on_gpu, 1) != 1 || !N48KM.q) return;
+    const uint64_t now = n48_now(); if (now - atomic_load(&N48KM.tried) < 20 * NSEC_PER_MSEC || atomic_exchange(&N48KM.asked, 1)) return;
+    atomic_store(&N48KM.tried, now);
+    dispatch_async(N48KM.q, ^{ n48km_idle(); atomic_store(&N48KM.asked, 0); });
+}
+static void n48km_latch(void) {   // Once per process
+    if (N48KM.q || !N48P.on) return;
+    const BOOL try_ = !n48_is_ws() && access(N48LF_TRY, F_OK) == 0; const n48lf_app *a = n48lf_for(getprogname(), try_ && n48_m3_app_listed_in(N48LF_TRY));
+    if (try_) N48LOG("T1 keep: " N48LF_TRY ": '%s' %s", getprogname(), !a ? "is not named there, or the file is not owned by root: nothing changes" : n48lf_find(getprogname()) ? "is on the driver's own list, which decides" : "is named there and gets the fixes against late frames for a test");
+    if (!a) return;
+    N48KM.q = dispatch_queue_create("navi48.keepmem", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    N48P.p.keep = (a->fixes & N48LF_KEEPMEM) && access("/private/tmp/n48m-nokeepmem", F_OK) != 0;
+    N48LOG("T1 keep: memory the application gives up is used again: %s, up to %llu MiB for %llu s (latched at device creation); /private/tmp/n48m-nokeepmem disables", N48P.p.keep ? "ON" : "OFF", (unsigned long long)(N48P.p.recCap >> 20), (unsigned long long)(N48P_KEEP_NS / NSEC_PER_SEC));
+    const BOOL ctr = (a->fixes & N48LF_KEEPCTR) && access("/private/tmp/n48m-nokeepctr", F_OK) != 0 && n48ctr_keep();
+    N48LOG("T1 keep: timestamp query pools go back when the GPU has finished with them, %d are made ahead: %s (latched at device creation); /private/tmp/n48m-nokeepctr disables", N48CK_STOCK, ctr ? "ON" : "OFF");
+    n48bk_xcap = (a->fixes & N48LF_LIMIT) && access("/private/tmp/n48m-nobacklogx", F_OK) != 0 ? N48BK_XCAP_NS : 0;
+    N48LOG("T1 keep: as a client of the OpenGL layer the application is at most about %d ms ahead of the GPU: %s (latched at device creation); /private/tmp/n48m-nobacklogx disables", (int)(N48BK_XCAP_NS / 1000000ull), n48bk_xcap ? "ON" : "OFF");
+    n48cr_put = vkGetDeviceProcAddr ? (PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(N48R.dev, "vkCmdUpdateBuffer") : NULL;
+    n48cr_on = (a->fixes & N48LF_ROOM) && access("/private/tmp/n48m-nolatereset", F_OK) != 0;
+    N48LOG("T1 keep: command buffers that may have outgrown their memory are reset, and given room, when the GPU is idle: %s%s (latched at device creation); /private/tmp/n48m-nolatereset disables", n48cr_on ? "ON" : "OFF", n48cr_put ? "" : ", but no vkCmdUpdateBuffer");
+    n48ev_label = (a->fixes & N48LF_EVEN) && a->last && n48bk_xcap && access("/private/tmp/n48m-noeven", F_OK) != 0 ? @(a->last) : nil;
+    N48LOG("T1 keep: one wait a frame, at its end, until the frame before it is finished: %s (latched at device creation); /private/tmp/n48m-noeven disables", n48ev_label ? "ON" : "OFF");
+}
 static void n48_pool_tick(void) {
     n48_tq_drain();
     n48rw_poll_tick();
@@ -801,7 +839,7 @@ VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map, BOOL zero
             return VK_SUCCESS;
         }
         if (k == N48P_R_REC) {
-            *m = (N48Mem){ 2, (VkDeviceMemory)r.mem, (uint8_t *)r.map, 0, 0, mr.size, key };
+            *m = (N48Mem){ 2, (VkDeviceMemory)r.mem, (uint8_t *)r.map, 0, 0, r.size, key };   // its own size, which may be larger than the request
             if (zero && m->map) memset(m->map, 0, mr.size);
             return VK_SUCCESS;
         }
@@ -984,6 +1022,7 @@ VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fe
 }
 // ---- n48_setcache.h ----
 struct N48KS_s N48KS = { .mu = PTHREAD_MUTEX_INITIALIZER };
+unsigned n48fx_on;
 VkDescriptorPool n48_set_pool(VkResult *res) {
     VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
                                    { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
@@ -1026,8 +1065,15 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     static int done; if (done) return; done = 1;
     if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
+    N48KS.more = N48KS.on && access("/private/tmp/n48m-noslots", F_OK) != 0; N48KS.sizes = N48KS.on && access("/private/tmp/n48m-nosizes", F_OK) != 0;
     N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
+    n48fx_on = (access("/private/tmp/n48m-nosamedraw", F_OK) != 0 ? N48FX_SAME : 0) | (access("/private/tmp/n48m-nodirect", F_OK) != 0 ? N48FX_DIRECT : 0) | (access("/private/tmp/n48m-nostampfast", F_OK) != 0 ? N48FX_STAMP : 0);
+    N48LOG("T1 draws: unchanged steps are left out: %s (latched at device creation); /private/tmp/n48m-nosamedraw disables", n48fx_on & N48FX_SAME ? "ON" : "OFF");
+    N48LOG("T1 draws: resources are read directly: %s (latched at device creation); /private/tmp/n48m-nodirect disables", n48fx_on & N48FX_DIRECT ? "ON" : "OFF");
+    N48LOG("T1 draws: time stamps make no objects: %s (latched at device creation); /private/tmp/n48m-nostampfast disables", n48fx_on & N48FX_STAMP ? "ON" : "OFF");
+    N48LOG("T1 draws: more buffer slots move: %s (latched at device creation); /private/tmp/n48m-noslots disables", N48KS.more ? "ON" : "OFF");
+    N48LOG("T1 draws: slots move up to the end of their buffers: %s (latched at device creation); /private/tmp/n48m-nosizes disables", N48KS.sizes ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)

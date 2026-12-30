@@ -134,6 +134,7 @@ void n48b_flush_locked(int why) {
             wr = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
             if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
         }
+        n48_gpu_done(wr);
         NSError *werr = wr == VK_SUCCESS ? nil : n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", wr, wr == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : wr == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
         if (wr == VK_SUCCESS) box->gpuDone = YES;
         n48gl_upload_done(prefix, wr);
@@ -149,6 +150,7 @@ void n48b_flush_locked(int why) {
             [keep n48AfterComplete:wr];
         }
         if (!werr) n48_mark_clean();
+        n48cr_idle();
     });
 }
 void n48b_flush(int why) {
@@ -194,6 +196,42 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     pthread_mutex_unlock(&N48B.mu);
 }
 
+// ---- n48_cbroom.h ----
+_Atomic int n48cr_waiting; _Atomic uint64_t n48cr_since; PFN_vkCmdUpdateBuffer n48cr_put;
+static _Atomic int n48cr_tightly = 1; static uint64_t n48cr_last;   // some may still get room before they are needed; when room was last made (under the submit lock)
+static pthread_mutex_t n48cr_qmu = PTHREAD_MUTEX_INITIALIZER; static __weak N48CommandQueue *n48cr_q[8]; static int n48cr_nq;   // the queues that may hold some
+uint64_t n48cr_reset(pthread_mutex_t *plk, VkCommandBuffer c) { pthread_mutex_lock(plk); const uint64_t t = n48_now(); (void)vkResetCommandBuffer(c, 0); const uint64_t d = n48_now() - t; pthread_mutex_unlock(plk); return d; }
+// Room for the uses to come, at an idle moment: commands that are never submitted make RADV's memory grow, and the second reset frees the smaller pieces.
+static void n48cr_make(pthread_mutex_t *plk, id dev, n48cr_cb *c, const uint32_t goal[2]) {
+    static N48Buffer *into; static uint32_t *some; static int failed; BOOL ok = NO; const VkCommandBuffer v = (VkCommandBuffer)(uintptr_t)c->cb;
+    if (!some && !(some = calloc(1, 65536))) goto out;
+    if (!into) { NSError *e = nil; into = [[N48Buffer alloc] initWithDevice:dev length:65536 options:MTLResourceStorageModeShared error:&e]; if (!into) goto out; }
+    const VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    if (vkBeginCommandBuffer(v, &bi) == VK_SUCCESS) {
+        const VkBuffer b = [into vkBuffer];
+        if (c->has[0] < goal[0]) for (uint32_t i = n48cr_pieces(goal[0]); i; i--) n48cr_put(v, b, 0, 65536, some);   // 1024 bytes or more: from the uploads
+        if (c->has[1] < goal[1]) for (uint32_t i = n48cr_lines(goal[1]); i; i--) n48cr_put(v, b, 0, 1020, some);     // less: inside the commands
+        ok = vkEndCommandBuffer(v) == VK_SUCCESS;   // RADV tells here that a piece could not be had
+    }
+    (void)n48cr_reset(plk, v);
+out:
+    if (ok) { for (int i = 0; i < 2; i++) if (c->has[i] < goal[i]) c->has[i] = goal[i]; }
+    else if (++failed == 3) { n48cr_put = NULL; N48LOG("T1 keep: no room could be made for command buffers three times: not tried again"); }
+}
+// The submit lock is held meanwhile: nothing can be queued, so freeing memory finds nothing to wait for. Room is made for one command buffer at a moment.
+void n48cr_idle(void) {
+    if (!n48cr_on || atomic_load(&n48_on_gpu) || (!atomic_load_explicit(&n48cr_waiting, memory_order_relaxed) && !atomic_load_explicit(&n48cr_tightly, memory_order_relaxed))) return;
+    __strong N48CommandQueue *q[8]; pthread_mutex_lock(&n48cr_qmu); const int n = n48cr_nq; for (int i = 0; i < n; i++) q[i] = n48cr_q[i]; pthread_mutex_unlock(&n48cr_qmu);
+    if (pthread_mutex_trylock(&N48R.qlock)) return;   // a submission is on its way
+    const uint64_t t = n48_now();
+    for (int i = 0; i < n; i++) while (!atomic_load(&n48_on_gpu) && n48_now() - t < 1500000ull && [q[i] n48ResetHeld:0]) {}
+    if (!atomic_load(&n48_on_gpu) && t - n48cr_last >= N48CR_APART) {
+        BOOL did = NO; for (int i = 0; i < n && !did; i++) did = [q[i] n48ResetHeld:1];
+        if (!did) { atomic_store(&n48cr_tightly, 0); for (int i = 0; i < n && !did; i++) did = [q[i] n48ResetHeld:2]; if (did) atomic_store(&n48cr_tightly, 1); }
+        if (did) n48cr_last = n48_now();
+    }
+    pthread_mutex_unlock(&N48R.qlock);
+}
 @implementation N48CommandQueue
 - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err {
     // n48NewQueue opens RADV before allocating this object. Returning nil here
@@ -210,16 +248,48 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     if (r != VK_SUCCESS) { if (err) *err = n48_err(51, [NSString stringWithFormat:@"vkCreateCommandPool = %d", r]); return nil; }
     _ndev = dev; _cq = dispatch_queue_create("navi48.completion", DISPATCH_QUEUE_SERIAL);
     pthread_mutex_init(&_plk, NULL); _rcl = OS_UNFAIR_LOCK_INIT;
+    if (n48cr_on && n48b_on()) {
+        pthread_mutex_lock(&n48cr_qmu); int k = 0; while (k < n48cr_nq && n48cr_q[k]) k++;
+        if (k < 8 && (_cr = (n48cr *)calloc(1, sizeof *_cr))) { n48cr_q[k] = self; if (k == n48cr_nq) n48cr_nq++; }
+        pthread_mutex_unlock(&n48cr_qmu);
+    }
     N48LOG("N48CommandQueue %p: pool %p", (__bridge void *)self, (void *)_pool);
     return self;
 }
-- (void)dealloc { if (N48R.ok && _pool) vkDestroyCommandPool(N48R.dev, _pool, NULL); }   // destroying the pool frees the kept command buffers too
+- (void)dealloc { if (_cr) { atomic_fetch_sub(&n48cr_waiting, _cr->nh); free(_cr); } if (N48R.ok && _pool) vkDestroyCommandPool(N48R.dev, _pool, NULL); }   // destroying the pool frees the kept command buffers too
 N48_DNR(N48CommandQueue)
 - (VkCommandPool)pool { return _pool; }
 - (pthread_mutex_t *)n48PoolLock { return &_plk; }
 - (dispatch_queue_t)n48CQ { return _cq; }
 - (VkCommandBuffer)n48TakeCB { VkCommandBuffer c = VK_NULL_HANDLE; os_unfair_lock_lock(&_rcl); if (_nrc) c = _rc[--_nrc]; os_unfair_lock_unlock(&_rcl); return c; }
 - (BOOL)n48GiveCB:(VkCommandBuffer)c { BOOL ok = NO; os_unfair_lock_lock(&_rcl); if (_nrc < 256) { _rc[_nrc++] = c; ok = YES; } os_unfair_lock_unlock(&_rcl); return ok; }
+- (BOOL)n48Room { return _cr != NULL; }
+- (BOOL)n48TakeRoom:(n48cr_cb *)c { os_unfair_lock_lock(&_rcl); const int ok = n48cr_take(_cr, c); os_unfair_lock_unlock(&_rcl); if (!ok) atomic_store_explicit(&n48cr_tightly, 1, memory_order_relaxed); return ok != 0; }
+- (BOOL)n48Used:(const n48cr_cb *)c work:(const uint32_t *)work {
+    os_unfair_lock_lock(&_rcl); const uint32_t was[2] = { _cr->most[0], _cr->most[1] }; const int late = n48cr_used(_cr, c, work); const BOOL larger = _cr->most[0] > was[0] || _cr->most[1] > was[1]; os_unfair_lock_unlock(&_rcl);
+    if (larger) atomic_store_explicit(&n48cr_tightly, 1, memory_order_relaxed);
+    return late != 0;
+}
+- (void)n48Missed:(const n48cr_cb *)c work:(const uint32_t *)work took:(uint64_t)ns {
+    static _Atomic unsigned times; os_unfair_lock_lock(&_rcl); n48cr_missed(_cr, work); const uint32_t more = _cr->more; const int over = _cr->over; os_unfair_lock_unlock(&_rcl); const unsigned k = atomic_fetch_add(&times, 1) + 1;
+    if (k <= 100) N48LOG("T1 keep: missed %u: a reset took %.1f ms with work queued | counted %u bytes %u words, room for %u bytes %u words | from now on %u sixteenths are added%s", k, (double)ns / 1e6, work[0], work[1], c->has[0], c->has[1], more, over ? ", and the largest are always held" : "");
+}
+- (BOOL)n48GiveRoom:(n48cr_cb)c later:(BOOL)later {
+    if (later) {
+        os_unfair_lock_lock(&_rcl); const int ok = n48cr_hold(_cr, c); os_unfair_lock_unlock(&_rcl);
+        if (ok) { if (!atomic_fetch_add(&n48cr_waiting, 1)) atomic_store(&n48cr_since, n48_now()); return YES; }
+        (void)n48cr_reset(&_plk, (VkCommandBuffer)(uintptr_t)c.cb);
+    }
+    os_unfair_lock_lock(&_rcl); const int ok = n48cr_give(_cr, c); os_unfair_lock_unlock(&_rcl); return ok != 0;
+}
+- (BOOL)n48ResetHeld:(int)what {
+    n48cr_cb c; uint32_t goal[2]; if (!_cr) return NO;
+    os_unfair_lock_lock(&_rcl); const int ok = what < 2 ? n48cr_oldest(_cr, &c, !what && n48cr_put) : n48cr_put && n48cr_tight(_cr, &c); if (ok) n48cr_goal(_cr, goal); os_unfair_lock_unlock(&_rcl); if (!ok) return NO;
+    VkCommandBuffer v = (VkCommandBuffer)(uintptr_t)c.cb; if (what < 2) { atomic_fetch_sub(&n48cr_waiting, 1); (void)n48cr_reset(&_plk, v); }
+    if (n48cr_put) { if (what) n48cr_make(&_plk, _ndev, &c, goal); } else for (int i = 0; i < 2; i++) if (c.has[i] < goal[i]) c.has[i] = goal[i];   // No room can be made: what it has grown to stays, which is about as much
+    if (![self n48GiveRoom:c later:NO]) { pthread_mutex_lock(&_plk); vkFreeCommandBuffers(N48R.dev, _pool, 1, &v); pthread_mutex_unlock(&_plk); }
+    return YES;
+}
 - (id)device { return _ndev; }
 // ---- gap census: MTLCommandQueueSPI, sent by SkyLight right after -newCommandQueue (census rdt1). Priorities are recorded; there is one hardware queue. ----
 // Return values as measured on an Apple-silicon Mac (mtlprobe apigaps): setGPUPriority: YES, the background setters NO.
@@ -325,6 +395,7 @@ N48_DNR(N48CommandQueue)
                 r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
                 if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
             }
+            n48_gpu_done(r);
             n48gl_upload_done(prefix, r);
             n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
             n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory
@@ -349,6 +420,7 @@ N48_DNR(N48CommandQueue)
             [keep n48AfterComplete:r];
             N48LOGR("commandBufferDidComplete sent");
             if (!werr) n48_mark_clean();
+            n48cr_idle();
         });
     }
 }

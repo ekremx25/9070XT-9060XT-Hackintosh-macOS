@@ -169,10 +169,10 @@ BOOL n48_tess_graphics(id p,VkGraphicsPipelineCreateInfo *g,VkPipelineShaderStag
     N48Buffer *upload=nil;NSUInteger offset=0;if(![_cb n48Bytes:params length:sizeof params buffer:&upload offset:&offset])return;
     // Generated stages see whole buffers; the upload ring offset remains aligned.
     for(NSNumber *slot in p->package[@"attribute_buffers"])_sv.buf[slot.unsignedIntValue].off=0;
-    _sv.buf[27]=(N48BufSlot){b->factor,0};_sv.buf[28]=(N48BufSlot){patches,0};_sv.buf[29]=(N48BufSlot){indices,0};_sv.buf[30]=(N48BufSlot){upload,offset};
+    _sv.buf[27]=(N48BufSlot){b->factor,0};_sv.buf[28]=(N48BufSlot){patches,0};_sv.buf[29]=(N48BufSlot){indices,0};_sv.buf[30]=(N48BufSlot){upload,offset}; N48_SLOTS_WRITTEN;
     [_cb n48Retain:patches];[_cb n48Retain:indices];[_cb n48Retain:b->factor];_dvc=vertices;
     if([self n48PrepareDraw:VK_PRIMITIVE_TOPOLOGY_PATCH_LIST])vkCmdDraw([_cb vk],vertices,(uint32_t)instances,0,(uint32_t)base);
-    _sv=saved;
+    _sv=saved; N48_SLOTS_WRITTEN;
 }
 - (void)drawPatches:(NSUInteger)n patchStart:(NSUInteger)s patchCount:(NSUInteger)c patchIndexBuffer:(id)p patchIndexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)i baseInstance:(NSUInteger)b {
     N48T_LEGACY(void (*)(struct objc_super *,SEL,NSUInteger,NSUInteger,NSUInteger,id,NSUInteger,NSUInteger,NSUInteger),n,s,c,p,o,i,b);

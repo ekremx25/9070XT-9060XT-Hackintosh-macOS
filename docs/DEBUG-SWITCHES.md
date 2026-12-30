@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-231 names.
+242 names.
 
 | Name | Read by |
 |---|---|
@@ -36,6 +36,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-imp-adobe-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-imp-oneclass` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-impcache` | **metal/navi48metal**: `metal/navi48metal/n48_impcache.h` |
+| `/private/tmp/n48m-lateframes` | **metal/navi48metal**: `metal/navi48metal/n48_lateframes.h` |
 | `/private/tmp/n48m-lateschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-lazy307` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-metal3` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/n48_m3.h`, `metal/navi48metal/n48_m3apps.h` (+1) |
@@ -49,6 +50,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-noasyncimport` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
 | `/private/tmp/n48m-nob199` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nobacklogcap` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-nobacklogx` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nobarrierdev` | **translator/metal2vulkan**: `translator/metal2vulkan/src/native/emitter/ops/air_calls.rs` |
 | `/private/tmp/n48m-nobary254` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nobatch` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
@@ -64,11 +66,13 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nocoherent` | **translator/metal2vulkan**: `translator/metal2vulkan/n48xlate/src/lib.rs` |
 | `/private/tmp/n48m-noconv10` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
 | `/private/tmp/n48m-nocoop270` | **translator/metal2vulkan**: `translator/metal2vulkan/src/mpp267.rs` |
+| `/private/tmp/n48m-nodirect` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nodisp272` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nodropsup238` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
 | `/private/tmp/n48m-nodylib255` | **metal/navi48metal**: `metal/navi48metal/n48_rt76_dynamic.inc` |
 | `/private/tmp/n48m-nodyncache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-noearlyfree` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-noeven` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofbcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofencepool` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nofinalrule235` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
@@ -108,8 +112,11 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-noint4271` | **metal/navi48metal**: `metal/navi48metal/n48_m4tensor104.inc` |
 | `/private/tmp/n48m-noinvariant` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-noioalias` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_ioalias.h` (+1) |
+| `/private/tmp/n48m-nokeepctr` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nokeepmem` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nolate` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/test-gate.c` |
 | `/private/tmp/n48m-nolate244` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nolatereset` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nolayered` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nolayerwrite` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nolin213` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
@@ -149,6 +156,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nort3d` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m` |
 | `/private/tmp/n48m-nosam` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nosam-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nosamedraw` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-noscale` | **metal/navi48metal**: `metal/navi48metal/n48_m6x.h` |
 | `/private/tmp/n48m-noscaled233` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-nosdr10277` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
@@ -159,8 +167,11 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-noshadow306` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nosigovertake` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
 | `/private/tmp/n48m-nosigwait270` | **metal/navi48metal**: `metal/navi48metal/n48_m4command.inc` |
+| `/private/tmp/n48m-nosizes` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-noslots` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nosmall252` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-nosp257` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nostampfast` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nosubmitwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nosysprofquirk` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
 | `/private/tmp/n48m-notensor266` | **metal/navi48metal** **translator/metal2vulkan**: `metal/navi48metal/n48_m4tensor104.inc`, `translator/metal2vulkan/src/tensor266.rs` |

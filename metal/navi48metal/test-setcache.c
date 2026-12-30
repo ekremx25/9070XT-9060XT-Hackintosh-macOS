@@ -15,8 +15,11 @@ int main(int argc, char **argv) {
     n48sc_begin(&k, 5); for (uint32_t i = 0; i < N48SC_KEYW; i++) n48sc_push(&k, i); n48sc_end(&k); CHECK(k.over && k.n == N48SC_KEYW); CHECK(!n48sc_keep(&c, &k, c.id, 9));
     CHECK(n48sc_app("X-Plane")); CHECK(!n48sc_app(NULL) && !n48sc_app("") && !n48sc_app("X-Plan") && !n48sc_app("X-Plane 12") && !n48sc_app("WindowServer"));
     // the moving rule
-    CHECK(n48sc_moves(0, 65536, 4, UINT32_MAX)); CHECK(!n48sc_moves(4, 65536, 4, UINT32_MAX)); CHECK(n48sc_moves(256, 65792, 4, UINT32_MAX)); CHECK(!n48sc_moves(2, 1 << 20, 4, UINT32_MAX));
-    CHECK(!n48sc_moves(1 << 20, 1 << 10, 4, UINT32_MAX)); CHECK(!n48sc_moves(0, 1ull << 33, 4, UINT32_MAX)); CHECK(!n48sc_moves(1ull << 32, 1ull << 34, 4, UINT64_MAX)); CHECK(n48sc_moves(3, 1 << 20, 0, UINT32_MAX));
+    const uint64_t T = N48SC_TAIL;
+    CHECK(n48sc_moves(0, 65536, 4, UINT32_MAX, T)); CHECK(!n48sc_moves(4, 65536, 4, UINT32_MAX, T)); CHECK(n48sc_moves(256, 65792, 4, UINT32_MAX, T)); CHECK(!n48sc_moves(2, 1 << 20, 4, UINT32_MAX, T));
+    CHECK(!n48sc_moves(1 << 20, 1 << 10, 4, UINT32_MAX, T)); CHECK(!n48sc_moves(0, 1ull << 33, 4, UINT32_MAX, T)); CHECK(!n48sc_moves(1ull << 32, 1ull << 34, 4, UINT64_MAX, T)); CHECK(n48sc_moves(3, 1 << 20, 0, UINT32_MAX, T));
+    CHECK(n48sc_moves(1 << 20, (1 << 20) + 256, 4, UINT32_MAX, 256)); CHECK(!n48sc_moves((1 << 20) + 4, (1 << 20) + 256, 4, UINT32_MAX, 256)); CHECK(!n48sc_moves(2, 1 << 20, 4, UINT32_MAX, 256));
+    CHECK(n48sc_tail(0) == T && n48sc_tail(1) == 256 && n48sc_tail(240) == 256 && n48sc_tail(256) == 256 && n48sc_tail(1056) == 1280 && n48sc_tail(65536) == T && n48sc_tail(65537) == T && n48sc_tail(UINT32_MAX) == T);
     static model m[200000]; uint64_t set = 0x1000, gen = c.id, hits = 0, olds = 0, refused = 0, wrong = 0, pools = 0, lost = 0; uint32_t base = 0;
     for (uint32_t step = 0; step < 3000000; step++) {
         if (step % 60 == 0) base = (base + 1) % 150000;   // the scene moves on

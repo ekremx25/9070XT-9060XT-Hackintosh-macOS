@@ -216,6 +216,9 @@ N48_SHARED BOOL n48_adobe_media_app(void);
 N48_SHARED VkResult n48_pool_vkalloc(uint32_t mt, uint64_t size, BOOL map, VkDeviceMemory *mem, uint8_t **mp);
 N48_SHARED VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map, BOOL zero, VkBuffer b, VkImage i, N48Mem *m);
 N48_SHARED void n48_mem_free(N48Mem *m);
+N48_SHARED extern _Atomic int n48_on_gpu;   // submissions the GPU has not finished
+N48_SHARED void n48_gpu_done(VkResult r);   // after the fence wait of every n48_submit_locked that succeeded
+N48_SHARED void n48km_stock(void);         // the application begins to sample counters: the reserve of query pools is made, on a thread of its own
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
 N48_SHARED void n48_fence_timeout(uint64_t s);
@@ -230,12 +233,18 @@ N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 // n48_setcache.h: descriptor sets kept across command buffers. X-Plane only (n48sc_app); /private/tmp/n48m-nosetcache at device creation switches it off.
 struct N48KS_s {
     BOOL on;             // Fixed at device creation: the pipelines are made with moving buffer slots
+    BOOL more, sizes;    // Fixed too: slots of the second list move as well (off: /private/tmp/n48m-noslots), and up to the end of their buffers (n48s_reach; off: /private/tmp/n48m-nosizes)
     _Atomic int dead;    // A command buffer timed out, so no pool of the cache may be handed out again: the cache stays off
     pthread_mutex_t mu; n48sc c;
     _Atomic uint64_t found, built, other, turns, poolsMade, poolsHeld;
 };
 N48_SHARED extern struct N48KS_s N48KS;
 N48_SHARED void n48ks_latch(void);
+// Shorter ways through a draw, for the applications of n48_setcache.h. Each is switched off by a file that is looked for once, at device creation.
+enum { N48FX_SAME = 1u,     // steps whose slots are unchanged are left out (n48_samedraw.h). Off: /private/tmp/n48m-nosamedraw
+       N48FX_DIRECT = 2u,   // buffers, textures and samplers are read without a message and a reference for each. Off: /private/tmp/n48m-nodirect
+       N48FX_STAMP = 4u };  // a time stamp makes no objects (n48_counter_impl.inc). Off: /private/tmp/n48m-nostampfast
+N48_SHARED extern unsigned n48fx_on;
 N48_SHARED VkDescriptorPool n48_set_pool(VkResult *r);   // A pool of the one shape every command buffer and the cache use (they share the free list)
 N48_SHARED VkDescriptorSet n48ks_find(const n48sc_key *k);
 N48_SHARED VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen);
@@ -421,6 +430,7 @@ N48_SHARED uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs);
 // committing thread waits for completions (at most 50 ms in all). The GPU stays busy (the queue is never empty while the application is
 // ahead), so a GPU-bound application loses nothing, and WindowServer's work is at most that far behind. Off: /private/tmp/n48m-nobacklogcap.
 #define N48BK_CAP_NS 8000000ull
+#define N48BK_XCAP_NS 30000000ull
 // ---- defined in Navi48CoreImport.m
 N48_SHARED BOOL n48bk_on(void);
 N48_SHARED void n48bk_push(void);
@@ -428,6 +438,18 @@ N48_SHARED void n48bk_pop(void);
 N48_SHARED extern __thread int n48bk_tl_completion;
 N48_SHARED void n48bk_tl_clear(int *x);
 N48_SHARED void n48bk_wait(void);
+// X-Plane loads Apple's OpenGL layer for its plug-ins, so -commit left it without a limit, and it got 100 - 200 ms ahead of the GPU over water: then it
+// waited that long for a free drawable, or behind a call that waits for all queued work. It commits 6 - 7 times a frame. 30 ms is about two frames.
+N48_SHARED extern uint64_t n48bk_xcap;   // set at device creation; 0: not on the list of n48_lateframes.h, or switched off
+// n48_even.h: the end of a frame, and the one wait of a frame there
+N48_SHARED extern NSString *n48ev_label;          // of the render encoder that ends a frame; nil: not on the list of n48_lateframes.h, or switched off
+N48_SHARED uint64_t n48bk_frame(uint32_t area);   // a frame is being handed over, in a window of so many pixels -> its number, 0: not the largest window
+N48_SHARED void n48bk_frame_done(uint64_t frame);
+N48_SHARED void n48bk_even(uint64_t frame);
+// n48_cbroom.h
+N48_SHARED extern BOOL n48cr_on; N48_SHARED extern _Atomic int n48cr_waiting; N48_SHARED extern _Atomic uint64_t n48cr_since;   // waiting: held ones of all queues, since: the oldest
+N48_SHARED extern PFN_vkCmdUpdateBuffer n48cr_put;
+N48_SHARED void n48cr_idle(void);   // at the end of a completion: resets held ones while the GPU has nothing of this process
 struct N48WW_s { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; };
 N48_SHARED extern struct N48WW_s N48WW;
 N48_SHARED void n48ww_wait(IOSurfaceRef s);

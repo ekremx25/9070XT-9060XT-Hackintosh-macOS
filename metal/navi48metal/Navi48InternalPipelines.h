@@ -85,6 +85,7 @@ typedef struct {
     uint32_t binding; VkDescriptorType type; uint32_t count;
     uint32_t dynamicRange;  // GL storage buffer, byte range at descriptor base zero
     BOOL moving;   // n48_setcache.h: a dynamic descriptor that may hold the whole buffer, its offset given at the bind
+    uint32_t tail;   // of a moving slot: the bytes that must follow its offset (n48sc_tail)
     VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
 } N48PB;   // ms: the shader declares texture2d_ms here
@@ -141,6 +142,7 @@ typedef struct {
     const N48PB *pb[2]; uint32_t n[2]; const uint32_t *need; uint32_t nneed;
     VkFormat dsVk; unsigned samples; VkPipelineLayout layout; VkDescriptorSetLayout dsl[2];
     uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
+    BOOL hasStencil; n48sd_use use[2];   // n48_samedraw.h: the slots each stage reads
 } N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
     N48PsoInfo _info;
@@ -155,7 +157,7 @@ typedef struct {
     // Metal 52 END rpso_ivar
     BOOL _b284;   // The vertex layout was borrowed (Metal 282/283)
     BOOL _noRaster;   // d.isRasterizationEnabled == NO (e.g. WebKit WebGPU vsUintIndexClamp): vertex-only rasterizerDiscardEnable pipeline
-    VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed;
+    VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed; _Atomic uint32_t _drawBytes;
     VkPipelineColorBlendAttachmentState _cba[8]; uint32_t _na; char _vep[128], _fep[128];
     NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _fallback;
     char _vnm[64], _fnm[64];   // native #12 P1: vertex / fragment function names (CoreDisplay's final pass = fragment "GPUPass")
@@ -185,6 +187,7 @@ typedef struct {
 - (BOOL)n48IndirectReady;
 - (BOOL)n48Heap;
 // Metal 52 END rpso_api
+- (uint32_t)n48DrawBytes;
 - (const uint32_t *)needBindings; - (uint32_t)nNeed; - (BOOL)n48Borrowed284;
 - (BOOL)fetch; - (uint32_t)fetchMax;
 - (const char *)n48VName; - (const char *)n48FName;

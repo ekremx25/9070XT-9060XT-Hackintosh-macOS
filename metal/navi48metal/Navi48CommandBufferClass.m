@@ -28,8 +28,9 @@ static BOOL n48pd_late(void) {
 - (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
 - (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+- (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
 - (void)n48PdFire {
-    { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Off the GPU
+    { BOOL was; uint64_t fr; @synchronized (self) { was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
     { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
     [self n48PwClear];   // The GPU is finished with (or never got) this buffer's writes
     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
@@ -42,8 +43,8 @@ static BOOL n48pd_late(void) {
         } @catch (NSException *ex) { N48LOG("Metal 152: presenting a drawable raised %s", ex.name.UTF8String); }
     }
 }
-- (void)n48M77BeginEncoder { if (_m77Encoders<UINT64_MAX) _m77Encoders++; }
-- (void)n48M77DidDispatch { _m77Dispatched=YES; }
+- (void)n48M77BeginEncoder { if (_m77Encoders<UINT64_MAX) _m77Encoders++; if (n48cr_on) [self n48Work:N48CR_PASSBYTES words:N48CR_PASS]; }
+- (void)n48M77DidDispatch { _m77Dispatched=YES; if (n48cr_on) [self n48Work:1024 words:N48CR_PIPE]; }
 - (BOOL)n48M77CPUIndirect { return n48m77_cpu_indirect(_m77Encoders,_m77Dispatched,0); }
 - (BOOL)n48HeadBarrierDone { return _headBarrier; }
 - (void)n48MarkHeadBarrier { _headBarrier = YES; }
@@ -229,8 +230,11 @@ BOOL n48_is_gl_client(void) {
         }
         if (fast) atomic_fetch_add_explicit(&N48DO.busyBuffers, fast, memory_order_relaxed);
     }
+    uint64_t frame = 0;
+    if (_evEnd) { frame = n48bk_frame(_evEnd); _evEnd = 0; @synchronized (self) { _evFrame = frame; } }   // before the base implementation: the GPU may have finished it when that returns
     [super commit];
-    if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
+    if (frame) n48bk_even(frame);
+    if (n48bk_on() && (!n48_is_gl_client() || n48bk_xcap)) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
 }
 // -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
 // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
@@ -379,10 +383,11 @@ static BOOL n48_gl_present_caller(void) {
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
     pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;   // The pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
     VkResult vr = VK_SUCCESS;
-    if (!(n48b_on() && (_vk = [_nq n48TakeCB]))) {   // A kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
+    if (!(n48b_on() && ([_nq n48Room] ? [_nq n48TakeRoom:&_room] && (_vk = (VkCommandBuffer)(uintptr_t)_room.cb) != VK_NULL_HANDLE : (_vk = [_nq n48TakeCB]) != VK_NULL_HANDLE))) {   // A kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
         pthread_mutex_lock(plk_);
         vr = vkAllocateCommandBuffers(N48R.dev, &ai, &_vk);
         pthread_mutex_unlock(plk_);
+        _room = n48cr_new((uint64_t)(uintptr_t)_vk);
     }
     if (vr != VK_SUCCESS) { N48LOG("vkAllocateCommandBuffers = %d", vr); return nil; }
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
@@ -418,6 +423,7 @@ static BOOL n48_gl_present_caller(void) {
     [self n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // native retention precedes releasing any command-buffer source/reference
     if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Never completed (or never submitted): record nothing, release the retained surfaces
     if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // A committed buffer that never reached its end
+    if (_evFrame) { n48bk_frame_done(_evFrame); _evFrame = 0; }
     if (_bkIn) { _bkIn = NO; n48bk_pop(); }
     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
@@ -439,7 +445,7 @@ static BOOL n48_gl_present_caller(void) {
         }
         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
         if (_fence && !_fbox && !liveFence) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
-        if (_vk && _nq && !liveFence && !(n48b_on() && !_timedOut && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
+        if (_vk && _nq && !liveFence && !(n48b_on() && !_timedOut && (_gpuDone || !_fence) && [self n48GiveVk:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
     }
     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
     [m4PoolLock unlock];
@@ -590,6 +596,15 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return;
     [_refs addObject:o];
     if (!_heapNoted && n48_heap_note_reference(self, o) && N48DO.plainDraw) _heapNoted = YES;   // The mark is set once and stays
+}
+void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o) {
+    if (!o) return;
+    if (!cb->_pser) [cb n48Ser243];
+    const uintptr_t k = (uintptr_t)(__bridge void *)o;
+    if (cb->_rcap) for (uint32_t h = (uint32_t)((k >> 4) * 2654435761u) & (cb->_rcap - 1); cb->_rset[h]; h = (h + 1) & (cb->_rcap - 1)) if (cb->_rset[h] == k) return;   // in _refs already
+    if (n48_rdedupe_on() && ![cb n48RSetAdd:k]) return;
+    [cb->_refs addObject:o];
+    if (!cb->_heapNoted && n48_heap_note_reference(cb, o) && N48DO.plainDraw) cb->_heapNoted = YES;
 }
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
@@ -918,7 +933,7 @@ static BOOL n48_earlyfree_on(void) {
     // (the harness stopped at ~4200 held buffers after the pools were fixed). Same rule as -dealloc: the queue keeps <= 256, the rest is freed.
     if (N48R.ok && _vk && _nq && _gpuDone) {
         VkCommandBuffer c = _vk; _vk = VK_NULL_HANDLE;
-        if (!(n48b_on() && [_nq n48GiveCB:c])) {
+        if (!(n48b_on() && [self n48GiveVk:c])) {
             pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;
             pthread_mutex_lock(plk_); vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_);
         }
@@ -995,10 +1010,14 @@ void n48_tq_drain(void) {
         if (k == 1 || k % 20000 == 0) N48LOG("Metal 207: descriptor pools of %llu completed command buffer(s) given back at completion", (unsigned long long)k);
     }
     if (_vk && _nq && _fence && n48b_on() && n48_bgreset_on()) {
-        pthread_mutex_t *plk_ = [_nq n48PoolLock];
-        pthread_mutex_lock(plk_); (void)vkResetCommandBuffer(_vk, 0); pthread_mutex_unlock(plk_);
+        const uint32_t work[2] = { atomic_load(&_work[0]) + 2u * N48CR_PASSBYTES, atomic_load(&_work[1]) + 2u * N48CR_PASS };   // and what is not counted: beginning, ending, queries, copies between buffers
+        const BOOL room = [_nq n48Room], grew = room && [_nq n48Used:&_room work:work];
+        _late = grew && atomic_load(&n48cr_waiting) < N48CR_HELD;   // -n48GiveVk: holds it
+        if (!_late) { const uint64_t d = n48cr_reset([_nq n48PoolLock], _vk); if (room && !grew && d > 5000000ull) [_nq n48Missed:&_room work:work took:d]; }
     }
 }
+- (void)n48Work:(uint64_t)bytes words:(uint64_t)words { atomic_fetch_add_explicit(&_work[0], (uint32_t)bytes, memory_order_relaxed); atomic_fetch_add_explicit(&_work[1], (uint32_t)words, memory_order_relaxed); }
+- (BOOL)n48GiveVk:(VkCommandBuffer)c { if (![_nq n48Room]) return [_nq n48GiveCB:c]; const BOOL later = _late; _late = NO; return [_nq n48GiveRoom:_room later:later]; }
 // Copies bytes into the command buffer's upload ring (Shared memory, 256-byte aligned: covers every storage/uniform offset alignment).
 - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo {
     N48BufSlot slot;
@@ -1163,7 +1182,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 }
                 [self n48Retain:b];
                 VkDeviceSize range = VK_WHOLE_SIZE;
-                if (mv && p->moving && n48sc_moves(off, [b length], align, N48R.lim.maxStorageBufferRange)) off = 0;   // n48_setcache.h: the bind gives the offset
+                if (mv && p->moving && n48sc_moves(off, [b length], align, N48R.lim.maxStorageBufferRange, p->tail)) off = 0;   // n48_setcache.h: the bind gives the offset
                 if (p->dynamicRange) {
                     // A nonzero dynamic offset requires an explicit range entirely inside the buffer.
                     NSUInteger len = [b length];
