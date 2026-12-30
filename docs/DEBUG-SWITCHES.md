@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-231 names.
+234 names.
 
 | Name | Read by |
 |---|---|
@@ -115,6 +115,9 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nolin213` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nolinalias215` | **metal/navi48metal**: `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/tmp/n48m-nolinopt` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-nololmem` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/n48_lol.h`, `metal/navi48metal/test-lol.c` |
+| `/private/tmp/n48m-nololorder` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/n48_lol.h`, `metal/navi48metal/test-lol.c` |
+| `/private/tmp/n48m-nololpipes` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/n48_lol.h`, `metal/navi48metal/test-lol.c` |
 | `/private/tmp/n48m-nomac1` | **metal/navi48metal**: `metal/navi48metal/n48_mac1.h` |
 | `/private/tmp/n48m-nometal3` | **metal/navi48metal**: `metal/navi48metal/n48_m3default.h` |
 | `/private/tmp/n48m-nometal4` | **metal/navi48metal**: `metal/navi48metal/n48_m4default.h` |
