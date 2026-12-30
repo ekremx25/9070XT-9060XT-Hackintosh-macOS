@@ -325,6 +325,14 @@ BOOL n48tg195_off(void) {
 }
 - (void)memoryBarrierWithScope:(NSUInteger)s { (void)s; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
 - (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; (void)n; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
+// Metal 324: the forms with an attribute stride (macOS 14). Apple's _MTLCommandEncoder answers them with "unrecognized selector", like issue #52's
+// call. The stride only counts for a pipeline whose layout asks for a dynamic stride, and such a pipeline is refused when it is made; for every
+// other pipeline the call is the ordinary one with MTLAttributeStrideStatic.
+- (void)setBuffer:(id)b offset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: compute attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setBuffer:b offset:o atIndex:i]; }
+- (void)setBufferOffset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: compute attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setBufferOffset:o atIndex:i]; }
+- (void)setBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o attributeStrides:(const NSUInteger *)st withRange:(NSRange)r { (void)st; [self setBuffers:b offsets:o withRange:r]; }
+- (void)setBytes:(const void *)p length:(NSUInteger)n attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: compute attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setBytes:p length:n atIndex:i]; }
+- (void)barrierAfterQueueStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)a; (void)b; if (!_ended) [self memoryBarrierWithScope:0]; }   // Metal 324, as on the render encoder
 - (void)updateFence:(id)f { (void)f; N48_ONCE("compute updateFence: ordered by submission order; ignored"); }
 - (void)waitForFence:(id)f { (void)f; N48_ONCE("compute waitForFence: ordered by submission order; ignored"); }
 N48_ENCODER_NOOPS
@@ -1322,8 +1330,10 @@ void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_regi
     [_cb n48Retain:b]; [_cb n48TwinFlush:b]; [b n48TwinToHost:[_cb vk]];
 }
 - (void)synchronizeTexture:(id)t slice:(NSUInteger)s level:(NSUInteger)l { (void)s; (void)l; [self synchronizeResource:t]; }
+- (void)barrierAfterQueueStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)a; (void)b; if (!_ended) n48_full_barrier([_cb vk]); }   // Metal 324, as on the render encoder
 - (void)pushDebugGroup:(NSString *)s { (void)s; }
 - (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)s { (void)s; }
 - (void)endEncoding {
     if (_ended) return;
     _ended = YES;

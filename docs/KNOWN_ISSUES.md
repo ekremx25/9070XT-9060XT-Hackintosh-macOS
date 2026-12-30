@@ -6,6 +6,8 @@
 
 - **Unity 6 games ended at launch (#52, reported by ZaydelJmz; changed in Metal 323, not run in a game yet).** The driver did not answer
   `optimizeContentsForGPUAccess:`, a call that only asks for another memory layout. Seen with Plants vs. Zombies Replanted and Taiko no Tatsujin Pop Tap Beat.
+  Metal 324 also answers the calls that set a buffer with an attribute stride and `barrierAfterQueueStages:beforeStages:`, which ended a program the
+  same way. Pipelines that need a dynamic vertex stride are still refused.
 
 ## 1.0.1
 

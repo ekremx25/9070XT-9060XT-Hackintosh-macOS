@@ -446,6 +446,8 @@ N48_DNR(N48RenderEncoder)
 - (void)memoryBarrierWithScope:(NSUInteger)sc afterStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)sc; (void)a; (void)b; [self n48Barrier:"memoryBarrierWithScope:"]; }
 - (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n afterStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)r; (void)n; (void)a; (void)b; [self n48Barrier:"memoryBarrierWithResources:"]; }
 - (void)textureBarrier { [self n48Barrier:"textureBarrier"]; }
+// Metal 324 (macOS 26): earlier work of the queue before this encoder's later work. A full barrier orders all commands submitted before it.
+- (void)barrierAfterQueueStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)a; (void)b; [self n48Barrier:"barrierAfterQueueStages:"]; }
 - (void)updateFence:(id)f afterStages:(NSUInteger)st { (void)f; (void)st; N48_ONCE("render updateFence: ordered by submission order; ignored"); }
 - (void)waitForFence:(id)f beforeStages:(NSUInteger)st { (void)f; (void)st; N48_ONCE("render waitForFence: ordered by submission order; ignored"); }
 - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i { if (i < _na) _sact[i] = a; else N48_ONCE("setColorStoreAction: index past the colour attachments; ignored"); }   // bundle 10: only a resolve changes anything (colour attachments are always stored)
@@ -519,6 +521,13 @@ N48_ENCODER_NOOPS
 - (void)setFragmentBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self n48SetBuffer:b[k] offset:o[k] index:r.location + k frag:YES]; }
 - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i { [self n48SetBytes:p length:n index:i frag:NO]; }
 - (void)setFragmentBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i { [self n48SetBytes:p length:n index:i frag:YES]; }
+// Metal 324: the forms with an attribute stride (macOS 14). Apple's _MTLCommandEncoder answers them with "unrecognized selector", like issue #52's
+// call. The stride only counts for a pipeline whose layout asks for a dynamic stride, and such a pipeline is refused when it is made; for every
+// other pipeline the call is the ordinary one with MTLAttributeStrideStatic.
+- (void)setVertexBuffer:(id)b offset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: render attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setVertexBuffer:b offset:o atIndex:i]; }
+- (void)setVertexBufferOffset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: render attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setVertexBufferOffset:o atIndex:i]; }
+- (void)setVertexBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o attributeStrides:(const NSUInteger *)st withRange:(NSRange)r { (void)st; [self setVertexBuffers:b offsets:o withRange:r]; }
+- (void)setVertexBytes:(const void *)p length:(NSUInteger)n attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if (st != NSUIntegerMax) N48_ONCE("Metal 324: render attributeStride %lu: no pipeline here has a dynamic stride; the pipeline's own is used", (unsigned long)st); [self setVertexBytes:p length:n atIndex:i]; }
 - (void)setVertexTexture:(id)t atIndex:(NSUInteger)i { [self n48SetTexture:t index:i frag:NO]; }
 - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i { [self n48SetTexture:t index:i frag:YES]; }
 - (void)setVertexTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self n48SetTexture:t[k] index:r.location + k frag:NO]; }

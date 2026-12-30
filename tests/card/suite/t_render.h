@@ -429,6 +429,63 @@ static void t_base_vertex_instance(const char *T) {
 }
 // Metal links a vertex output to a fragment input by its NAME ([[user(x)]]), not by its position in the struct: a fragment function may read
 // a subset of the outputs, in any order (engines that convert HLSL do this all the time: every pixel shader lists only the TEXCOORDs it uses).
+static void t_attribute_stride_static(const char *T) {
+    // Buffers set through the forms with an attribute stride (macOS 14), with MTLAttributeStrideStatic: vertex and compute, all four forms, and a
+    // queue barrier (macOS 26) in each kind of encoder. A quarter of the target is drawn per form.
+    if (@available(macOS 14.0, *)) {} else { PASS(" (macOS 14 calls: not here)"); }
+    id<MTLLibrary> l = LIB(@"struct SV { float2 p [[attribute(0)]]; }; struct SO { float4 p [[position]]; float4 c; };\n"
+        "vertex SO vstr(SV i [[stage_in]], constant float4 &c [[buffer(1)]]) { SO o; o.p = float4(i.p, 0.0, 1.0); o.c = c; return o; }\n"
+        "fragment float4 fstr(SO i [[stage_in]]) { return i.c; }\n"
+        "kernel void kstr(device uint *o [[buffer(0)]], const device uint &a [[buffer(1)]], constant uint &b [[buffer(2)]], uint g [[thread_position_in_grid]]) { o[g] = a * 1000u + b * 10u + g; }\n", T);
+    NEED(l, "no library");
+    MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat2; vd.attributes[0].bufferIndex = 3; vd.layouts[3].stride = 16;
+    id<MTLRenderPipelineState> p = RP(l, @"vstr", @"fstr", MTLPixelFormatRGBA8Unorm, ^(MTLRenderPipelineDescriptor *d) { d.vertexDescriptor = vd; }, T);
+    id<MTLComputePipelineState> k = [D newComputePipelineStateWithFunction:[l newFunctionWithName:@"kstr"] error:NULL];
+    NEED(p && k, "no pipeline");
+    static const float v[24] = { 9, 9, 0, 0, 9, 9, 0, 0, -1, -1, 0, 0, 3, -1, 0, 0, -1, 3, 0, 0, 0, 0, 0, 0 };   // the triangle starts at byte 32
+    static const float col[4][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 }, { 1, 1, 0, 1 } };
+    id<MTLBuffer> vb = [D newBufferWithBytes:v length:sizeof v options:MTLResourceStorageModeShared], cb0 = [D newBufferWithBytes:col length:16 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> cb = [D newBufferWithLength:1024 options:MTLResourceStorageModeShared], out = [D newBufferWithLength:256 options:MTLResourceStorageModeShared];
+    NEED(vb && cb0 && cb && out, "no buffers");
+    memcpy((char *)cb.contents + 256, col[1], 16); memcpy((char *)cb.contents + 512, col[2], 16);
+    id<MTLTexture> c = RT(); const NSUInteger st = NSUIntegerMax;   // MTLAttributeStrideStatic
+    CHECK(DRAW(PASSD(c, 0, 0, 0, 0), ^(id<MTLRenderCommandEncoder> e) {
+        if (@available(macOS 14.0, *)) {
+            if (@available(macOS 26.0, *)) [e barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageVertex];
+            [e setRenderPipelineState:p];
+            [e setVertexBuffer:vb offset:32 attributeStride:st atIndex:3]; [e setVertexBuffer:cb0 offset:0 attributeStride:st atIndex:1];
+            [e setScissorRect:(MTLScissorRect){ 0, 0, 16, 64 }]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            const id<MTLBuffer> bs[1] = { cb }; const NSUInteger os[1] = { 256 }, ss[1] = { st };
+            [e setVertexBuffers:bs offsets:os attributeStrides:ss withRange:NSMakeRange(1, 1)];
+            [e setScissorRect:(MTLScissorRect){ 16, 0, 16, 64 }]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [e setVertexBufferOffset:512 attributeStride:st atIndex:1];
+            [e setScissorRect:(MTLScissorRect){ 32, 0, 16, 64 }]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [e setVertexBytes:col[3] length:16 attributeStride:st atIndex:1];
+            [e setScissorRect:(MTLScissorRect){ 48, 0, 16, 64 }]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        } }, T));
+    NSData *d = READ(c, 0, 0, 4, T);
+    CHECK(PX(d, W, 8, 30, 255, 0, 0, 255, 1, NO, T, "setVertexBuffer:offset:attributeStride:") & PX(d, W, 24, 30, 0, 255, 0, 255, 1, NO, T, "setVertexBuffers:offsets:attributeStrides:")
+        & PX(d, W, 40, 30, 0, 0, 255, 255, 1, NO, T, "setVertexBufferOffset:attributeStride:") & PX(d, W, 56, 30, 255, 255, 0, 255, 1, NO, T, "setVertexBytes:length:attributeStride:"));
+    id<MTLCommandBuffer> q = [Q commandBuffer];
+    if (@available(macOS 14.0, *)) {
+        uint32_t two[2] = { 7, 3 }, five = 5; id<MTLBuffer> in = [D newBufferWithBytes:two length:8 options:MTLResourceStorageModeShared]; NEED(in, "no buffer");
+        id<MTLComputeCommandEncoder> e = [q computeCommandEncoder]; [e setComputePipelineState:k];
+        const id<MTLBuffer> bs[1] = { out }; const NSUInteger os[1] = { 0 }, ss[1] = { st };
+        [e setBuffers:bs offsets:os attributeStrides:ss withRange:NSMakeRange(0, 1)];
+        [e setBuffer:in offset:0 attributeStride:st atIndex:1]; [e setBytes:&five length:4 attributeStride:st atIndex:2];
+        [e dispatchThreadgroups:MTLSizeMake(4, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        if (@available(macOS 26.0, *)) [e barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageDispatch];
+        [e setBufferOffset:4 attributeStride:st atIndex:1]; [e setBuffer:out offset:16 attributeStride:st atIndex:0];
+        [e dispatchThreadgroups:MTLSizeMake(4, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [e endEncoding];
+        id<MTLBlitCommandEncoder> b = [q blitCommandEncoder]; if (@available(macOS 26.0, *)) [b barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit];
+        [b insertDebugSignpost:@"copy"]; [b copyFromBuffer:out sourceOffset:0 toBuffer:out destinationOffset:128 size:32]; [b endEncoding];
+    }
+    CHECK(COMMIT(q, T));
+    const uint32_t *o = out.contents;
+    for (uint32_t i = 0; i < 8; i++) { const uint32_t want = (i < 4 ? 7050u : 3050u) + (i & 3); if (o[i] != want || o[32 + i] != want) FAIL("kernel value %u is %u, copy %u, expected %u", i, o[i], o[32 + i], want); }
+    PASS("");
+}
 static void t_varying_by_name(const char *T) {
     id<MTLTexture> c = RT();
     id<MTLLibrary> l = LIB(@"struct VN { float4 p [[position]]; float4 a [[user(va)]]; float4 b [[user(vb)]]; float4 cc [[user(vc)]]; };\n"
@@ -665,4 +722,4 @@ static void t_big_command_buffers(const char *T) {
 }
 #define RENDER_TESTS X(clear) X(solid_and_uv) X(bgra_target) X(viewport_scissor) X(depth_test) X(depth_clip_clamp) X(stencil) X(blend) X(mrt_independent_blend) X(dual_source_blend) \
     X(msaa_resolve) X(msaa_fresh) X(alpha_to_coverage) X(instancing) X(indexed_and_indirect) X(points_lines_restart) X(cull_winding_fill) X(fragment_features) X(clip_distance) X(layered_rendering) X(a8_target) X(rt3d_plane) X(layered_3d) \
-    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(depth_bias) X(position_invariance) X(position_fma_pair) X(big_command_buffers)
+    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(attribute_stride_static) X(depth_bias) X(position_invariance) X(position_fma_pair) X(big_command_buffers)
