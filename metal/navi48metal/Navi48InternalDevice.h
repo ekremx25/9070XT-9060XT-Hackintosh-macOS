@@ -233,7 +233,7 @@ N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 // n48_setcache.h: descriptor sets kept across command buffers. X-Plane only (n48sc_app); /private/tmp/n48m-nosetcache at device creation switches it off.
 struct N48KS_s {
     BOOL on;             // Fixed at device creation: the pipelines are made with moving buffer slots
-    BOOL more;           // Fixed too: slots of the second list move as well. Off: /private/tmp/n48m-noslots
+    BOOL more, sizes;    // Fixed too: slots of the second list move as well (off: /private/tmp/n48m-noslots), and up to the end of their buffers (n48s_reach; off: /private/tmp/n48m-nosizes)
     _Atomic int dead;    // A command buffer timed out, so no pool of the cache may be handed out again: the cache stays off
     pthread_mutex_t mu; n48sc c;
     _Atomic uint64_t found, built, other, turns, poolsMade, poolsHeld;

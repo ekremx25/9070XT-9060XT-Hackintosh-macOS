@@ -709,6 +709,7 @@ BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags stage,
             VkDescriptorType type = range ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : a->type;
             bnd[nb] = (VkDescriptorSetLayoutBinding){ (uint32_t)b, type, a->count, stage, NULL };
             pb[nb] = (N48PB){ .binding = (uint32_t)b, .type = type, .count = a->count, .ms = a->ms, .wr = a->wr, .dynamicRange = range == N48S_WHOLE ? 0 : range, .moving = range == N48S_WHOLE };
+            if (pb[nb].moving) pb[nb].tail = n48sc_tail(N48KS.sizes ? r->reach[b] : 0);
             nb++;
         }
     }

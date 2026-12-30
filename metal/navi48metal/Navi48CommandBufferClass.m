@@ -1182,7 +1182,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 }
                 [self n48Retain:b];
                 VkDeviceSize range = VK_WHOLE_SIZE;
-                if (mv && p->moving && n48sc_moves(off, [b length], align, N48R.lim.maxStorageBufferRange)) off = 0;   // n48_setcache.h: the bind gives the offset
+                if (mv && p->moving && n48sc_moves(off, [b length], align, N48R.lim.maxStorageBufferRange, p->tail)) off = 0;   // n48_setcache.h: the bind gives the offset
                 if (p->dynamicRange) {
                     // A nonzero dynamic offset requires an explicit range entirely inside the buffer.
                     NSUInteger len = [b length];

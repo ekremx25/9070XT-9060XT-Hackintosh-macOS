@@ -22,13 +22,14 @@ static inline void n48sd_none(n48sd_chg *c) { memset(c, 0, sizeof *c); }
 // What one stage of a pipeline reads. simple: only buffers 0..30, sampled textures 0..127 and samplers 0..15, nothing embedded.
 #define N48SD_MOVES 8u    // moving slots of a stage (n48_setcache.h)
 #define N48SD_TEX   64u   // textures of a stage
-typedef struct { uint32_t buf, moving, smp; uint64_t tex[2]; uint32_t ntex; uint8_t simple, nmov, mov[N48SD_MOVES]; } n48sd_use;
+typedef struct { uint32_t buf, moving, smp, tail[N48SD_MOVES]; uint64_t tex[2]; uint32_t ntex; uint8_t simple, nmov, mov[N48SD_MOVES]; } n48sd_use;   // tail: the bytes that must follow the offset of mov[i]
 static inline void n48sd_use_begin(n48sd_use *u) { memset(u, 0, sizeof *u); u->simple = 1; }
 static inline void n48sd_use_buf(n48sd_use *u, uint32_t first, uint32_t n, int moving) {
     if (n > 31u || first > 31u - n || (moving && (n != 1 || u->nmov >= N48SD_MOVES))) { u->simple = 0; return; }
     for (uint32_t i = first; i < first + n; i++) u->buf |= 1u << i;
     if (moving) { u->moving |= 1u << first; u->mov[u->nmov++] = (uint8_t)first; }
 }
+static inline void n48sd_use_move(n48sd_use *u, uint32_t slot, uint32_t n, uint32_t tail) { n48sd_use_buf(u, slot, n, 1); if (u->simple) u->tail[u->nmov - 1] = tail; }
 static inline void n48sd_use_tex(n48sd_use *u, uint32_t first, uint32_t n) {
     if (n > 128u || first > 128u - n || u->ntex + n > N48SD_TEX) { u->simple = 0; return; }
     for (uint32_t i = first; i < first + n; i++) u->tex[i >> 6] |= 1ull << (i & 63);

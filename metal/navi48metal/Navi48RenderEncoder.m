@@ -724,7 +724,7 @@ static void n48fx_sig(n48dc_psig *sig, const N48PB *pb, uint32_t n, const N48Sta
         const N48PB *p = &pb[i]; if (sig->over && p->binding >= N48DC_MAX_DYNAMIC) break;
         switch (p->type) {
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
-            const N48BufSlot sl = st->buf[p->binding]; const BOOL mv = sl.b && p->moving && n48sc_moves(sl.off, sl.b->_len, al, mx);
+            const N48BufSlot sl = st->buf[p->binding]; const BOOL mv = sl.b && p->moving && n48sc_moves(sl.off, sl.b->_len, al, mx, p->tail);
             n48dc_psig_push(sig, sl.b ? (uint64_t)(uintptr_t)n48fx_vkb(sl.b) : 0); n48dc_psig_push(sig, !sl.b ? 0 : mv ? N48SC_MOVES : (uint64_t)sl.off);
             if (sig->ndyn < N48DC_MAX_DYNAMIC) sig->offsets[sig->ndyn++] = mv ? (uint32_t)sl.off : 0;
             break; }
@@ -753,7 +753,7 @@ static BOOL n48fx_key(n48sc_key *k, const N48PsoInfo *pi, int s, const N48StageS
             for (uint32_t c = 0; c < p->count; c++) {
                 const N48BufSlot sl = st->buf[p->binding + c]; if (!sl.b) { n48sc_push(k, 0); n48sc_push(k, 0); continue; }
                 const uint64_t id = n48fx_bid(sl.b); if (!id || (sl.off & (al - 1))) return NO;
-                n48sc_push(k, id); n48sc_push(k, p->moving && n48sc_moves(sl.off, sl.b->_len, sa, mx) ? N48SC_MOVES : (uint64_t)sl.off);
+                n48sc_push(k, id); n48sc_push(k, p->moving && n48sc_moves(sl.off, sl.b->_len, sa, mx, p->tail) ? N48SC_MOVES : (uint64_t)sl.off);
             }
         }
     }
@@ -791,7 +791,7 @@ static BOOL n48fx_fill(VkDescriptorSet set, const N48PB *pb, uint32_t n, const N
             w[i].pBufferInfo = &bi[nb];
             for (uint32_t k = 0; k < p->count; k++) {
                 const N48BufSlot sl = st->buf[p->binding + k]; if (!sl.b || (al && sl.off % al)) return NO;
-                bi[nb++] = (VkDescriptorBufferInfo){ n48fx_vkb(sl.b), p->moving && n48sc_moves(sl.off, sl.b->_len, sa, mx) ? 0 : sl.off, VK_WHOLE_SIZE };
+                bi[nb++] = (VkDescriptorBufferInfo){ n48fx_vkb(sl.b), p->moving && n48sc_moves(sl.off, sl.b->_len, sa, mx, p->tail) ? 0 : sl.off, VK_WHOLE_SIZE };
             } }
         }
     }
@@ -817,7 +817,7 @@ static BOOL n48fx_fill(VkDescriptorSet set, const N48PB *pb, uint32_t n, const N
             for (uint32_t c = 0; c < p->count; c++) {
                 const N48BufSlot sl = st->buf[p->binding + c]; if (!sl.b) { n48sc_push(k, 0); n48sc_push(k, 0); continue; }
                 const uint64_t id = [sl.b n48KeyId]; if (!id || (sl.off & (al - 1))) return NO;   // An import still running, or an offset that needs an aligned copy
-                n48sc_push(k, id); n48sc_push(k, p->moving && n48sc_moves(sl.off, [sl.b length], N48R.lim.minStorageBufferOffsetAlignment, N48R.lim.maxStorageBufferRange) ? N48SC_MOVES : (uint64_t)sl.off);
+                n48sc_push(k, id); n48sc_push(k, p->moving && n48sc_moves(sl.off, [sl.b length], N48R.lim.minStorageBufferOffsetAlignment, N48R.lim.maxStorageBufferRange, p->tail) ? N48SC_MOVES : (uint64_t)sl.off);
             }
             break;
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
@@ -846,7 +846,7 @@ static BOOL n48fx_fill(VkDescriptorSet set, const N48PB *pb, uint32_t n, const N
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
             N48BufSlot sl = st->buf[p->binding];  // GL reflection selects single bindings in 0..30
             if (p->moving) {   // n48_setcache.h. The same decision as in n48FillSet: the offset is in the set (and in the signature) or it goes with the bind
-                const BOOL mv = _ksOn && sl.b && n48sc_moves(sl.off, [sl.b length], N48R.lim.minStorageBufferOffsetAlignment, N48R.lim.maxStorageBufferRange);
+                const BOOL mv = _ksOn && sl.b && n48sc_moves(sl.off, [sl.b length], N48R.lim.minStorageBufferOffsetAlignment, N48R.lim.maxStorageBufferRange, p->tail);
                 n48dc_psig_push(&sig, sl.b ? (uint64_t)(uintptr_t)[sl.b vkBuffer] : 0); n48dc_psig_push(&sig, !sl.b ? 0 : mv ? N48SC_MOVES : (uint64_t)sl.off);
                 if (sig.ndyn < N48DC_MAX_DYNAMIC) sig.offsets[sig.ndyn++] = mv ? (uint32_t)sl.off : 0;
                 break;
@@ -939,7 +939,7 @@ static BOOL n48fx_stage(__unsafe_unretained N48RenderEncoder *e, int s, const N4
         uint32_t o[N48SD_MOVES]; BOOL ok = YES, moved = NO;
         if (m->chg.off & m->free) for (uint32_t k = 0; k < u->nmov && ok; k++) {
             if (!(m->free >> u->mov[k] & 1)) { o[k] = 0; continue; }
-            const NSUInteger off = st->buf[u->mov[k]].off; ok = n48sc_moves(off, m->len[k], al, mx); o[k] = (uint32_t)off; moved |= o[k] != t->offsets[k];
+            const NSUInteger off = st->buf[u->mov[k]].off; ok = n48sc_moves(off, m->len[k], al, mx, u->tail[k]); o[k] = (uint32_t)off; moved |= o[k] != t->offsets[k];
         }
         if (ok) {
             m->chg.off &= ~m->free; e->_dc.setsReused++;
@@ -954,7 +954,7 @@ static BOOL n48fx_stage(__unsafe_unretained N48RenderEncoder *e, int s, const N4
     m->free = 0;
     for (uint32_t k = 0; k < u->nmov; k++) {
         const uint32_t b = u->mov[k]; const N48BufSlot sl = st->buf[b]; if (!sl.b) return YES;
-        m->len[k] = sl.b->_len; if (n48sc_moves(sl.off, m->len[k], al, mx)) m->free |= 1u << b;
+        m->len[k] = sl.b->_len; if (n48sc_moves(sl.off, m->len[k], al, mx, u->tail[k])) m->free |= 1u << b;
     }
     m->set = t->set; m->pb = pb; n48sd_none(&m->chg); return YES;
 }

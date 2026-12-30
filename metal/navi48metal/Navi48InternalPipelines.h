@@ -85,6 +85,7 @@ typedef struct {
     uint32_t binding; VkDescriptorType type; uint32_t count;
     uint32_t dynamicRange;  // GL storage buffer, byte range at descriptor base zero
     BOOL moving;   // n48_setcache.h: a dynamic descriptor that may hold the whole buffer, its offset given at the bind
+    uint32_t tail;   // of a moving slot: the bytes that must follow its offset (n48sc_tail)
     VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
 } N48PB;   // ms: the shader declares texture2d_ms here

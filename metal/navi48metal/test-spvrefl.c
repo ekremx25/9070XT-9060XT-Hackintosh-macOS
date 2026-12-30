@@ -33,7 +33,7 @@ static void ins(uint32_t op, uint32_t n, const uint32_t *a) { W[NW++] = ((n + 1)
 static N48sRefl *R;
 static int run(int stage, char *why, size_t whyn) {   // parse + reflect; 0 ok, 1 parse refused, 2 reflect refused
    N48sMod m; int rc = 0; why[0] = 0;
-   if (n48s_parse(W, NW, &m, why, whyn)) rc = 1; else if (n48s_reflect(&m, stage, R)) rc = 2;
+   if (n48s_parse(W, NW, &m, why, whyn)) rc = 1; else if (n48s_reflect(&m, stage, R)) rc = 2; else n48s_reach(&m, W, NW, stage == 1, R);
    n48s_free(&m); return rc;
 }
 // ids: 1 main, 2 float, 3 vec4, 4 mat4, 5 struct{mat4, vec4}, 6 ptr Uniform, 7 var, 8 struct{vec4, float}, 9 ptr PushConstant, 10 var,
@@ -124,10 +124,47 @@ static void slots(void) {
    memset(v.glRange, 0, sizeof v.glRange); memset(f.glRange, 0, sizeof f.glRange); f.bind[1][8].count = 2; v.bind[0][4].used = 0;
    CHECK(n48s_moving_slots(&v, &f, 8, 1) == 8 && !v.glRange[4] && v.glRange[1] && v.glRange[8] && f.glRange[1] && !f.glRange[8] && !f.glRange[5], "the next ones follow");
 }
+// n48s_reach. ids: 2 uint, 3..6 uint 0 1 2 15, 7 float, 8 vec4, 9 vec4[3], 10 struct { vec4; vec4[3]; float } (68 bytes, 80 apart), 11 its runtime
+// array, 12 struct { 11 }, 13 pointer to 12, 14 variable (slot 8), 15 struct { 10 }, 16 pointer to 15, 17 variable (slot 1), 18 pointer to vec4,
+// 19 pointer to float, 20 pointer to 10
+static void blocks_(int two) {   // two: a second variable, 41, on slot 1
+   begin(64); I(15, 4, 1, MAIN, 0);
+   I(71, 9, 6, 16); I(71, 11, 6, 80); I(71, 12, 2); I(72, 12, 0, 35, 0); I(71, 15, 2); I(72, 15, 0, 35, 0); I(72, 10, 0, 35, 0); I(72, 10, 1, 35, 16); I(72, 10, 2, 35, 64);
+   I(71, 14, 34, 1); I(71, 14, 33, 8); I(71, 17, 34, 1); I(71, 17, 33, 1);
+   I(21, 2, 32, 0); I(43, 2, 3, 0); I(43, 2, 4, 1); I(43, 2, 5, 2); I(43, 2, 6, 15); I(22, 7, 32); I(23, 8, 7, 4); I(43, 2, 21, 3); I(28, 9, 8, 21); I(30, 10, 8, 9, 7); I(29, 11, 10); I(30, 12, 11);
+   I(32, 13, 12, 12); I(59, 13, 14, 12); I(30, 15, 10); I(32, 16, 12, 15); I(59, 16, 17, 12); I(32, 18, 12, 8); I(32, 19, 12, 7); I(32, 20, 12, 10);
+   if (two) { I(59, 13, 41, 12); I(71, 41, 34, 1); I(71, 41, 33, 1); }
+   I(54, 2, 1, 0, 30); I(248, 31);
+}
+static void blocks(void) { blocks_(0); }
+static uint32_t reach_of(uint32_t slot) { char why[256]; N48sMod m; uint32_t r = UINT32_MAX; if (!n48s_parse(W, NW, &m, why, sizeof why) && !n48s_reflect(&m, 1, R)) { n48s_reach(&m, W, NW, 1, R); r = R->reach[slot]; } n48s_free(&m); return r; }
+#define REACH(slot, want, name) do { const uint32_t g_ = reach_of(slot); CHECK(g_ == (want), name " (%u)", g_); } while (0)
+static void reach(void) {
+   blocks(); I(65, 18, 40, 14, 3, 3, 3); I(61, 8, 41, 40); I(65, 18, 42, 14, 3, 3, 4, 5); I(61, 8, 43, 42); REACH(8, 80, "element 0 of a runtime array"); REACH(1, 68, "a block of a known size");
+   blocks(); I(66, 19, 40, 14, 3, 5, 5); I(83, 19, 41, 40); I(61, 7, 42, 41); REACH(8, 240, "element 2");
+   blocks(); I(65, 20, 40, 14, 3, 3); I(65, 18, 41, 40, 4, 4); I(61, 8, 42, 41); REACH(8, 80, "a pointer into a pointer");
+   blocks(); I(65, 18, 40, 14, 3, 33, 3); REACH(8, 0, "a computed element");
+   blocks(); I(65, 18, 40, 14, 3, 3, 4, 33); REACH(8, 0, "a computed index inside the element"); REACH(1, 68, "the other block is not affected");
+   blocks(); I(65, 18, 40, 14, 3, 3, 4, 21); REACH(8, 0, "a constant index outside its array");
+   blocks(); I(65, 18, 40, 14, 3, 3, 6); REACH(8, 0, "a member that is not there");
+   blocks(); I(65, 20, 40, 14, 3, 3); I(65, 18, 41, 40, 4, 33); REACH(8, 0, "a computed index through a pointer");
+   blocks(); I(65, 20, 40, 14, 3, 3); I(67, 20, 41, 40, 4); REACH(8, 0, "pointer arithmetic");
+   blocks(); I(65, 18, 40, 14, 3, 3, 3); I(57, 2, 41, 50, 40); REACH(8, 0, "a call");
+   blocks(); I(65, 18, 40, 14, 3, 3, 3); I(169, 18, 41, 50, 40, 40); REACH(8, 0, "a selection");
+   blocks(); I(68, 2, 40, 14, 0); REACH(8, 0, "OpArrayLength");
+   blocks(); I(62, 40, 14); REACH(8, 0, "the pointer itself is stored");
+   blocks(); I(65, 18, 40, 14, 3, 3, 3); I(245, 18, 41, 40, 31, 40, 31); REACH(8, 0, "a phi of pointers"); REACH(1, 0, "a phi of pointers stops everything");
+   blocks(); I(65, 18, 40, 14, 3, 3, 3); I(245, 8, 41, 44, 31, 45, 31); REACH(8, 80, "a phi of values");
+   blocks(); I(65, 18, 40, 17, 3, 4, 33); REACH(1, 0, "a computed index in a block of a known size");
+   blocks(); I(65, 18, 40, 17, 3, 4, 5); I(61, 8, 41, 40); REACH(1, 68, "a constant one"); REACH(8, 0, "a slot that is not read");
+   blocks_(1); I(65, 18, 40, 41, 3, 5, 3); REACH(1, 240, "two variables of one slot: the longer one");
+   blocks(); I(43, 2, 45, 0xffffffffu); I(65, 18, 40, 14, 3, 45, 3); REACH(8, 0, "too large to count");
+}
 int main(void) {
    slots();
    check_index_guard();
    char why[256]; R = calloc(1, sizeof *R); if (!R) return 2;
+   reach();
    // 1. valid modules: the answers
    valid_module(0);
    CHECK(run(0, why, sizeof why) == 0, "valid vertex module refused: %s%s", why, R->why);
@@ -210,7 +247,7 @@ int main(void) {
      CHECK(run(0, why, sizeof why) == 0, "a struct id defined again replaces the first definition"); }
 
    // 3. random modules
-   { static const uint32_t ops[] = { 15, 71, 72, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 43, 59, 5341, 71, 72, 59, 59, 32, 28, 30 };
+   { static const uint32_t ops[] = { 15, 71, 72, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 43, 59, 5341, 71, 72, 59, 59, 32, 28, 30, 54, 65, 65, 66, 61, 83, 43, 245, 67 };
      static const uint32_t deco[] = { 2, 3, 6, 7, 11, 24, 30, 33, 34, 35 }; int rcs[3] = { 0, 0, 0 };
      for (int it = 0; it < 30000; it++) {
         const uint32_t bound = 1 + rnd() % 24; begin(bound);

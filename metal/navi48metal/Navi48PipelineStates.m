@@ -129,6 +129,7 @@
         }
         else if (!bad && !_gl92 && N48KS.on && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction)) {
             n48s_moving_slots(rv, rf, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u), N48KS.more);
+            if (N48KS.sizes) { n48s_reach(&mv, vsd.bytes, vsd.length / 4, 0, rv); n48s_reach(&mf, fsp.bytes, fsp.length / 4, 1, rf); }
         }
         n48s_free(&mv); n48s_free(&mf);
         if (bad) { free(rv); free(rf); return nil; }
@@ -444,7 +445,7 @@
                 for (uint32_t i = 0; i < _info.n[s] && u->simple; i++) {
                     const N48PB *p = &_info.pb[s][i]; if (p->embedded.kind || p->dynamicRange) { u->simple = 0; break; }
                     switch (p->type) {
-                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: if (p->moving) n48sd_use_buf(u, p->binding, p->count, 1); else u->simple = 0; break;
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: if (p->moving) n48sd_use_move(u, p->binding, p->count, p->tail); else u->simple = 0; break;
                     case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: n48sd_use_buf(u, p->binding, p->count, 0); break;
                     case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: if (p->binding >= 32) n48sd_use_tex(u, p->binding - 32, p->count); else u->simple = 0; break;
                     case VK_DESCRIPTOR_TYPE_SAMPLER: if (p->binding >= 160) n48sd_use_smp(u, p->binding - 160, p->count); else u->simple = 0; break;

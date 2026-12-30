@@ -18,6 +18,8 @@ int main(void) {
     n48sd_use_begin(&u); n48sd_use_buf(&u, 30, 2, 0); CHECK(!u.simple); n48sd_use_begin(&u); n48sd_use_buf(&u, 640, 1, 0); CHECK(!u.simple); n48sd_use_begin(&u); n48sd_use_tex(&u, 100, 29); CHECK(!u.simple);
     n48sd_use_begin(&u); n48sd_use_tex(&u, 0xfffffff0u, 1); CHECK(!u.simple); n48sd_use_begin(&u); n48sd_use_smp(&u, 16, 1); CHECK(!u.simple); n48sd_use_begin(&u); n48sd_use_tex(&u, 0, 65); CHECK(!u.simple);
     n48sd_use_begin(&u); for (uint32_t i = 0; i < 9; i++) n48sd_use_buf(&u, i, 1, 1); CHECK(!u.simple);
+    n48sd_use_begin(&u); n48sd_use_move(&u, 8, 1, 256); n48sd_use_move(&u, 3, 1, 65536); CHECK(u.simple && u.moving == (1u << 8 | 1u << 3) && u.nmov == 2 && u.mov[0] == 8 && u.tail[0] == 256 && u.mov[1] == 3 && u.tail[1] == 65536);
+    n48sd_use_move(&u, 9, 2, 1); CHECK(!u.simple && u.nmov == 2); n48sd_use_begin(&u); for (uint32_t i = 0; i < 9; i++) n48sd_use_move(&u, i, 1, i); CHECK(!u.simple && u.nmov == 8 && u.tail[7] == 7);
     unsigned lay[2] = { 5, 5 }; n48sd_texs m; memset(&m, 0, sizeof m); int x = 0; n48sd_use_begin(&u); n48sd_use_tex(&u, 3, 2); CHECK(!n48sd_texs_ok(&m, NULL, &u)); CHECK(!n48sd_texs_ok(&m, &x, &u));
     m.pb = &x; m.n = 2; for (int i = 0; i < 2; i++) { m.t[i].live = &lay[i]; m.t[i].want = 5; } CHECK(n48sd_texs_ok(&m, &x, &u)); lay[1] = 7; CHECK(!n48sd_texs_ok(&m, &x, &u)); lay[1] = 5;
     n48sd_tex(&m.chg, 5); CHECK(n48sd_texs_ok(&m, &x, &u)); n48sd_tex(&m.chg, 4); CHECK(!n48sd_texs_ok(&m, &x, &u)); n48sd_none(&m.chg); n48sd_all(&m.chg); CHECK(!n48sd_texs_ok(&m, &x, &u));

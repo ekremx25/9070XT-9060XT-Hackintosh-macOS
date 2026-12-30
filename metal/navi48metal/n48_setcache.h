@@ -8,6 +8,7 @@
 // A moving buffer slot (a dynamic descriptor) is written as the whole buffer from its start; the offset is given at the bind and is not in
 // the key. n48sc_moves says when: the offset is aligned and N48SC_TAIL bytes follow it, so that every read of a constant block stays inside
 // the buffer exactly as before. Every other offset is written into the set, is in the key, and the bind supplies zero.
+// Where the shader's code says how many bytes of the slot it reads (n48s_reach), only that many have to follow (n48sc_tail).
 //
 // Lifetime: two generations of sets, each with its own descriptor pools. New sets go into the current one. When it is full the previous
 // one is retired as a whole: its pools go to the fence-gated free list (n48_dp_give), which hands a pool out again only when every command
@@ -42,9 +43,10 @@ static inline void n48sc_end(n48sc_key *k) {
     k->hash = h ? h : 1;
 }
 
-static inline int n48sc_moves(uint64_t off, uint64_t len, uint64_t align, uint64_t maxRange) {
-    return off <= UINT32_MAX && len <= maxRange && off <= len && len - off >= N48SC_TAIL && !(align && off & (align - 1));
+static inline int n48sc_moves(uint64_t off, uint64_t len, uint64_t align, uint64_t maxRange, uint64_t tail) {   // tail: the bytes that must follow the offset
+    return off <= UINT32_MAX && len <= maxRange && off <= len && len - off >= tail && !(align && off & (align - 1));
 }
+static inline uint32_t n48sc_tail(uint32_t reach) { return !reach || reach > N48SC_TAIL ? N48SC_TAIL : (reach + 255u) & ~255u; }   // reach: the bytes the shader reads, 0 = not known
 
 typedef struct { uint64_t hash, set; uint32_t at, n; } n48sc_ent;   // hash 0 = free
 typedef struct {
