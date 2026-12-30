@@ -46,6 +46,8 @@ struct n48dml_mem {     /* zero-filled memory */
 enum { N48DML_OK = 0, N48DML_BAD_ARG = 1, N48DML_NO_MEMORY = 2, N48DML_INIT = 3, N48DML_UNSUPPORTED = 4, N48DML_PROGRAMMING = 5 };
 /* streams: 1 or 2. Returns N48DML_*; `out` is always written (zero when nothing was computed). */
 int n48dml_run(const struct n48dml_stream *streams, unsigned count, const struct n48dml_clocks *clocks, const struct n48dml_mem *mem, struct n48dml_out *out);
+/* Explicit linear pitch in pixels for a single DP scanout. Zero keeps the historical model. */
+int n48dml_run_pitch(unsigned pitch, const struct n48dml_stream *streams, unsigned count, const struct n48dml_clocks *clocks, const struct n48dml_mem *mem, struct n48dml_out *out);
 unsigned long n48dml_bytes(void);       /* the working memory one call asks for, in total */
 /* a 32-bit digest of every field of `out` (FNV-1a over the words): the kernel's self-test compares it with the host's number */
 uint32_t n48dml_digest(const struct n48dml_out *out);

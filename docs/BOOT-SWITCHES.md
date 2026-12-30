@@ -13,13 +13,14 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-239 names: 21 settings, 27 named in the notes, 191 for development.
+244 names: 22 settings, 30 named in the notes, 192 for development.
 
-## Settings (21): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (22): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
 | `navi48-4k2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-audio-target` | NVRAM |  | `kernel/navi48-audio/src/Navi48Audio.cpp` | installer/optional, tools/rdna4-control |
 | `navi48-curgrace` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_cursor_runtime.inc` |  |
 | `navi48-d2bars` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` |  |
 | `navi48-d2freeze` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scanx.inc` |  |
@@ -28,7 +29,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-foreign-clk` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign-pref` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-hdmi3audio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | installer/optional |
+| `navi48-hdmi3audio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | installer/optional, tools/rdna4-control |
 | `navi48-hdr2` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp` |  |
 | `navi48-hdrpkt` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
 | `navi48-hdryield` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
@@ -41,7 +42,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` | tools/depth10 |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Named in the notes (27): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
+## Named in the notes (30): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -51,6 +52,8 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-d2cur` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
 | `navi48-dbalign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-dp2nodown` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-dp4khdmi60` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp4k_init.inc` |  |
+| `navi48-mainhbr3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-mainnodepth` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-n44hdmirates` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nocmfix` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
@@ -62,8 +65,9 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-norevokemark` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-noringcarry` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-quarnarrow` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-recprio` | NVRAM |  | `kernel/navi48-bringup/src/amd/native_userq_sess.inc` |  |
 | `navi48-s3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer |
-| `navi48-s3foreign` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` |  |
+| `navi48-s3foreign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc`, `kernel/navi48-bringup/src/s3_resume.inc` |  |
 | `navi48-s3one` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` | installer |
 | `navi48-vcnpix` | boot-arg |  | `kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc` |  |
 | `navi48-vrr` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp`, `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
@@ -73,7 +77,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (191): no user document
+## Development (192): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -134,6 +138,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-gfxmax` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, services/navi48 |
 | `navi48-gfxmin` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, services/navi48, tools/rdna4-control |
 | `navi48-gva` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, services/LaunchDaemons, services/navi48 |
+| `navi48-hbr3keep` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_main_rate.inc` |  |
 | `navi48-hdmi-rates-norestore` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/dcn/navi48_hdmi_trial144.inc` | installer/defaults |
 | `navi48-hdmi144-norestore` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_hdmi_trial144.inc` |  |
 | `navi48-hdmi165-norestore` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_hdmi_trial144.inc` |  |

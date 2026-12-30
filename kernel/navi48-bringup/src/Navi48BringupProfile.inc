@@ -10,6 +10,7 @@
 // When a message may go out: never while a start or a wake is still bringing the displays to their rates, whose own sequence counts the messages of the
 // power firmware. With a DisplayPort owner (the 160 / 165 Hz desk) kProfOwnerS after it is there, without one kProfNoOwnerS after the start or the wake.
 static constexpr uint64_t kProfOwnerS = 15u, kProfNoOwnerS = 120u;
+static constexpr uint32_t kProfBoostLookMs = 500u;      // 0.1.225: how often the busy boost is looked at (no register, no message unless its state changed)
 
 void Navi48Bringup::profileSay(uint32_t slot, const char *text) {
 	char line[224];
@@ -56,10 +57,11 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 		} else want = expected;
 	}
 	const bool holds = amdgpu::smu_app_profile_current(self->dev);
-	if (want == self->profNow && !fresh && (holds || !amdgpu::smu_app_profile_needed(self->profTable, want) || self->profFailed)) {
-		if (want) self->profileQueue(10000);      // looks for the end of its time
-		return;
-	}
+	const bool same = want == self->profNow && !fresh && (holds || !amdgpu::smu_app_profile_needed(self->profTable, want) || self->profFailed);
+	const bool boostFloor = amdgpu::idle_boost_floor(self->dev.doorbell.index.aligned), floorDue = same && amdgpu::smu_boost_floor_due(self->dev, boostFloor);      // 0.1.225
+	// looks for the end of the slot's time, and for the start or the end of heavy work while the busy boost is on (or its floor is still in the card)
+	const uint32_t nextLook = amdgpu::idle_boost_on() || boostFloor || floorDue ? kProfBoostLookMs : want ? 10000u : 0u;
+	if (same && !floorDue) { if (nextLook) self->profileQueue(nextLook); return; }
 	const n48captureboot::ReadTicket ticket(self->clockCaptureGate, &self->dev);
 	const auto phase = __atomic_load_n(&self->s3Phase, __ATOMIC_ACQUIRE);
 	const bool ready = (phase == 0 || phase == 3) && ticket.current(&self->dev) && self->pciDevice && self->rmmioMap && self->bar0Map &&
@@ -69,6 +71,11 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	const bool owned = amdgpu::smu_dp_policy_owned();
 	if (!owned) self->profOwned = 0; else if (!self->profOwned) self->profOwned = now ? now : 1u;
 	const bool settled = owned ? now >= self->profOwned + kProfOwnerS : now >= __atomic_load_n(&self->profFrom, __ATOMIC_ACQUIRE) + kProfNoOwnerS;
+	if (floorDue) {      // only the boost's lowest clock: no profile line, no pause of a video
+		const bool busy = !ready || !settled || amdgpu::smu_boost_floor_attempt(self->dev, ticket, boostFloor);
+		self->profileQueue(busy && !n48vcnrt::besideVideo() ? 2000u : kProfBoostLookMs);
+		return;
+	}
 	char text[176] = "waiting: the card is not ready";
 	if (ready && !settled) snprintf(text, sizeof text, "waiting: the displays are still starting");
 	bool done = true, again = false;
@@ -110,7 +117,7 @@ void Navi48Bringup::profileTick(thread_call_param_t p, thread_call_param_t) {
 	char line[320];
 	amdgpu::smu_tune_describe(line, sizeof line); self->setProperty("Navi48,Tune", line);
 	self->profileSay(want, text);
-	if (want) self->profileQueue(10000);
+	if (nextLook || amdgpu::idle_boost_on()) self->profileQueue(amdgpu::idle_boost_on() ? kProfBoostLookMs : nextLook);
 	if (__atomic_load_n(&self->profWant, __ATOMIC_ACQUIRE) != want || __atomic_load_n(&self->profReload, __ATOMIC_ACQUIRE)) self->profileQueue(10);
 }
 

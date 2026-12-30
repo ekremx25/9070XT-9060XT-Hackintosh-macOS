@@ -10,3 +10,5 @@ void dcn41_dp_set_boot_timing(uint32_t htotal_m1, uint32_t vtotal_m1) {
  dcn41_dp_boot_htotal_m1 = htotal_m1;
  dcn41_dp_boot_vtotal_m1 = vtotal_m1;
 }
+uint32_t dcn41_dp_secondary_lock_us = 5000u;
+void dcn41_dp_set_secondary_60(bool on) { dcn41_dp_secondary_lock_us = on ? 20000u : 5000u; }

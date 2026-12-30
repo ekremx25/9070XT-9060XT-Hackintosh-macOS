@@ -1928,6 +1928,7 @@ void idle_boost_set(bool on, bool smart) { __atomic_store_n(&gBoostSmart, on && 
 bool idle_boost_smart() { return __atomic_load_n(&gBoostSmart, __ATOMIC_ACQUIRE) != 0u; }
 void idle_boost_light() { (void)__atomic_add_fetch(&gBoostLight, 1ull, __ATOMIC_RELAXED); }
 bool idle_boost_on() { return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u; }
+bool idle_boost_floor(bool aligned) { return n48boost::floor_wanted(aligned, idle_boost_on(), __atomic_load_n(&gBoost.untilNs, __ATOMIC_ACQUIRE), boost_now_ns()); }
 void idle_boost_note(uint64_t startNs, uint64_t nowNs)
 {
     if (!__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE)) return;
@@ -2049,11 +2050,13 @@ void idle_poke_kick()
     thread_call_enter_delayed(c, deadline);
 }
 
+void n1c_rec_share(bool report);      // native_userq_sess.inc
 static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
 {
     if (!__atomic_load_n(&gPokeOn, __ATOMIC_ACQUIRE) || gPokeDev == nullptr || gPokeMes == nullptr || gPokeCall == nullptr) return;
     const DeviceContext &dev = *gPokeDev;
     gPokeTicks++;
+    n1c_rec_share((gPokeTicks % n48idlex::kPokeStatsEveryTicks) == 0ull);      // measurement for navi48-recprio: reads the queues' fence pages, no register
     auto rd = [&](uint32_t off) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 0, off)); };
     n48idlex::Snap s {};
     s.grbm = rd(n48idlex::kRegGrbmStatus);

@@ -259,10 +259,10 @@ bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason, bool carry = false
 // The firmware commands of a transaction (its plan AND its way back, `cmds` of them) are reserved before its first write; see
 // n48dmubmode::reserve. false = nothing of the display was changed (the report carries the reason); the caller refuses the transaction.
 uint32_t gRingCarryOff = 0, gRingCarries = 0, gRingCarryFails = 0;
-bool ring_reserve(Ctx &c, uint32_t cmds, uint32_t reason) {
+bool ring_reserve(Ctx &c, uint32_t cmds, uint32_t reason, uint32_t maxCarry = n48dmubmode::kCarryMaxCmds) {
     if (!ring_begin(c, true)) return false;
     const uint32_t bytes = cmds * 64u, w0 = c.ring.wptr;
-    const n48dmubmode::Reserve how = c.ring.wptr != c.ring.rptr ? n48dmubmode::Reserve::Refuse : n48dmubmode::reserve(c.mode, c.ring.capacity, w0, bytes);
+    const n48dmubmode::Reserve how = c.ring.wptr != c.ring.rptr ? n48dmubmode::Reserve::Refuse : n48dmubmode::reserve(c.mode, c.ring.capacity, w0, bytes, maxCarry);
     if (how == n48dmubmode::Reserve::Fits) return true;
     if (how == n48dmubmode::Reserve::Refuse || gRingCarryOff || gRingCarryFails) {
         N48LOG("DP2 ring: %u firmware command(s) do not fit the pre-OS ring (write pointer 0x%x of 0x%x, read 0x%x) and it is not carried over its end (%s): refused before anything was changed; a restart gives a fresh ring",

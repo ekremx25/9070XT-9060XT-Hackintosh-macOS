@@ -7,7 +7,8 @@
 // DP DTO0, and the main connector (virtual connector 1: the register accessors exchange it with the real one, n48_portswap).
 // The mode table is the monitor's own (n48dp2m::build_modes_base on its EDID, boot mode = id 1 = the EDID timing OTG0 scans: 0.1.108,
 // n48dp2m::scanned_base; before, only the preferred one), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
-// The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
+// Default: the firmware link stays. With NVRAM navi48-mainhbr3=2 the rates that need HBR3 are listed too, and
+// selecting one trains the link again (navi48_main_hbr3.h).
 // Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
 // (navi48_main_depth_pure.h) "the trained link carries" counts the depth the firmware's stream REALLY has (a 10 bpc stream on
 // HBR2 x 4 carries 576000 kHz, not 720000): a rate that fits only at 8 bpc is listed and its change sets the stream to 8 bpc (the way back
@@ -18,6 +19,15 @@ struct MainRates {
     uint32_t linkKhz = 0, lanes = 0, dppKhz = 0, dispKhz = 0;
     uint32_t seenChanges = 0, tries = 0; uint64_t nextAtNs = 0;
     uint32_t changes = 0, failures = 0, gaveUp = 0;
+    // Main HBR3 (navi48_main_hbr3.h, issue #46): rows that need HBR3 x 4, one bit per rate id. 0 = off, or none.
+    bool hbr3=false, hbr3Settled=false;
+    bool hbr3Used=false;             // a training to HBR3 was verified in this boot (what a relink repeats)
+    bool hbr3Failed=false;           // one failed change of the link, or a sleep: the boot link until a restart
+    uint32_t hbr3Mask=0, hbr3Bpc=0;  // hbr3Bpc: the depth of the firmware's stream (8 or 10); every row keeps it
+    uint64_t hbr3Since=0;
+    uint8_t hbr3Edid[128]{};
+    uint8_t hbr3Spread=0; bool hbr3SpreadOk=false;      // the downspread (00107h) of this boot's first verified HBR3 training
+    n48hbr3keep::State hbr3Keep{};                       // the link keeper while OTG0 scans an HBR3 row
     n48dp2r::Table tb{};
     n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
     Edid::DetailedTiming base{};
@@ -73,6 +83,11 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     n48dml_out *o = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
     if (!o) return false;
     const n48dml_mem mem = { dp2e::dml_alloc, dp2e::dml_release };
+    if (gMain.hbr3) {
+        const bool ok=n==1 && n48hbr3::model(t,gMain.hbr3Bpc,gMain.dispKhz,gMain.dppKhz,mem,*o,img);
+        IOFree(o,sizeof(*o));
+        return ok;
+    }
     int rc = n48dml_run(s, n, &c, &mem, o);
     bool ok = rc == N48DML_OK && n48dp2r::image_from_model(o->stream[0], t, img, gMain.dppKhz);
     if (ok) {      // support with the detile buffer pipe 0 really has at boot (192 KiB, DET0_CTRL 0x303), as the second display's run 2
@@ -183,19 +198,35 @@ bool mainHdrLook(uint32_t *bpc, bool *onePipe) {
     return true;
 }
 
+#include "navi48_main_hbr3_io.inc"
+
 // The change. Everything in the report (the second display's report type: its rate_* fields). out->rc 0 = OTG0 scans `mode`.
-void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
+// relink (navi48_main_hbr3_keep.h): mode = the HBR3 row that OTG0 already scans. The same plan from the boot mode, preflight, training and
+// HBR2 way back to the boot mode as the first crossing, run again after the monitor came back untrained. Never the first crossing of a boot.
+void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out, bool relink = false) {
     using namespace dp2e;
     const uint64_t t0 = us_now();
     *out = {}; out->version = 1; out->connector = kMainConn;
     out->rate_want = mode; out->rate_from = gMain.rate; out->rate_now = gMain.rate; out->stage = 50;
     if (!gMain.ready || !dpMainForeign() || !n48dp2r::find(gMain.tb, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }
-    if (mode == gMain.rate) { out->rc = N48DP2_OK; return; }
+    if (relink && (mode != gMain.rate || !n48hbr3::liveMode(mode, gMain.hbr3Mask) || !gMain.hbr3Used)) { out->rc = N48DP2_BAD_ARG; out->reason = 705; return; }
+    if (mode == gMain.rate && !relink) { out->rc = N48DP2_OK; return; }
     if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
     // The Dekker pair of mainS3Hold (it raises the hold, then waits for busy to fall; this raises busy, then reads the hold)
     if (__atomic_load_n(&gMainS3Hold, __ATOMIC_SEQ_CST) || gMainS3ClockLow) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = gMainS3ClockLow ? 4u : 3u; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    const bool entering=!relink && n48hbr3::liveMode(mode,gMain.hbr3Mask);
+    const bool crossing=relink || entering || n48hbr3::liveMode(gMain.rate,gMain.hbr3Mask);
+    hbr3io::Guard gate{};
+    if (entering) {
+        n48dpvrr::State vr{};
+        if (!gMain.hbr3Settled || gMain.hbr3Failed || (dpVrrQuery(&vr) && vr.wanted==1u)) {
+            out->rc=N48DP2_STATE; out->reason=701; return;
+        }
+        if (n48hbr3::liveMode(gMain.rate,gMain.hbr3Mask)) { out->rc=N48DP2_STATE; out->reason=706; return; }      // from one HBR3 row to another: by the boot mode (mainRatesTick)
+    }
+    auto suspend=[&]() {
     vrrSuspendPipe(0u, "a foreign monitor's rate change");   // 0.1.149
     // The HDR packet (a secondary stream) off before the stream stops, as before every rate transition of the qualified monitor;
     // the HDR look sends it again when the change is over and the hold has passed. Nothing is written while HDR is off.
@@ -204,6 +235,8 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
           dpHdrOffLocked("a foreign monitor's rate change");
           __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
       } else vividBypass("a foreign monitor's rate change"); }
+    };
+    if (!crossing) suspend();
     const n48dp2::Regs R0 = mainRegs();
     RateRun x{ out, t0 + 6000000ull, false, false, 0u };
     const uint32_t otg = rd(abs2(kOtg0Control)), vs = rd(abs2(R0.kVidStream));
@@ -217,9 +250,15 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     Work *w = static_cast<Work *>(IOMalloc(sizeof(Work)));
     if (!w) { out->rc = N48DP2_STATE; out->reason = 55; return; }
     const uint32_t from = gMain.rate;
+    const uint32_t buildFrom = relink ? 1u : from;      // relink: the plan of the first crossing (every step writes the target's value)
+    const uint32_t targetLink=n48hbr3::clockFor(mode,gMain.hbr3Mask,gMain.linkKhz);
+    // The only rescue destination for a crossing is the captured
+    // firmware raster on HBR2. Never try HBR3 as a rescue.
+    const uint32_t backMode=crossing ? 1u : from;
+    const uint32_t backFrom=crossing && !entering && !relink ? from : mode;      // the HBR3 row of this crossing (else the target, as always)
     out->stage = 52;
-    const n48dp2r::Why why = n48dp2r::build(gMain.tb, mode, from, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->plan, nullptr, 0u, 0u, gMain.lanes);
-    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gMain.tb, from, mode, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->back, nullptr, 0u, 0u, gMain.lanes) : why;
+    const n48dp2r::Why why = n48dp2r::build(gMain.tb, mode, buildFrom, modulo, targetLink, &gMain.boot, kMainConn, w->scratch, w->plan, nullptr, 0u, 0u, gMain.lanes, entering || relink);
+    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gMain.tb, backMode, backFrom, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->back, nullptr, 0u, 0u, gMain.lanes) : why;
     if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) {
         out->rc = N48DP2_RATE; out->reason = 60u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack); out->reg = abs1(kDto0Modulo); out->value = modulo; out->expect = gMain.linkKhz;
         N48LOG("main rates: mode %u -> %u: no plan (reason %u; DTO0 modulo %u, link %u kHz x %u lanes)", from, mode, out->reason, modulo, gMain.linkKhz, gMain.lanes);
@@ -227,13 +266,24 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     }
     // The depth of the target's stream (and of the mode the way back returns to), written while the stream is off. Only for a table in
     // which some rate runs at another depth than the firmware's: every other monitor's plans are the ones of before, step for step.
-    if ((gMain.depthMixed || gMain.s3Depth) && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
-                              n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from]))) {
+    if ((crossing || gMain.depthMixed || gMain.s3Depth) && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
+                              n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[backMode]))) {
         out->rc = N48DP2_RATE; out->reason = 68;
         N48LOG("main rates: mode %u -> %u: the plan has no place for the stream's depth (%u -> %u bpc): refused, nothing written", from, mode,
                from <= n48mainrates::kMaxRows ? gMain.bpc[from] : 0u, mode <= n48mainrates::kMaxRows ? gMain.bpc[mode] : 0u);
         IOFree(w, sizeof(Work)); return;
     }
+    // A crossing (either way, the way back included): the DIG input mode and the M/N interval of the target's pixel rate (dcn401 rule:
+    // above DPREFCLK, 2 pixels per cycle). Every other plan stays step for step what it was.
+    if (crossing && !(n48hbr3::pixelMode(w->plan, modulo / 1000u, kMainConn) && n48hbr3::pixelMode(w->back, modulo / 1000u, kMainConn))) {
+        out->rc = N48DP2_RATE; out->reason = 69;
+        N48LOG("main HBR3: mode %u -> %u: the plan has no place for the DIG input mode / M/N interval (DTO0 modulo %u): refused, nothing written", from, mode, modulo);
+        IOFree(w, sizeof(Work)); return;
+    }
+    if (crossing)
+        N48LOG("main HBR3: plan %u -> %u: %u pixel(s)/cycle, back to mode %u: %u pixel(s)/cycle (DPREFCLK %u kHz); %u / %u steps", from, mode,
+               n48hbr3::pixPerCycle(w->plan.pix_khz, modulo / 1000u), backMode, n48hbr3::pixPerCycle(w->back.pix_khz, modulo / 1000u), modulo / 1000u,
+               w->plan.count, w->back.count);
     out->stage = 53;
     for (int k = 0; k < 2 && !out->rc; ++k) {                                                                       // both directions judged by the allow-list before the first write
         const n48dp2r::Plan &p = k ? w->back : w->plan;
@@ -246,13 +296,13 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     }
     if (out->rc) { N48LOG("main rates: mode %u -> %u refused by the write allow-list (step %u, reg 0x%x)", from, mode, out->rate_step, out->reg); IOFree(w, sizeof(Work)); return; }
     N48LOG("main rates: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO0 reference %u Hz, link %u kHz x %u lanes", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
-           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gMain.linkKhz, gMain.lanes);
+           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, targetLink, gMain.lanes);
     if (gMain.depthMixed || gMain.s3Depth) N48LOG("main rates: mode %u -> %u: the stream's depth %u -> %u bpc (the firmware's: %u bpc)", from, mode, gMain.bpc[from], gMain.bpc[mode], gMain.fwBpc);
     auto measure = [&](const n48dp2r::Plan &p, uint32_t stage, RateRun &run) -> bool {
         const uint32_t expect = n48dp2r::milli_hz(p.pix_khz, p.htotal, p.vtotal);
         IOSleep(30);
         const uint64_t a = us_now(); const uint32_t f0 = rd(abs2(kOtg0Frame));
-        IOSleep(300);
+        IOSleep(crossing?800:300);
         const uint64_t b = us_now(); const uint32_t f1 = rd(abs2(kOtg0Frame));
         const uint32_t frames = (f1 - f0) & 0xffffffu;
         run.r->rate_frames = frames; run.r->rate_window_us = (uint32_t)(b - a); run.r->rate_expect_mhz = expect; run.r->rate_mhz = n48dp2r::measured_mhz(frames, b - a);
@@ -264,33 +314,60 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
         run.r->rate_stream = v; run.r->rate_fifo = rd(abs2(R0.kFifo0)); run.r->rate_hubp = rd(abs2(kHubp0Cntl));
         return ((v & 0x10000u) && (v & 1u)) || rate_stop(run, 56, 30, abs2(R0.kVidStream), v, 0x10001);
     };
+    if (crossing) {
+        if (!gate.acquire()) {out->rc=N48DP2_BUSY;out->reason=702;IOFree(w,sizeof(Work));return;}
+        if (relink) N48LOG("HBR3 keeper: relink: the plan of mode %u and the HBR3 training again, way back to mode 1 on HBR2", mode);
+        if (!gate.j->open(from,w->plan,w->back,x.deadline,relink)) {
+            out->rc=N48DP2_STATE;out->reason=703;
+            N48LOG("main HBR3: preflight refused before blank, transport %u reason %u",gate.j->ioReport.rc,gate.j->ioReport.reason);
+            IOFree(w,sizeof(Work));return;
+        }
+        suspend();
+        dcn41_dp_hdr_state hs{};
+        if (dcn41_dp_hdr_read(&kHdrIo,&hs)!=0 || hs.gsp3_on) {
+            out->rc=N48DP2_STATE;out->reason=704; IOFree(w,sizeof(Work));return;
+        }
+        gMain.hbr3Failed=true;      // until this change is verified: one that fails is the last of this boot
+    }
     const uint64_t p0 = us_now();
-    bool ok = rate_execute(x, w->plan, 54);
+    bool ok = crossing ? gate.j->run(x,w->plan,54,false) : rate_execute(x, w->plan, 54);
     out->rate_plan_us = (uint32_t)(us_now() - p0);
-    ok = ok && measure(w->plan, 55, x) && check(x);
-    if (ok) { gMain.rate = mode; ++gMain.changes; }
+    ok = ok && measure(w->plan, 55, x) && check(x) && (!crossing || gate.j->verify(x,w->plan));
+    if (ok) { gMain.rate = mode; ++gMain.changes; if (crossing) gMain.hbr3Failed = false; if (entering) { gMain.hbr3Used = true; gMain.hbr3Spread = gate.j->sink.spread; gMain.hbr3SpreadOk = true; gMain.hbr3Keep = n48hbr3keep::State{}; } }
     else {
         ++gMain.failures;
         N48LOG("main rates: mode %u -> %u STOPPED at stage %u reason %u step %u of %u (reg 0x%x value 0x%x expect 0x%x); written %u", from, mode, out->stage, out->reason, out->rate_step, out->rate_steps,
                out->reg, out->value, out->expect, x.mutated ? 1u : 0u);
         if (x.mutated) {
-            Navi48Dp2Report *br = IONew(Navi48Dp2Report, 1);
+            Navi48Dp2Report *br = crossing ? &gate.j->undo : IONew(Navi48Dp2Report, 1);
             bool back = false;
             if (br) {
                 memset(br, 0, sizeof(*br));
                 RateRun y{ br, us_now() + 2500000ull, false, false, 0u };
-                back = rate_execute(y, w->back, 57) && measure(w->back, 58, y) && check(y);
-                N48LOG("main rates: the way back to mode %u %s (stage %u reason %u step %u; measured %u mHz, expected %u)", from, back ? "is verified" : "FAILED", br->stage, br->reason, br->rate_step, br->rate_mhz, br->rate_expect_mhz);
-                IODelete(br, Navi48Dp2Report, 1);
+                if (crossing) {
+                    auto &job=*gate.j;
+                    if ((!job.up.attempted || job.up.normal) && job.healthy()) {
+                        job.c.deadline=y.deadline;
+                        back=job.run(y,w->back,57,true) && measure(w->back,58,y) && check(y) && job.verify(y,w->back);
+                    }
+                } else back = rate_execute(y, w->back, 57) && measure(w->back, 58, y) && check(y);
+                N48LOG("main rates: the way back to mode %u %s (stage %u reason %u step %u; measured %u mHz, expected %u)", backMode, back ? "is verified" : "FAILED", br->stage, br->reason, br->rate_step, br->rate_mhz, br->rate_expect_mhz);
+                if (!crossing) IODelete(br, Navi48Dp2Report, 1);
             }
             out->rate_restored = back ? 1u : 0u;
-            if (!back) gMain.rate = 0u;      // unknown: every later request is refused
+            gMain.rate=back ? backMode : 0u;      // unknown: every later request is refused
         }
     }
     out->rate_mutated = x.mutated ? 1u : 0u; out->rate_now = gMain.rate;
     if (x.mutated) {      // the main scanout's frame counter and the main vblank sample start again from the new raster
         if (IOLock *l = scan_lock()) { IOLockLock(l); uint32_t raw = 0; if (dcn41_otg_get_frame_count(&gDcn.d, 0u, &raw) == DCN41_OK) (void)n48scan::fc_rebase(gScan.fc, raw); IOLockUnlock(l); }
         gVbl.valid = 0u;
+    }
+    if (crossing) {
+        __atomic_store_n(&gHdrHoldUntil,::now_ns()+kHdrHoldNs,__ATOMIC_RELEASE);
+        if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainHBR3",ok?
+            (relink?"HBR3 x4 verified again after the monitor came back":entering?"HBR3 x4 verified":"HBR2 x4 verified"):
+            out->rate_restored?"failed: back at the boot rate on HBR2, no more HBR3 until a restart":gMain.rate?"refused, previous mode retained":"failed, link unknown: restart");
     }
     if (ok) out->rc = N48DP2_OK;
     out->us = us_now() - t0;
@@ -300,6 +377,56 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
 }
 
 namespace {
+// The HBR3 link keeper (navi48_main_hbr3_keep.h), one step per rate tick while OTG0 scans an HBR3 row. The hot-plug level is a
+// register read; the DPCD look takes the locks of a rate change (busy = skipped this tick). Off: boot-arg navi48-hbr3keep=0.
+void mainHbr3Keep() {
+    using namespace dp2e;
+    static int on = -1;
+    if (on < 0) { uint32_t v = 1u; on = (PE_parse_boot_argn("navi48-hbr3keep", &v, sizeof(v)) && v == 0u) ? 0 : 1; if (!on) N48LOG("HBR3 keeper: off (boot-arg navi48-hbr3keep=0)"); }
+    if (!on) return;
+    auto &k = gMain.hbr3Keep;
+    const uint32_t losses = k.losses;
+    const bool hpd = hbr3io::field(abs2(hbr3io::B.kHpdStatus), 2u, 2u);
+    const bool want = n48hbr3keep::wantLook(k, hpd);
+    if (k.losses != losses) N48LOG("HBR3 keeper: the monitor's hot-plug line is LOW (loss %u of this boot): nothing is done until it is back for 2 s", k.losses);
+    if (!want) return;
+    uint8_t cfg[2] {}, st[4] {}, power = 0;
+    bool read = false, locked = false;
+    if (!__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) {
+        if (!__atomic_load_n(&gMainS3Hold, __ATOMIC_SEQ_CST) && !gMainS3ClockLow && dpOperationAcquire()) {
+            locked = true;
+            hbr3io::Guard g {};
+            if (g.acquire()) read = hbr3io::look(*g.j, cfg, st, &power);
+            __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE);
+        }
+        __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE);
+    }
+    if (!locked) { if (k.sinceLook == 0u) k.sinceLook = n48hbr3keep::kCheckTicks - 1u; return; }      // busy: look again at the next tick
+    const bool loss = k.loss;
+    const n48hbr3keep::Look look = n48hbr3keep::judge(read, cfg, st, power);
+    static uint32_t quiet = 0;      // a steady trained link is logged once, then every 30th look
+    if (look != n48hbr3keep::Look::Trained || loss || quiet++ % 30u == 0u)
+        N48LOG("HBR3 keeper: look %u (%s)%s: DPCD 100h %02x %02x, 202h %02x %02x %02x %02x, 600h %02x", k.looks + 1u,
+               look == n48hbr3keep::Look::Trained ? "trained HBR3 x4, synchronized" : look == n48hbr3keep::Look::Untrained ? "NOT trained at HBR3" :
+               look == n48hbr3keep::Look::Asleep ? "sink not in D0" : "AUX silent", loss ? " after a loss" : "", cfg[0], cfg[1], st[0], st[1], st[2], st[3], power);
+    if (!n48hbr3keep::afterLook(k, look)) {
+        if (k.gaveUp) N48LOG("HBR3 keeper: %u relink(s) failed: no more until the monitor's line drops again", n48hbr3keep::kMaxTries);
+        return;
+    }
+    Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
+    if (!rep) { n48hbr3keep::relinked(k, false); return; }
+    N48LOG("HBR3 keeper: relink %u (try %u of %u for this loss)", k.relinks, k.tries, n48hbr3keep::kMaxTries);
+    mainRateSet(gMain.rate, rep, true);
+    const bool ok = rep->rc == N48DP2_OK;
+    n48hbr3keep::relinked(k, ok);
+    main_publish_now(gMain.rate, ok ? rep->rate_mhz : 0u);      // after a failed relink RDNA4FB reports what really scans (the way back: mode 1)
+    char text[220];
+    snprintf(text, sizeof(text), "relinks %u, losses %u, looks %u; last: rc %u reason %u, scans %u (%u mHz), undone %u%s", k.relinks, k.losses, k.looks,
+             rep->rc, rep->reason, gMain.rate, rep->rate_mhz, rep->rate_restored, k.gaveUp ? "; gave up until the next loss" : "");
+    N48LOG("HBR3 keeper: %s", text);
+    if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainHBR3Keep", text);
+    IODelete(rep, Navi48Dp2Report, 1);
+}
 void mainRatesTick(thread_call_param_t, thread_call_param_t) {
     if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
     uint32_t delayMs = 500u;
@@ -319,19 +446,25 @@ void mainRatesTick(thread_call_param_t, thread_call_param_t) {
         *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
         if (main_call(*q, *r) && r->wanted >= 1u && r->wanted <= n48mainrates::kMaxRows) {
             const uint64_t now = ::now_ns();
+            // A saved request for an HBR3 rate at login must not trigger training.
+            // Observe a stable lower row after startup before accepting a new edge.
+            if (gMain.hbr3Mask && now>=gMain.hbr3Since && now-gMain.hbr3Since>=15000000000ull &&
+                r->wanted==gMain.rate && !n48hbr3::liveMode(r->wanted,gMain.hbr3Mask)) gMain.hbr3Settled=true;
             if (r->changes != gMain.seenChanges) { gMain.seenChanges = r->changes; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u; }
             const bool settled = now >= r->changedAtNs && now - r->changedAtNs >= n48mainrates::SettleNs && now >= gMain.nextAtNs;
             if (r->wanted != gMain.rate && gMain.rate != 0u && !gMain.gaveUp && !gMainS3ClockLow && settled && n48dp2r::find(gMain.tb, r->wanted)) {
                 Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
                 if (rep) {
                     N48LOG("main rates: macOS selected mode %u (change %u); OTG0 scans %u: changing", r->wanted, r->changes, gMain.rate);
-                    mainRateSet(r->wanted, rep);
+                    // From one HBR3 row to another the link goes back to the boot mode first; the next look goes on to the row macOS wants.
+                    const bool byBoot = n48hbr3::liveMode(r->wanted, gMain.hbr3Mask) && n48hbr3::liveMode(gMain.rate, gMain.hbr3Mask);
+                    mainRateSet(byBoot ? 1u : r->wanted, rep);
                     const bool deferred = now < gWakePrimaryRetryUntil &&
                         n48s3arm::retry_primary(rep->rc == N48DP2_BUSY, rep->reason, rep->rate_mutated, gWakePrimaryWaits);
                     if (deferred) ++gWakePrimaryWaits;
                     else ++gMain.tries;
                     if (rep->rc == N48DP2_OK) gWakePrimaryRetryUntil = 0;
-                    if (rep->rc == N48DP2_OK) main_publish_now(gMain.rate, rep->rate_mhz);
+                    if (rep->rc == N48DP2_OK) { if (!byBoot) main_publish_now(gMain.rate, rep->rate_mhz); }
                     else {
                         if (rep->rate_mutated || gMain.tries >= n48mainrates::MaxTries) gMain.gaveUp = 1u;   // undone (or tried enough): not again for this request
                         gMain.nextAtNs = now + n48mainrates::RetryNs;
@@ -349,6 +482,7 @@ void mainRatesTick(thread_call_param_t, thread_call_param_t) {
     }
     if (q) IODelete(q, n48mainrates::Msg, 1);
     if (r) IODelete(r, n48mainrates::Msg, 1);
+    if (!held && gMain.hbr3Used && n48hbr3::liveMode(gMain.rate, gMain.hbr3Mask) && !__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE)) mainHbr3Keep();
     if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || gMain.rate == 0u) return;
     uint64_t deadline = 0; clock_interval_to_deadline(delayMs, kMillisecondScale, &deadline);
     thread_call_enter_delayed(gMainCall, deadline);
@@ -358,6 +492,7 @@ void mainRatesTick(thread_call_param_t, thread_call_param_t) {
 // From the native boot, once, after a FOREIGN main display went ACTIVE. edid = the main display's EDID as RDNA4FB read it.
 // 0 = the table was handed to RDNA4FB and the rate follows macOS; anything else = not started (the reason is logged and in
 // Navi48,MainRates). Nothing is written to the card here.
+uint32_t mainHbr3Candidates(const uint8_t *edid, uint32_t len) { return n48hbr3::candidates(edid, len); }
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     using namespace dp2e;
     if (gMain.ready || !dpMainForeign()) return 1u;
@@ -407,7 +542,13 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     const uint32_t fmt0 = rd(abs2(R0.kPixelFormat)), col0 = rd(abs2(R0.kMsaColorimetry));
     uint32_t fwBpc = n48maindepth::stream_bpc(fmt0, col0);
     if (fwBpc != n48maindepth::kUnknown && n48maindepth::row_bpc(base.pixelClockKHz, link, lanes, fwBpc, false) != fwBpc) fwBpc = n48maindepth::kUnknown;
-    const bool lower = __atomic_load_n(&gMainLower, __ATOMIC_ACQUIRE) != 0u;
+    gMain.hbr3=gFclkIO.hbr3Trial && gFclkSeq.receipt().result==n48fclk::Result::Held &&
+             n48hbr3::clocks(dispKhz,dppKhz) && n48hbr3::edidOk(edid,len) && n48hbr3::depthOk(fwBpc) &&
+             base.pixelClockKHz<=n48hbr3::linkMax(n48hbr3::H2,fwBpc) && link==n48hbr3::H2 && lanes==n48hbr3::Lanes &&
+             gFclkIO.hbr3Row==4u*n48hbr3::pitch(base.hActive) &&
+             rd(abs1(kDto0Modulo))==720000000u && !slot_up() && !dpSecondPipe1();
+    if (gMain.hbr3) { memcpy(gMain.hbr3Edid,edid,sizeof(gMain.hbr3Edid)); gMain.hbr3Bpc=fwBpc; }
+    bool lower = !gMain.hbr3 && __atomic_load_n(&gMainLower, __ATOMIC_ACQUIRE) != 0u;
     if (fwBpc != n48maindepth::kUnknown)
         N48LOG("main rates: the firmware's stream is RGB %u bpc (DP_PIXEL_FORMAT 0x%08x, MISC0 0x%02x): this link carries %u kHz at that depth, %u kHz at 8 bpc%s", fwBpc, fmt0, col0 >> 24,
                n48maindepth::link_max_khz(link, lanes, fwBpc), n48maindepth::link_max_khz(link, lanes, 8u), lower ? "" : " (NVRAM navi48-mainnodepth=1: no rate at a lower depth)");
@@ -417,6 +558,13 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
     if (!tb) return note(9u, "no memory");
     n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u, true);      // Wide = DisplayID + every CTA block
+    const uint32_t high=gMain.hbr3 ? n48hbr3::append(*tb,n48mainrates::kMaxRows,edid,len,fwBpc,main_plan) : 0u;      // the rows that need HBR3
+    if (gMain.hbr3 && !high) {      // none: the list of every other boot, with its rates at a lower depth
+        gMain.hbr3 = false; lower = __atomic_load_n(&gMainLower, __ATOMIC_ACQUIRE) != 0u;
+        n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u, true);
+        if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainHBR3","no rate of this monitor needs HBR3 at the stream's depth, or the display model refuses it");
+    } else if (gFclkIO.hbr3Trial && gDcn.owner)
+        gDcn.owner->setProperty("Navi48,MainHBR3", high ? "rows planned, not listed yet" : "refused: the boot link is not HBR2 x4, or its clocks, depth or surface are not the ones this change knows");
     auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
     uint32_t rc = 0u;
     if (!q || !r) rc = note(9u, "no memory");
@@ -425,7 +573,8 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
         for (uint32_t i = 0; i < tb->n && q->count < n48mainrates::kMaxRows; ++i) {
             const n48dp2r::Mode &md = tb->m[i];
             if (md.id > n48mainrates::kMaxRows || md.t.hActive != base.hActive || md.t.vActive != base.vActive) continue;
-            const uint32_t rb = n48maindepth::row_bpc(md.t.pixelClockKHz, link, lanes, fwBpc, lower);      // What this link carries at the stream's depth (before: 24 bpp, whatever the stream)
+            const uint32_t target=n48hbr3::clockFor(md.id,high,link);
+            const uint32_t rb = n48maindepth::row_bpc(md.t.pixelClockKHz, target, lanes, fwBpc, lower);      // What this link carries at the stream's depth (before: 24 bpp, whatever the stream)
             if (rb == n48maindepth::kNotListed) {
                 ++dropped;
                 N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: the link carries %u kHz at %u bpc", md.t.refreshMilliHz() / 1000u, md.t.refreshMilliHz() % 1000u, md.t.pixelClockKHz,
@@ -474,7 +623,11 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
         else if (!n48mainrates::table_ok(*q)) rc = note(11u, "the table is not well formed");
         else if (!main_call(*q, *r) || !r->accepted) rc = note(12u, "RDNA4FB did not take the list (switch off there, or macOS already asked for its modes)");
         else {
-            gMain.tb = *tb; gMain.rate = 1u; gMain.ready = 1u;
+            gMain.hbr3Since=::now_ns(); gMain.tb = *tb; gMain.hbr3Mask=high; gMain.rate = 1u; gMain.ready = 1u;
+            if (high) {
+                if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainHBR3","rates that need HBR3 are listed; the boot link (HBR2 x4) is unchanged");
+                N48LOG("main HBR3: rate ids 0x%x run on HBR3 x4 at %u bpc once macOS selects one; the boot link stays HBR2",high,fwBpc);
+            }
             gMain.fwBpc = fwBpc; gMain.depthMixed = (fwBpc != n48maindepth::kUnknown) ? mixed : 0u; memcpy(gMain.bpc, bpcOf, sizeof(gMain.bpc));
             if (gDcn.owner) {
                 char dt[160];
@@ -547,7 +700,7 @@ void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
         gWakePrimaryRetryUntil = order ? wakeNow + 40000000000ull : 0;
         __atomic_store_n(&gWakePairDeadlineNs, order ? wakeNow + 20000000000ull : 0ull, __ATOMIC_RELEASE);
         if (order && gDcn.owner) gDcn.owner->setProperty("Navi48,S3RateOrder","waiting for secondary DP 160 Hz");
-        gMain.rate = 1u;
+        gMain.rate = 1u; gMain.hbr3Failed = true;      // (main HBR3) lit again on the boot link: it stays until a restart
         gMain.seenChanges = 0u; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u;
         // The cold light's stream is 8 bpc (the plan's own consistent pair). With a firmware depth above that, every change from here on
         // writes its row's depth (the 0.1.116 steps), so the first change after the wake brings the depth of before the sleep back.

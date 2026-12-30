@@ -353,6 +353,7 @@ bool dp2IdleSlot(); uint32_t dp2IdleConnector();
 // An HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+void dp2SetHdmiAudioWanted(bool on);
 bool auxTenRow(uint32_t mode, uint64_t pixHz);
 void dp2SetHdmiBootRelease(bool on);   // The boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
 void scanXSetRevokeLate(bool late);   // NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
@@ -419,7 +420,8 @@ uint32_t s3RestFloorsFirst(char *note, size_t cap);   // 0.1.218: the display cl
 uint32_t s3PolicyReacquire(char *note, size_t cap, bool restFloorsDone = false);   // Memory hold + DCF policy again on the new SMU epoch
 uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // The second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
 uint32_t thermalMonitorRead(struct ::Navi48ThermalReading *out);   // roadmap-4k160 885 (selector 35): one temperature / fan reading, read-only
-uint32_t foreignClockRun(bool second, char *text, uint32_t cap);   // 880: the 720 MHz clock floor beside a foreign main (native boot only)
+uint32_t mainHbr3Candidates(const uint8_t *edid, uint32_t len);      // navi48_main_hbr3_plan.h: rates of the preferred size that could need HBR3
+uint32_t foreignClockRun(bool second, char *text, uint32_t cap, uint32_t hbr3Row = 0u);   // 880: the 720 MHz clock floor beside a foreign main (native boot only)
 void dpSetMainForeign(bool on);         // 879: pipe 0 carries a display the rate engines are not qualified on: they refuse
 bool dpMainForeign();
 void dp2SetBaseOnly(bool on);
@@ -504,7 +506,12 @@ int dpCoordPhase(IOService *, void *, void *);
 void dpWantKick();
 }
 namespace n48audabi { struct Message; }
-namespace n48dcn { int audioPathCall(n48audabi::Message &); bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status); }
+namespace n48dcn {
+int audioPathCall(n48audabi::Message &);
+bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status);
+void audioSetMainEdid(const uint8_t *ed, uint32_t len, bool isHdmi, uint32_t dig);
+void audioSetMainHdmiTmds(uint32_t tmdsKhz);
+}
 
 #endif /* Navi48Dcn_hpp */
 

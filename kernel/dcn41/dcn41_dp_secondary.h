@@ -49,6 +49,10 @@ static inline bool dcn41_dp_skip_row(uint32_t segment, uint32_t offset) {
 extern uint32_t dcn41_dp_boot_htotal_m1;
 extern uint32_t dcn41_dp_boot_vtotal_m1;
 void dcn41_dp_set_boot_timing(uint32_t htotal_m1, uint32_t vtotal_m1);
+/* (issue #44) How long the update lock of the second display on pipe 2 may take: 5000 us (under one 165 Hz frame) as before, 20000 us
+ * (over one 60 Hz frame) when that display runs 1080p 60 Hz. */
+extern uint32_t dcn41_dp_secondary_lock_us;
+void dcn41_dp_set_secondary_60(bool on);
 #ifdef __cplusplus
 }
 #endif

@@ -342,7 +342,7 @@ GPU voltage offset (mV)|GPU voltaj farkı (mV)|GPU 電圧オフセット (mV)|GP
 Maximum GPU Clock (MHz)|En yüksek GPU hızı (MHz)|最大 GPU クロック (MHz)|最高 GPU 频率 (MHz)
 The ranges end where the card's own limits end; its voltage cannot be raised. If the Mac freezes, hold the power button: the next start uses the stock values by itself.|Aralıklar kartın kendi sınırlarında biter; voltaj yükseltilemez. Mac donarsa güç düğmesini basılı tutun: sonraki açılış kendiliğinden fabrika değerlerini kullanır.|範囲はカード自身の上限までです。電圧を上げることはできません。Mac がフリーズしたら電源ボタンを長押ししてください。次の起動は自動的に標準値を使います。|范围止于显卡自身的限制；电压无法提高。如果 Mac 死机，请按住电源按钮：下次启动会自动使用原厂数值。
 Busy boost for apps|Uygulamaya özel Busy boost|アプリ別ビジーブースト|按应用的忙时加速
-While the app runs, without a profile|Uygulama çalışırken, profilsiz|アプリの実行中、プロファイルなし|应用运行时，无需配置文件
+While the app runs. The Daily profile stays off meanwhile.|Uygulama çalışırken. Bu sırada Günlük profili devreye girmez.|アプリの実行中に有効。その間「普段使い」プロファイルは使われません。|应用运行时生效，期间不会启用“日常”配置文件。
 Fan Control|Fan denetimi|ファン制御|风扇控制
 this profile, changes with it|bu profile özel, onunla değişir|このプロファイル専用、同時に変わります|仅此配置文件，随其更改
 The minimum GPU clock is higher: with this profile the card runs at up to {0} MHz.|En düşük GPU hızı daha yüksek: bu profilde kart en çok {0} MHz'de çalışır.|最小 GPU クロックの方が高いため、このプロファイルでは最大 {0} MHz で動作します。|最低 GPU 频率更高：使用此配置文件时显卡最高运行在 {0} MHz。
@@ -356,5 +356,30 @@ Voltage and VRAM|Voltaj ve VRAM|電圧と VRAM|电压与显存
 Every profile keeps its own values. The card takes them only while the Mac starts, so one profile's are loaded then: choose which. Go in small steps, wrong values can freeze the Mac.|Her profil kendi değerlerini saklar. Kart bunları yalnız Mac açılırken alır, bu yüzden açılışta tek profilinki yüklenir: hangisi olacağını seçin. Küçük adımlarla gidin, yanlış değer Mac'i dondurabilir.|値はプロファイルごとに保存されます。カードは Mac の起動時にしか受け付けないため、読み込まれるのは一つのプロファイルの値だけです。どれにするか選んでください。不適切な値はフリーズにつながるため、少しずつ変えてください。|每个配置文件保存各自的数值。显卡仅在 Mac 启动时接受，因此届时只载入一个配置文件的数值：请选择哪一个。请小幅调整，不当的数值可能导致 Mac 死机。
 at least {0} MHz|en az {0} MHz|最低 {0} MHz|至少 {0} MHz
 In the card now: {0} · at the next start: {1} (of {2})|Şu an kartta: {0} · sonraki açılışta: {1} ({2} profilinin)|現在のカード: {0} · 次回の起動時: {1}（{2}）|显卡当前：{0} · 下次启动：{1}（{2}）
+Invalid monitor sound output target.|Geçersiz monitör ses çıkışı hedefi.|無効なモニター音声出力先です。|无效的显示器音频输出目标。
+RDNA4 Control will save the monitor sound output target ({0}).|RDNA4 Control monitör ses çıkışı hedefini kaydedecek ({0}).|RDNA4 Control がモニター音声出力先（{0}）を保存します。|RDNA4 Control 将保存显示器音频输出目标（{0}）。
+Monitor sound output saved. Switching now…|Monitör ses çıkışı kaydedildi. Şimdi geçiliyor…|モニター音声出力を保存しました。切り替えています…|显示器音频输出已保存。正在切换…
+Monitor sound output saved. It takes effect after a restart.|Monitör ses çıkışı kaydedildi. Yeniden başlatınca devreye girer.|モニター音声出力を保存しました。再起動後に有効になります。|显示器音频输出已保存。重启后生效。
+Saved. The output chosen in macOS stays as it is.|Kaydedildi. macOS'ta seçili çıkış değişmez.|保存しました。macOS で選択中の出力はそのままです。|已保存。macOS 中选择的输出保持不变。
+Saved, but macOS does not list this monitor yet. Choose it in System Settings > Sound.|Kaydedildi ama macOS bu monitörü henüz listelemiyor. Sistem Ayarları > Ses bölümünden seçin.|保存しましたが、macOS にこのモニターがまだ表示されていません。システム設定 > サウンドで選択してください。|已保存，但 macOS 尚未列出此显示器。请在"系统设置 > 声音"中选择。
+Monitor Sound|Monitör Sesi|モニター音声|显示器音频
+Optional Navi48Audio.kext is not installed.|İsteğe bağlı Navi48Audio.kext kurulu değil.|任意の Navi48Audio.kext はインストールされていません。|可选的 Navi48Audio.kext 未安装。
+To add monitor sound output, open Monitor Sound (optional) on the release DMG and run monitor-sound.sh on, then restart.|Monitör ses çıkışı eklemek için sürüm DMG'sindeki Monitor Sound (optional) klasörünü açıp monitor-sound.sh on çalıştırın ve yeniden başlatın.|モニター音声出力を追加するには、リリース DMG の Monitor Sound (optional) を開いて monitor-sound.sh on を実行し、再起動してください。|要添加显示器音频输出，请打开发布 DMG 中的 Monitor Sound (optional)，运行 monitor-sound.sh on，然后重启。
+Status|Durum|状態|状态
+Unknown|Bilinmiyor|不明|未知
+Output display|Çıkış ekranı|出力ディスプレイ|输出显示器
+Auto (recommended)|Otomatik (önerilen)|自動（推奨）|自动（推荐）
+Active|Etkin|使用中|当前使用
+DVI mode — enable navi48-hdmi3audio=1 via monitor-sound.sh on|DVI modu — monitor-sound.sh on ile navi48-hdmi3audio=1 açın|DVI モード — monitor-sound.sh on で navi48-hdmi3audio=1 を有効にしてください|DVI 模式 — 请通过 monitor-sound.sh on 启用 navi48-hdmi3audio=1
+EDID does not report audio|EDID ses desteği bildirmiyor|EDID が音声に対応していません|EDID 未报告音频支持
+No audio-capable displays reported yet.|Henüz ses destekli ekran bildirilmedi.|音声対応ディスプレイはまだ報告されていません。|尚未检测到支持音频的显示器。
+Saved: {0}|Kayıtlı: {0}|保存済み: {0}|已保存：{0}
+Encoder {0}|Kodlayıcı {0}|エンコーダー {0}|编码器 {0}
+Each audio-capable monitor also appears directly in macOS Sound settings and Control Center. Changes here switch the default route live without restarting (auto priority: third HDMI, second HDMI, second DisplayPort, main display).|Ses destekli her monitör doğrudan macOS Ses ayarlarında ve Denetim Merkezi'nde de görünür. Buradaki değişiklikler varsayılan çıkışı yeniden başlatmadan anında değiştirir (otomatik öncelik: üçüncü HDMI, ikinci HDMI, ikinci DisplayPort, ana ekran).|音声対応の各モニターは macOS のサウンド設定およびコントロールセンターにも直接表示されます。ここでの変更は既定のルートを再起動なしで即座に切り替えます（自動の優先順位: 3 番目の HDMI、2 番目の HDMI、2 番目の DisplayPort、メインディスプレイ）。|每台支持音频的显示器也会直接出现在 macOS 声音设置和控制中心中。此处的更改无需重启即可立即切换默认路由（自动优先级：第三台 HDMI、第二台 HDMI、第二台 DisplayPort、主显示器）。
+Main|Ana|メイン|主屏
+Second|İkinci|2 番目|副屏
+Third|Üçüncü|3 番目|第三屏
+enc {0}|kodl. {0}|enc {0}|编码器 {0}
+DVI mode|DVI modu|DVI モード|DVI 模式
 """#
 }

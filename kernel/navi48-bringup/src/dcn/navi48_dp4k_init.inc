@@ -266,6 +266,20 @@ uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t c
     return say(0, "promoted connector %u to 4K60 %ux%u @ %u kHz (golden %u): %s", conn, boot60.hTotal(), boot60.vTotal(), boot60.pixelClockKHz, g, lnote);
 }
 
+// (issue #44, TRIAL, off unless set) navi48-dp4khdmi60: 4K high rates beside an HDMI display at 1080p 60 Hz. Read once, only when that layout is there.
+static bool dp4kHdmi60Switch() {
+    uint32_t value = 0u; bool gone = false;
+    const bool arg = PE_parse_boot_argn("navi48-dp4khdmi60", &value, sizeof(value));
+    if (!arg) {
+        value = dp4kReadNvram("navi48-dp4khdmi60");
+        if (value == 1u) gone = ::navi48_nvram_disarm("navi48-dp4khdmi60");
+    }
+    const bool on = n48dp4k::hdmi60_on(arg, value, gone);
+    N48LOG("dp4k: navi48-dp4khdmi60 = %u (%s)%s -> %s", value, arg ? "boot-arg" : "NVRAM", !arg && value == 1u ? (gone ? ", set to 0: this start only" : ", could NOT be set to 0: not used") : "",
+           on ? "TRIAL: 4K high rates beside HDMI 1080p 60 Hz" : "off");
+    return on;
+}
+
 uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
     const uint32_t tier = dp4kLevel();
     if (tier == 0u || !dpMainForeign() || dp4kActive()) return 1u;
@@ -289,6 +303,11 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
     if (!n48dp4k::find_4k60_base(edid, len, boot60)) return note(8u, "no 4K60 timing in EDID");
     if (ht1 != boot60.hTotal() - 1u || vt1 != boot60.vTotal() - 1u)
         return note(9u, "OTG0 live totals do not match EDID 4K60 base timing");
+    const bool withHdmi2 = (displays == 2u && !dpOneDisplay() && !dpSecondPipe1());
+    const bool own60 = withHdmi2 && dp4kHdmi60Switch();
+    if (!n48dp4k::rates_possible_beside_hdmi(withHdmi2, hdmiTrialMode(), own60)) return note(15u, n48dp4k::kHdmiBlocksRates);
+    if (own60 && !n48dp4k::hdmi60_raster(dplt_rd2(0x1c2au) & 0x7fffu, dplt_rd2(0x1c2fu) & 0x7fffu))
+        return note(16u, "navi48-dp4khdmi60: the HDMI display does not scan 1920x1080 at 60 Hz; no high rate is listed");
 
     // Determine boot stream bpc for HDR VSC SDP while at 4K60 rest.
     uint32_t bootBpc = 8u;
@@ -315,15 +334,16 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
     memcpy(st->edidBase, edid, 128u);
     st->boot60 = boot60; st->waits = waits;
 
-    const bool withHdmi2 = (displays == 2u && !dpOneDisplay() && !dpSecondPipe1());
     const unsigned streamCount = withHdmi2 ? 2u : 1u;
     const n48dml_stream hdmi165{ 1920u, 1080u, 2080u, 1136u, 48u, 3u, 32u, 389880u, 0u, 0u, 0u, 8u, 0u };
+    const n48dml_stream hdmi60{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 0u, 0u, 0u, 8u, 0u };      // (issue #44) VIC 16
+    const n48dml_stream &hdmi2 = own60 ? hdmi60 : hdmi165;
     const n48dml_mem mem{ dp2e::dml_alloc, dp2e::dml_release };
 
     auto evalDml = [&](const Edid::DetailedTiming &t, uint32_t &minDisp, uint32_t &minDpp) -> bool {
         n48dml_stream s[2]{};
         s[0] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 1u, 1u, 10u, 3u };
-        if (withHdmi2) s[1] = hdmi165;
+        if (withHdmi2) s[1] = hdmi2;
         const n48dml_clocks cMin{ 0u, { 0u, 0u }, { 448u, withHdmi2 ? 320u : 0u } };
         bzero(dmlOut, sizeof(*dmlOut));
         if (n48dml_run(s, streamCount, &cMin, &mem, dmlOut) != N48DML_OK || !dmlOut->supported || !dmlOut->programmed) return false;
@@ -353,7 +373,7 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
         s[0] = n48dml_stream{ cand.timing.hActive, cand.timing.vActive, cand.timing.hTotal(), cand.timing.vTotal(),
                               cand.timing.hSyncOffset, cand.timing.vSyncOffset, cand.timing.hSyncWidth, cand.timing.pixelClockKHz,
                               1u, 1u, 1u, 10u, 3u };
-        if (withHdmi2) s[1] = hdmi165;
+        if (withHdmi2) s[1] = hdmi2;
         const uint32_t dispClk = n48dp4k::floor_dml_clock_khz(cand.floorMhz);
         const uint32_t dppClk = cand.minDppKhz > 705882u ? cand.minDppKhz : 705882u;
         const n48dml_clocks cProg{ dispClk, { dppClk, withHdmi2 ? 392470u : 0u }, { 448u, withHdmi2 ? 320u : 0u } };
@@ -366,6 +386,10 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
         const dcn41_dp_dyn_timing dt = n48dp4k::to_dyn_timing(cand.timing);
         if (!dcn41_dp_dyn_build(&dt, dmlOut, DCN41_DP_DYN_DTO_REF_HZ, DCN41_DP_DYN_HBR3_KHZ, &st->overlays[dst], &st->targets[dst])) {
             N48LOG("dp4k: skipping %u Hz (%u kHz): dynamic overlay build failed", cand.hz, cand.timing.pixelClockKHz);
+            continue;
+        }
+        if (own60 && !dcn41_dp_dyn_add_secondary(&st->overlays[dst], dmlOut, 1u)) {
+            N48LOG("dp4k: skipping %u Hz (%u kHz): no values for the HDMI display at 60 Hz", cand.hz, cand.timing.pixelClockKHz);
             continue;
         }
         st->overlays[dst].boot_htotal_m1 = (uint16_t)(boot60.hTotal() - 1u);
@@ -426,6 +450,7 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
         N48LOG("dp4k: %s clock rebase %s: %s", extHold ? "external" : "boot", ok ? "OK" : "FAILED", rb);
     }
 
+    if (own60) dpSetHdmiOwn60(true);
     gDp4k = st;
     __atomic_store_n(&gDp4k->active, 1u, __ATOMIC_RELEASE);
     main_publish_now(1u, st->modes.rows[0].milliHz);

@@ -406,7 +406,8 @@ bool dal_dp_shared_clock_cancel_prepare(DeviceContext&dev,uint32_t token,n48shar
 // display the 4K engines are not qualified on. The same owner chain and the same sender as SharedClockAdapter::floor (DpClockOperation,
 // the HDMI / DAL owner, the DP memory policy, the shared-clock sending scope, the thermal + fixed-policy receipts the sender checks), but
 // without the qualified controller: no DTO is written, nothing is returned. Never while the qualified controllers were used in this boot.
-bool dal_foreign_clock_floor(DeviceContext &dev,uint32_t token,uint64_t epoch,uint32_t clock,uint64_t end,uint32_t *raw,uint32_t *messages,bool *attempted) {
+bool dal_foreign_clock_floor(DeviceContext &dev,uint32_t token,uint64_t epoch,uint32_t clock,uint64_t end,uint32_t *raw,uint32_t *messages,bool *attempted,bool hbr3Floor) {
+    const uint32_t minimum=hbr3Floor?948u:720u;
     if(!raw||!messages||!attempted)return false;
     *raw=0;*messages=0;*attempted=false;
     if((clock!=kClkDispclk&&clock!=kClkDppclk)||!token||!epoch||now_us()>=end)return false;
@@ -420,7 +421,7 @@ bool dal_foreign_clock_floor(DeviceContext &dev,uint32_t token,uint64_t epoch,ui
             __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)==token&&
             native_gate_ok()&&dal_gated_level()==1&&!gDal.latch.stopped&&
             dp_memory_held(token)&&dp_clock_tables(token)&&
-            gDpMemory.disp.mhz[gDpMemory.disp.count-1]>=720u&&gDpMemory.dpp.mhz[gDpMemory.dpp.count-1]>=720u;
+            gDpMemory.disp.mhz[gDpMemory.disp.count-1]>=minimum&&gDpMemory.dpp.mhz[gDpMemory.dpp.count-1]>=minimum;
     };
     if(!owns())return false;
     SmuSeq sequence;if(!sequence.held||!owns())return false;
@@ -428,7 +429,7 @@ bool dal_foreign_clock_floor(DeviceContext &dev,uint32_t token,uint64_t epoch,ui
     const auto before=gDpMemory.receipt;
     if(before==UINT64_MAX)return false;
     DalMsg m{};
-    const auto rc=dal_send_checked(dev,kMsgSetHardMinByFreq,param_hardmin(clock,720u),&m,false,end,token);
+    const auto rc=dal_send_checked(dev,kMsgSetHardMinByFreq,param_hardmin(clock,hbr3Floor?900u:720u),&m,false,end,token,false,hbr3Floor);
     if(m.refuse==0){*attempted=true;++*messages;}
     *raw=m.arg;
     if(m.refuse!=0||rc!=kIOReturnSuccess||smu_traffic_serial()!=before+1)return false;

@@ -60,7 +60,7 @@ static bool rb_read(void *ctx, uint32_t seg, uint32_t off, uint32_t *out) {
 }
 static bool rb_write(void *ctx, uint32_t seg, uint32_t off, uint32_t v) {
     auto *b = static_cast<RegBank *>(ctx);
-    if (seg == 2u && off == 0x1b89u) v = (v & ~0x100u) | ((v & 1u) ? 0x100u : 0u); // OTG0 lock status
+    if (seg == 2u && (off == 0x1b89u || off == 0x1c89u)) v = (v & ~0x100u) | ((v & 1u) ? 0x100u : 0u); // OTG0 / OTG2 lock status
     if (seg == 2u && (off == 0x4bbu || off == 0x4bdu || off == 0x4beu)) v = (v & ~0x1f00u) | ((v & 0x1fu) << 8);
     b->set(seg, off, v);
     if (seg == 2u && off == 0x1b43u) {
@@ -313,6 +313,93 @@ int main() {
             dcn41_dp_set_boot_timing(0u, 0u);
             dcn41_dp_set_no_secondary(false);
         }
+    }
+
+    // 4d. (issue #44) A second display on pipe 2 at its own timing: the reporter's 4K monitor (AOC U32G4: totals and pixel clocks from
+    // his log, reduced-blanking sync widths assumed) beside HDMI.
+    {
+        const dcn41_dp_dyn_timing aoc[] = {
+            { 3840, 2160, 4000, 2222, 48, 32, 3, 5,  888810, false, true }, { 3840, 2160, 4000, 2240, 48, 32, 3, 5, 1075250, false, true },
+            { 3840, 2160, 4160, 2222, 48, 32, 3, 5, 1331070, false, true }, { 3840, 2160, 4000, 2190, 48, 32, 3, 5, 1401600, false, true } };
+        const dcn41_dp_dyn_timing ref160{ 3840, 2160, 3936, 2230, 48, 32, 3, 5, 1404364, false, true };
+        const n48dml_stream h165{ 1920u, 1080u, 2080u, 1136u, 48u, 3u, 32u, 389880u, 0u, 0u, 0u, 8u, 0u };
+        const n48dml_stream h60{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 0u, 0u, 0u, 8u, 0u };
+        auto pair = [](const dcn41_dp_dyn_timing &t, const n48dml_stream &h, n48dml_out &out) {
+            n48dml_stream s[2] = { n48dml_stream{ t.h_active, t.v_active, t.h_total, t.v_total, t.h_front, t.v_front, t.h_sync, t.pixel_khz, 1u, 1u, 1u, 10u, 3u }, h };
+            const n48dml_clocks c{ 720000u, { 705882u, 392470u }, { 448u, 320u } };
+            const n48dml_mem mem{ test_alloc, test_release };
+            std::memset(&out, 0, sizeof(out));
+            return n48dml_run(s, 2u, &c, &mem, &out) == N48DML_OK && out.supported && out.programmed;
+        };
+        // For 1080p 165 Hz the model gives the values of the qualified profile: every one of the 15 rows exists there and 14 are equal
+        // (VUPDATE_WIDTH differs). So the rows are the right registers in the right format.
+        {
+            n48dml_out dml{}; dcn41_dp_dyn_overlay ov{}; dcn41_dp_stream_target st{};
+            CHECK(pair(ref160, h165, dml) && dcn41_dp_dyn_build(&ref160, &dml, 720000000u, 810000u, &ov, &st));
+            const unsigned before = ov.count;
+            CHECK(dcn41_dp_dyn_add_secondary(&ov, &dml, 1u) && ov.valid && ov.count == before + 15u && ov.count <= DCN41_DP_DYN_MAX_ENTRIES);
+            unsigned rows = 0, equal = 0;
+            for (unsigned i = before; i < ov.count; ++i)
+                for (const auto &p : dcn41_dp_ms_steps)
+                    if (p.stage == ov.entries[i].stage && p.segment == ov.entries[i].segment && p.offset == ov.entries[i].offset && p.mask == ov.entries[i].mask) {
+                        ++rows; if (p.value == ov.entries[i].value) ++equal; else CHECK(p.offset == 0x1c86u && ((p.value ^ ov.entries[i].value) & 0xffffu) == 0u);
+                    }
+            CHECK(rows == 15u && equal == 14u);
+        }
+        // Refusals: no second stream, a plan that is not there, a full overlay. The overlay is then not usable.
+        {
+            n48dml_out dml{}; dcn41_dp_dyn_overlay ov{}; dcn41_dp_stream_target st{};
+            CHECK(pair(aoc[3], h60, dml) && dcn41_dp_dyn_build(&aoc[3], &dml, 720000000u, 810000u, &ov, &st));
+            dcn41_dp_dyn_overlay a = ov; CHECK(!dcn41_dp_dyn_add_secondary(&a, &dml, 0u) && !a.valid);
+            a = ov; CHECK(!dcn41_dp_dyn_add_secondary(&a, nullptr, 1u) && !a.valid);
+            n48dml_out none = dml; std::memset(&none.stream[1], 0, sizeof(none.stream[1]));
+            a = ov; CHECK(!dcn41_dp_dyn_add_secondary(&a, &none, 1u) && !a.valid);
+            a = ov; CHECK(dcn41_dp_dyn_add_secondary(&a, &dml, 1u)); CHECK(!dcn41_dp_dyn_add_secondary(&a, &dml, 1u) && !a.valid);   // twice: does not fit
+            a = ov; a.valid = false; CHECK(!dcn41_dp_dyn_add_secondary(&a, &dml, 1u));
+        }
+        // The real executors, every rate: HDMI's totals and update lock are left as they were, its sync / fetch words become the 60 Hz ones,
+        // no 165 Hz value of those words is ever written, and the way back restores every word of the snapshot.
+        for (const auto &t : aoc) {
+            n48dml_out dml{}; dcn41_dp_dyn_overlay ov{}; dcn41_dp_stream_target st{};
+            CHECK(pair(t, h60, dml) && dcn41_dp_dyn_build(&t, &dml, 720000000u, 810000u, &ov, &st) && dcn41_dp_dyn_add_secondary(&ov, &dml, 1u));
+            dcn41_dp_set_no_secondary(false); dcn41_dp_set_boot_timing(3999u, 2221u); dcn41_dp_set_secondary_60(true);
+            CHECK(dcn41_dp_secondary_lock_us == 20000u);
+            RegBank rb;
+            for (unsigned i = 0; i < DCN41_DP_MS_CHECKS_COUNT; ++i) {
+                const auto &c = dcn41_dp_ms_checks[i];
+                rb.set(c.segment, c.offset, (rb.get(c.segment, c.offset) & ~c.mask) | (c.value & c.mask));
+            }
+            // the words the reporter's log shows for the live 1080p60 display
+            rb.set(2u, 0x1c2au, 0x897u); rb.set(2u, 0x1c2fu, 0x464u); rb.set(2u, 0x1c85u, 0xdu); rb.set(2u, 0x1c86u, 0x014002a8u); rb.set(2u, 0x1c87u, 0x12cu);
+            rb.set(2u, 0x7f3u, 0x00290040u); rb.set(2u, 0x7f4u, 0xd12u); rb.set(2u, 0x7f7u, 0x28080000u); rb.set(2u, 0x80cu, 0x21fc4u);
+            rb.set(2u, 0x4bdu, 0x303u); rb.set(2u, 0x04bbu, 0x303u); rb.set(2u, 0x5f4u, rb.get(2u, 0x5f4u) | 2u); rb.set(2u, 0x1c90u, 0x04000000u);
+            rb.set(2u, 0x7aau, 0x05500300u);
+            dcn41_dp_modeset ms{};
+            ms.io = { &rb, rb_read, rb_write, rb_wait, rb_now, rb_guard };
+            ms.qualifications = DCN41_DP_MS_Q_PROGRAM; ms.surface_mc = 0x8000000000ull; ms.allocation_bytes = 3840ull * 2160ull * 4ull; ms.overlay = &ov;
+            dcn41_dp_modeset_snapshot snap{};
+            CHECK(dcn41_dp160_modeset_capture(&ms, &snap) && snap.valid);
+            for (unsigned stg = 0u; stg < DCN41_DP_MS_STAGE_COUNT; ++stg) CHECK(dcn41_dp160_modeset_run(&ms, (enum dcn41_dp_modeset_stage)stg));
+            CHECK(rb.get(2u, 0x1c2au) == 0x897u && rb.get(2u, 0x1c2fu) == 0x464u && (rb.get(2u, 0x1c89u) & 0x101u) == 0u);
+            CHECK((rb.get(2u, 0x1c85u) & 0x3ffu) == 0x2cu && (rb.get(2u, 0x1c86u) & 0xffffu) == 0x226u && (rb.get(2u, 0x1c87u) & 0xffffu) == 0x39u);
+            CHECK((rb.get(2u, 0x7f3u) & 0x7fff1fffu) == 0x00290040u);      // the same word the card runs at 1080p60 already
+            CHECK((rb.get(2u, 0x7f5u) & 0x1fffffu) == 0x2e4bdu && (rb.get(2u, 0x80cu) & 0x1fffffu) == 0x2b18fu && (rb.get(2u, 0x7dbu) & 0x7fffffu) == 0x5631u);
+            CHECK((rb.get(2u, 0x1b2au) & 0x7fffu) == t.h_total - 1u && (rb.get(2u, 0x1b2fu) & 0x7fffu) == t.v_total - 1u);
+            for (const auto &w : rb.writes) {
+                CHECK(!(w.seg == 2u && (w.off == 0x1c2au || w.off == 0x1c2fu)));
+                CHECK(!(w.seg == 2u && w.off == 0x7f5u && (w.val & 0x1fffffu) == 0x10abfu) && !(w.seg == 2u && w.off == 0x80cu && (w.val & 0x1fffffu) == 0x106a5u));
+            }
+            rb.set(2u, 0x5f4u, rb.get(2u, 0x5f4u) | 2u);
+            dcn41_dp_restore60 r60{}; r60.io = { &rb, rb_read, rb_write, rb_wait, rb_now, rb_guard }; r60.snap = &snap;
+            for (unsigned stg = 0u; stg < DCN41_DP_MS_STAGE_COUNT; ++stg) CHECK(dcn41_dp160_restore60_run(&r60, (enum dcn41_dp_modeset_stage)stg));
+            for (unsigned i = 0; i < DCN41_DP_MS_SNAPSHOT_COUNT; ++i) {
+                const auto &c = dcn41_dp_ms_snapshot_regs[i];
+                if (c.segment == 2u && ((c.offset >= 0x7aau && c.offset <= 0x845u) || (c.offset >= 0x1c85u && c.offset <= 0x1c90u)))
+                    CHECK((rb.get(c.segment, c.offset) & c.mask) == snap.value[i]);
+            }
+        }
+        dcn41_dp_set_secondary_60(false); CHECK(dcn41_dp_secondary_lock_us == 5000u);
+        dcn41_dp_set_boot_timing(0u, 0u);
     }
 
     // 5. Exercise real dcn41_dp_stream_* with st170 (vid_n_interval == 2 -> 4 px/cyc) vs st120 (== 1 -> 2 px/cyc).

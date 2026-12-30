@@ -141,17 +141,19 @@ int main(int argc, char **argv) {
         auto at = [&](const std::string &s, const char *t, size_t from = 0) { return s.find(t, from); };
         const size_t np = std::string::npos;
         // the list: the depth rule replaced the 24 bpp line, after the link is known and before the rows are made
+        // (main HBR3: `target` = the link the row runs on, the firmware's link for every row that does not need HBR3)
         const size_t init = at(mr, "uint32_t mainRatesInit("), link = at(mr, "gMain.linkKhz = link;", init), fw = at(mr, "uint32_t fwBpc = n48maindepth::stream_bpc(fmt0, col0);", init);
         const size_t guard = at(mr, "n48maindepth::row_bpc(base.pixelClockKHz, link, lanes, fwBpc, false) != fwBpc) fwBpc = n48maindepth::kUnknown;", init);
-        const size_t row = at(mr, "n48maindepth::row_bpc(md.t.pixelClockKHz, link, lanes, fwBpc, lower);", init), call = at(mr, "main_call(*q, *r)", init), keep = at(mr, "memcpy(gMain.bpc, bpcOf, sizeof(gMain.bpc));", init);
+        const size_t row = at(mr, "n48maindepth::row_bpc(md.t.pixelClockKHz, target, lanes, fwBpc, lower);", init), call = at(mr, "main_call(*q, *r)", init), keep = at(mr, "memcpy(gMain.bpc, bpcOf, sizeof(gMain.bpc));", init);
         CHECK(init != np && link != np && fw != np && guard != np && row != np && call != np && keep != np);
         CHECK(link < fw && fw < guard && guard < row && row < call && call < keep);
         CHECK(at(mr, "if (md.t.pixelClockKHz > n48dp2r::link_max_khz(link, lanes)) continue;") == np);      // the old line is gone
         // the change: depth steps after both plans exist, before the allow-list judges them and before anything is written.
         // They run when the rows differ in depth, and also when the depth was taken over across a sleep (s3Depth).
-        const size_t set = at(mr, "void mainRateSet("), bld = at(mr, "const n48dp2r::Why whyBack", set), dep = at(mr, "if ((gMain.depthMixed || gMain.s3Depth) && !(", set), allow = at(mr, "out->stage = 53;", set), exec = at(mr, "rate_execute(x, w->plan, 54)", set);
+        // main HBR3: also for an HBR2 <-> HBR3 crossing, whose way back is the boot mode (backMode; = from on every other change).
+        const size_t set = at(mr, "void mainRateSet("), bld = at(mr, "const n48dp2r::Why whyBack", set), dep = at(mr, "if ((crossing || gMain.depthMixed || gMain.s3Depth) && !(", set), allow = at(mr, "out->stage = 53;", set), exec = at(mr, "rate_execute(x, w->plan, 54)", set);
         CHECK(set != np && bld != np && dep != np && allow != np && exec != np && set < bld && bld < dep && dep < allow && allow < exec);
-        CHECK(at(mr, "n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from])", dep) < allow);
+        CHECK(at(mr, "n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[backMode])", dep) < allow);
         // the switch is set before the list is built
         const size_t sw = at(nb, "n48dcn::mainRatesSetLower(nb_nvram_u32(\"navi48-mainnodepth\") != 1u);"), mi = at(nb, "n48dcn::mainRatesInit(ed, n)");
         CHECK(sw != np && mi != np && sw < mi);

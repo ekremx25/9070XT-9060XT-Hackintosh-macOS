@@ -28,9 +28,11 @@ bool rate_wr(RateRun &x, uint32_t stage, uint32_t a, uint32_t v) {
 }
 void rate_pause(uint32_t us) { if (us >= 2000u) IOSleep((us + 999u) / 1000u); else dcn_udelay(nullptr, us); }
 // One pass over the plan. stage = 54 (the change) or 57 (the way back).
-bool rate_execute(RateRun &x, const n48dp2r::Plan &p, uint32_t stage) {
+bool rate_execute(RateRun &x, const n48dp2r::Plan &p, uint32_t stage, unsigned first=0, unsigned limit=UINT32_MAX) {
     x.r->rate_steps = p.count;
-    for (unsigned i = 0; i < p.count; ++i) {
+    if (limit==UINT32_MAX) limit=p.count;
+    if (first>=limit || limit>p.count || p.count>n48dp2r::kMaxSteps) return rate_stop(x,stage,8);
+    for (unsigned i = first; i < limit; ++i) {
         x.r->rate_step = i;
         const ModeSet::Step &s = p.steps[i].op;
         if (s.op == ModeSet::Op::Delay) { rate_pause(s.arg); if (!rate_alive(x)) return rate_stop(x, stage, 3); continue; }

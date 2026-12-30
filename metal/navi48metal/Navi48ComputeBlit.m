@@ -4,6 +4,8 @@
 //
 #include "Navi48Internal.h"
 #include "n48_switchfile.h"
+#include "n48_singather.h"
+#include "n48_singather_spv.h"
 
 @implementation N48CLPad219
 - (NSString *)name { return _n; }
@@ -334,41 +336,95 @@ N48_ENCODER_NOOPS
 // module was translated with (meta local_size); otherwise the command buffer completes with an NSError instead of dispatching.
 // Binds the kernel's stage-in attributes for one dispatch (see the comment above n48sin_keep). The encoder's buffer slots of
 // the attribute numbers are replaced for the length of the dispatch and put back afterwards.
-- (void)n48Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
-    [self n48TG195Prepare];
+// Metal 320: gathers one attribute with a dispatch of n48_singather.comp (one copy region per element before: 4.4 ms for 38,535 of them).
+static VkDescriptorSetLayout n48sg_dsl; static VkPipelineLayout n48sg_layout; static VkPipeline n48sg_pipe;
+static BOOL n48sg_ready(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const VkDescriptorSetLayoutBinding b[2] = { { .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
+                                                    { .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT } };
+        const VkDescriptorSetLayoutCreateInfo di = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = b };
+        const VkPushConstantRange pr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(n48sin_pc) };
+        const VkShaderModuleCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof n48_singather_spv, .pCode = n48_singather_spv };
+        VkShaderModule sm = VK_NULL_HANDLE; VkResult r = vkCreateDescriptorSetLayout(N48R.dev, &di, NULL, &n48sg_dsl);
+        const VkPipelineLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &n48sg_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pr };
+        if (r == VK_SUCCESS) r = vkCreatePipelineLayout(N48R.dev, &li, NULL, &n48sg_layout);
+        if (r == VK_SUCCESS) r = vkCreateShaderModule(N48R.dev, &si, NULL, &sm);
+        const VkComputePipelineCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = n48sg_layout,
+            .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = sm, .pName = "main" } };
+        VkPipeline p = VK_NULL_HANDLE;
+        if (r == VK_SUCCESS) r = vkCreateComputePipelines(N48R.dev, VK_NULL_HANDLE, 1, &pi, NULL, &p);
+        if (sm) vkDestroyShaderModule(N48R.dev, sm, NULL);
+        if (r == VK_SUCCESS) n48sg_pipe = p;
+        N48LOG("Metal 320: stage-in gather shader: %s (%d)", n48sg_pipe ? "ready" : "NOT available, one copy per element as before", r);
+    });
+    return n48sg_pipe != VK_NULL_HANDLE;
+}
+- (N48Buffer *)n48SinGather:(const n48sin_pc *)pc from:(N48Buffer *)src first:(BOOL)first {
+    if (!n48sg_ready()) return nil;
+    NSError *e = nil;   // the shader writes every element: no zero fill
+    N48Buffer *tb = [[N48Buffer alloc] initWithDevice:[_cb device] length:(NSUInteger)pc->count * pc->words * 4 options:MTLResourceStorageModePrivate | N48_OPT_NOZERO error:&e];
+    const VkBuffer sb = [src vkBuffer], db = [tb vkBuffer]; if (!tb || !sb || !db) return nil;
+    const VkDescriptorSet set = [_cb n48AllocSet:n48sg_dsl]; if (!set) return nil;
+    const VkDescriptorBufferInfo bi[2] = { { sb, 0, VK_WHOLE_SIZE }, { db, 0, VK_WHOLE_SIZE } };
+    VkWriteDescriptorSet w[2];
+    for (uint32_t k = 0; k < 2; k++) w[k] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = k, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[k] };
+    vkUpdateDescriptorSets(N48R.dev, 2, w, 0, NULL);
+    [_cb n48Retain:src]; [_cb n48Retain:tb];
+    const VkCommandBuffer cmd = [_cb vk];
+    if (first) [self n48CHFlush];   // the source may be written by the dispatches before
+    _indexBound = VK_NULL_HANDLE;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, n48sg_pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, n48sg_layout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(cmd, n48sg_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
+    vkCmdDispatch(cmd, n48sin_groups(pc), 1, 1);
+    return tb;
+}
+// 0 = nothing to bind, 1 = bound (the caller puts `saved` back after the dispatch), -1 = failed. indirect: the number of threads is only
+// known to the GPU, so an attribute gets every element its source holds (at most 262,144).
+- (int)n48SinBind:(NSUInteger)threadsX indirect:(BOOL)indirect saved:(N48BufSlot *)saved {
     const uint32_t mask = (_sin && !_sinActive && _pso && !n48_is_ws()) ? [([_pso n48Real] ?: _pso) n48SinMask] : 0;
-    if (!mask) { [self n48DispatchInner:grid tpt:tpt exactThreads:exact]; return; }
-    N48BufSlot saved[31]; memcpy(saved, _st.buf, sizeof saved);
-    N48ComputePipelineState *ps = [_pso n48Real] ?: _pso;
-    const NSUInteger threadsX = exact ? grid.width : grid.width * tpt.width;
-    const NSUInteger count = _sinRegionSet && _sinRegion.size.width ? MAX(threadsX, (NSUInteger)_sinRegion.size.width) : threadsX;
+    if (!mask) return 0;
+    memcpy(saved, _st.buf, sizeof _st.buf[0] * 31);
+    N48ComputePipelineState *ps = [_pso n48Real] ?: _pso, *us = _tg195User ? ([_tg195User n48Real] ?: _tg195User) : ps;
+    const NSUInteger want = _sinRegionSet && _sinRegion.size.width ? MAX(threadsX, (NSUInteger)_sinRegion.size.width) : threadsX;
     const NSUInteger origin = _sinRegionSet ? _sinRegion.origin.x : 0;
-    static _Atomic int told, toldBad;
-    for (uint32_t a = 0; a < 31; a++) {
+    static _Atomic int told, toldBad, toldNone; BOOL gathered = NO;
+    for (uint32_t a = 0; a < 31; a++) {   // a = the slot, at = the attribute of the application's descriptor
         if (!(mask & (1u << a))) continue;
-        MTLAttributeDescriptor *ad = _sin.attributes[a];
+        uint32_t at = [ps n48SinLoc:a]; if (at == N48SIN_NONE) at = [us n48SinLoc:a]; if (at == N48SIN_NONE) at = a;
+        MTLAttributeDescriptor *ad = _sin.attributes[at];
         const MTLAttributeFormat fmt = ad.format; const NSUInteger bi = ad.bufferIndex;
-        if (fmt == MTLAttributeFormatInvalid || bi >= 31) continue;
+        if (fmt == MTLAttributeFormatInvalid || bi >= 31) {
+            if (atomic_fetch_add(&toldNone, 1) < 8) N48LOG("Metal 320: '%s' reads attribute %u (slot %u) that its stage-in descriptor does not have", [ps n48fdKernel], at, a);
+            continue;
+        }
         MTLBufferLayoutDescriptor *ld = _sin.layouts[bi];
         const NSUInteger stride = ld.stride, step = ld.stepFunction; const uint32_t fb = n48sin_fmt_bytes(fmt);
         N48Buffer *src = saved[bi].b; const NSUInteger base = saved[bi].off + ad.offset;
         const BOOL indexed = step == MTLStepFunctionThreadPositionInGridXIndexed;
+        const NSUInteger count = indirect && src ? MAX(want, (NSUInteger)n48sin_elements([src length], base + origin * stride, stride, fb, 262144u)) : want;
         if (!src || !stride || !fb || !count || count > (4u << 20) || (step != MTLStepFunctionThreadPositionInGridX && !indexed)) {
-            if (atomic_fetch_add(&toldBad, 1) < 6) N48LOG("Metal 163: stage-in attribute %u NOT handled (format %lu, buffer %lu %s, stride %lu, step function %lu, %lu elements): bound as before", a, (unsigned long)fmt, (unsigned long)bi, src ? "bound" : "UNBOUND", (unsigned long)stride, (unsigned long)step, (unsigned long)count);
+            if (atomic_fetch_add(&toldBad, 1) < 6) N48LOG("Metal 163: stage-in attribute %u NOT handled (format %lu, buffer %lu %s, stride %lu, step function %lu, %lu elements): bound as before", at, (unsigned long)fmt, (unsigned long)bi, src ? "bound" : "UNBOUND", (unsigned long)stride, (unsigned long)step, (unsigned long)count);
             continue;
         }
-        const char kind = [ps n48SinKind:a];
-        const BOOL direct = !indexed && stride == 16 && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4);
-        if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 163: stage-in attribute %u: format %lu, buffer %lu offset %lu + %lu, stride %lu, step %lu, origin %lu, %lu elements, shader type '%c' -> %s", a, (unsigned long)fmt, (unsigned long)bi,
-            (unsigned long)saved[bi].off, (unsigned long)ad.offset, (unsigned long)stride, (unsigned long)step, (unsigned long)origin, (unsigned long)count, kind,
-            direct ? "bound in place" : (!indexed && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) ? "gathered on the GPU" : "converted copy (CPU)");
-        if (direct) { _st.buf[a].b = src; _st.buf[a].off = base + origin * 16; continue; }
-        const NSUInteger sl = [src length];
-        // An attribute that needs no conversion (16 raw bytes: float4 / int4 / uint4) but sits in a wider element is gathered ON THE
+        const char kind = [ps n48SinKind:a]; const NSUInteger sl = [src length];
+        uint32_t bits = 32; const uint32_t comps = [ps n48SinComps:a bits:&bits], esz = n48sin_out_comps(comps) * bits / 8u;   // the shader reads a tight array of its own type
+        const BOOL direct = !indexed && bits == 32 && stride == esz && n48sin_words(fmt) >= comps;
+        n48sin_pc pc; const BOOL gpu = !direct && !indexed && n48sin_plan(fmt, kind, comps, bits, sl, base + origin * stride, stride, count, N48R.lim.maxStorageBufferRange, N48R.lim.maxComputeWorkGroupCount[0], &pc);
+        if (atomic_fetch_add(&told, 1) < 16) N48LOG("Metal 163: stage-in attribute %u (slot %u): format %lu, buffer %lu offset %lu + %lu, stride %lu, step %lu, origin %lu, %lu elements%s, shader type '%c' %u x %u bits -> %s", at, a, (unsigned long)fmt, (unsigned long)bi,
+            (unsigned long)saved[bi].off, (unsigned long)ad.offset, (unsigned long)stride, (unsigned long)step, (unsigned long)origin, (unsigned long)count, indirect ? " (indirect dispatch)" : "", kind, comps, bits,
+            direct ? "bound in place" : gpu ? "gathered by a dispatch" : "copied (one region per element, or by the CPU)");
+        if (direct) { _st.buf[a].b = src; _st.buf[a].off = base + origin * stride; continue; }
+        if (gpu) {
+            N48Buffer *tb = [self n48SinGather:&pc from:src first:!gathered];
+            if (tb) { gathered = YES; _st.buf[a].b = tb; _st.buf[a].off = 0; continue; }
+        }
+        // Without the gather shader (an offset or stride that is not a multiple of 4, no pipeline): 16 raw bytes (float4 / int4 / uint4) are still gathered ON THE
         // GPU: one copy region per element into a temporary buffer of 16-byte elements. Exact at execution time, and it works for a buffer
         // without CPU contents (Rise of the Tomb Raider: two float4 attributes at offsets 0 and 16 of 32-byte elements in buffer 30, which
         // is usually GPU-only: Metal 163 said "no CPU contents: bound as before" for those and nothing changed on the screen).
-        if (!indexed && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) {
+        if (!indexed && esz == 16 && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) {
             NSUInteger avail = 0;
             if (base + origin * stride + 16 <= sl) avail = (sl - (base + origin * stride) - 16) / stride + 1;
             const NSUInteger n_ = MIN(count, avail);
@@ -378,7 +434,7 @@ N48_ENCODER_NOOPS
             if (tb && (rg || !n_)) {
                 for (NSUInteger i = 0; i < n_; i++) rg[i] = (VkBufferCopy){ .srcOffset = base + (origin + i) * stride, .dstOffset = i * 16, .size = 16 };
                 [_cb n48Retain:src]; [_cb n48Retain:tb];
-                if (n_) { [self n48CHFlush]; vkCmdCopyBuffer([_cb vk], [src vkBuffer], [tb vkBuffer], (uint32_t)n_, rg); n48_full_barrier([_cb vk]); _sinGpu = YES; }   // the source may be written by the dispatches before
+                if (n_) { [self n48CHFlush]; vkCmdCopyBuffer([_cb vk], [src vkBuffer], [tb vkBuffer], (uint32_t)n_, rg); n48_full_barrier([_cb vk]); _sinGpu = YES; gathered = NO; }   // the source may be written by the dispatches before
                 free(rg);
                 _st.buf[a].b = tb; _st.buf[a].off = 0;
                 continue;
@@ -395,25 +451,33 @@ N48_ENCODER_NOOPS
             if (atomic_fetch_add(&toldBad, 1) < 6) N48LOG("Metal 163: stage-in attribute %u needs a converted copy but its %s buffer has no CPU contents: bound as before", a, sp ? "index" : "source");
             continue;
         }
-        uint32_t *tmp = (uint32_t *)calloc(count, 16);
+        uint8_t *tmp = (uint8_t *)calloc(count, esz);
         if (!tmp) continue;
         for (NSUInteger i = 0; i < count; i++) {
             NSUInteger e = origin + i;
             if (indexed) { if ((e + 1) * isz > il) continue; if (isz == 2) { uint16_t h; memcpy(&h, ip + e * 2, 2); e = h; } else { uint32_t u; memcpy(&u, ip + e * 4, 4); e = u; } }
-            const NSUInteger at = base + e * stride;
-            if (at + fb > sl) continue;   // outside the buffer: the element stays zero
-            (void)n48sin_decode(fmt, sp + at, kind, tmp + i * 4);
+            const NSUInteger src_ = base + e * stride;
+            if (src_ + fb > sl) continue;   // outside the buffer: the element stays zero
+            uint32_t v4[4]; if (n48sin_decode(fmt, sp + src_, kind, v4)) (void)n48sin_pack(v4, kind, comps, bits, tmp + i * esz);
         }
         N48Buffer *nb = nil; NSUInteger no = 0;
-        const BOOL okc = [_cb n48Bytes:tmp length:count * 16 buffer:&nb offset:&no];
+        const BOOL okc = [_cb n48Bytes:tmp length:count * esz buffer:&nb offset:&no];
         free(tmp);
-        if (!okc) { memcpy(_st.buf, saved, sizeof saved); _sinGpu = NO; return; }
+        if (!okc) { memcpy(_st.buf, saved, sizeof _st.buf[0] * 31); _sinGpu = NO; return -1; }
         _st.buf[a].b = nb; _st.buf[a].off = no;
     }
+    if (gathered) { n48_full_barrier([_cb vk]); _sinGpu = YES; }   // one barrier for all of them
     _sinActive = YES;
+    return 1;
+}
+- (void)n48SinDone:(const N48BufSlot *)saved { _sinActive = NO; _sinGpu = NO; memcpy(_st.buf, saved, sizeof _st.buf[0] * 31); }
+- (void)n48Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
+    [self n48TG195Prepare];
+    N48BufSlot saved[31];
+    const int sn = [self n48SinBind:exact ? grid.width : grid.width * tpt.width indirect:NO saved:saved];
+    if (sn < 0) return;
     [self n48DispatchInner:grid tpt:tpt exactThreads:exact];
-    _sinActive = NO; _sinGpu = NO;
-    memcpy(_st.buf, saved, sizeof saved);
+    if (sn) [self n48SinDone:saved];
 }
 // ---------------------------------------------------------------------------------------------------------------
 // Metal 303 (n48_tonereuse.h): an HDR video picture is tone-mapped once, not once per composite. Only WindowServer, only macOS's own tone-mapping kernels ("Mac_..."),
@@ -746,6 +810,13 @@ static void n48r303_log_locked(uint64_t now) {
     if (r303 == 1) [self n48Store303:&k303 out:out303];
 }
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset threadsPerThreadgroup:(MTLSize)tpt {
+    N48BufSlot saved[31]; int sn = 0;   // Metal 320: the stage inputs of an indirect dispatch (hull shaders written as kernels) were never bound
+    if (_sin && !_sinActive && !_ended && _pso && ![_cb n48Error]) { if (_batchN) [self n48FlushIndices]; [self n48TG195Prepare]; sn = [self n48SinBind:0 indirect:YES saved:saved]; }
+    if (sn < 0) return;
+    [self n48DispatchIndirectInner:buffer offset:offset tpt:tpt];
+    if (sn) [self n48SinDone:saved];
+}
+- (void)n48DispatchIndirectInner:(id)buffer offset:(NSUInteger)offset tpt:(MTLSize)tpt {
     if (_batchN) [self n48FlushIndices];
     _indexBound = VK_NULL_HANDLE;
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }

@@ -769,6 +769,8 @@ kern_return_t cp_gfx_mqd_init(const DeviceContext &dev, CPContext &cp);
 struct GfxUserqMqdIn {
     uint64_t mqd_mc, ring_va, rptr_va, wptr_va, shadow_va, csa_va, fence_mc;
     uint32_t ring_dwords, doorbell_dw;
+    uint32_t hqd_priority;   // CP_GFX_HQD_QUEUE_PRIORITY.PRIORITY_LEVEL (0 for an application, n48_recprio_pure.h)
+    uint32_t hqd_slice;      // CP_GFX_HQD_QUANTUM.QUANTUM_DURATION, bits 13:8 (0 = the register's default, 10)
 };
 kern_return_t cp_gfx_userq_mqd_fill(uint32_t *m, const GfxUserqMqdIn &in);
 

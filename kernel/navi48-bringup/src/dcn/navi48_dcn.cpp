@@ -115,6 +115,9 @@ extern "C" {
 // 869: the headers below are C++ (namespaces, templates); 853 .. 868 had them inside the block above by accident (harmless then: inline functions only)
 #include "navi48_dp2_pure.h"   // (C3, M-A) the pure half of the second DisplayPort link (+ ../Navi48Dp2ABI.h)
 #include "navi48_dp2_rate_pure.h"   // (C3 S2b) the step list of a refresh-rate change of the second DisplayPort display
+#include "navi48_main_hbr3_plan.h"
+#include "navi48_main_hbr3_link.h"
+#include "navi48_main_hbr3_keep.h"
 #include "navi48_main_depth_pure.h"   // What the main display's link carries at the stream's real depth
 #include "navi48_dp2_hotplug_pure.h"   // The hot-plug watcher's decisions
 #include "navi48_dp2_modes_pure.h"   // (S3b) the second display's mode table from its EDID
@@ -332,6 +335,12 @@ uint64_t gScanFmtSwitches = 0;
 // plane restore), drops the scan lock, and then only stores atomic words (modeHoldSessionClosed): no DAL call, no sleep and no gMtLock anywhere under the client lock. No DAL / PMFW call is made under any of the locks.
 n48mt::State gMt;
 IOLock *gMtLock = nullptr;
+IOLock *gAudioLock = nullptr;        // the sound path of a DisplayPort/HDMI stream (navi48_audio_path.inc); lock order: gDpLtBusy -> gAudioLock
+struct AudioSecGuard {
+	IOLock *lock;
+	AudioSecGuard() : lock(__atomic_load_n(&gAudioLock, __ATOMIC_ACQUIRE)) { if (lock) IOLockLock(lock); }
+	~AudioSecGuard() { if (lock) IOLockUnlock(lock); }
+};
 volatile uint32_t gMtHoldAlive = 0;   // Hold runner threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 volatile uint32_t gMtWdAlive = 0;   // watchdog threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 

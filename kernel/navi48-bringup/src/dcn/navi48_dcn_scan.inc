@@ -815,6 +815,19 @@ uint32_t dpSecondaryFrames(uint32_t raw){
     if(!dpOneDisplay())return raw;
     return static_cast<uint32_t>((::now_ns()/1000ull)*165ull/1000000ull)&0xffffffu;
 }
+// (issue #44) the second display on pipe 2 (HDMI) at 1080p 60 Hz beside a 4K high rate. Decided once, by dp4kInit (navi48_dp4k_init.inc), when
+// the switch navi48-dp4khdmi60 is on: every rate check of the engines then wants 60 frames a second from it instead of 165.
+static uint32_t gDpHdmiOwn60=0;
+bool dpHdmiOwn60(){return __atomic_load_n(&gDpHdmiOwn60,__ATOMIC_ACQUIRE)!=0u;}
+uint32_t dpSecondaryHz(){return dpHdmiOwn60()?60u:165u;}
+void dpSetHdmiOwn60(bool on){__atomic_store_n(&gDpHdmiOwn60,on?1u:0u,__ATOMIC_RELEASE);dcn41_dp_set_secondary_60(on);
+ N48LOG("DP transitions: second display on HDMI: %s",on?"1080p 60 Hz at its own timing (TRIAL, navi48-dp4khdmi60)":"1080p 165 Hz (the qualified layout)");}
+// RDNA4FB's publication (Navi48DpMode2.h, one ABI with released versions) wants the second display's frames at 165 Hz. At 60 Hz the count is checked
+// here against 60 and handed over as the frames 165 Hz has in the same window, as with one display (dpSecondaryFrames). A wrong count goes as it is: refused there.
+uint32_t dpSecondaryPublished(uint32_t frames,uint64_t us){
+    if(!dpHdmiOwn60()||!n48dpmode2::rate(frames,us,60u))return frames;
+    return static_cast<uint32_t>((us*165ull+500000ull)/1000000ull);
+}
 #include "navi48_dp_scan_abort.inc"
 void scanDpHoldFault(uint32_t generation) {
     IOLock *l=gScan.lock;if(!l)return;IOLockLock(l);

@@ -63,10 +63,15 @@ uint32_t n48dml_digest(const struct n48dml_out *out) {
     return h;
 }
 int n48dml_run(const struct n48dml_stream *streams, unsigned count, const struct n48dml_clocks *clocks, const struct n48dml_mem *mem, struct n48dml_out *out) {
+    return n48dml_run_pitch(0, streams, count, clocks, mem, out);
+}
+int n48dml_run_pitch(unsigned pitch, const struct n48dml_stream *streams, unsigned count, const struct n48dml_clocks *clocks, const struct n48dml_mem *mem, struct n48dml_out *out) {
     if (!out) return N48DML_BAD_ARG;
     memset(out, 0, sizeof(*out));
     if (!streams || !mem || !mem->alloc || !mem->release || count < 1 || count > 2) return N48DML_BAD_ARG;
     for (unsigned i = 0; i < count; ++i) if (!sane(&streams[i])) return N48DML_BAD_ARG;
+    if (pitch && (count != 1 || !streams[0].dp || pitch < streams[0].width ||
+                  pitch - streams[0].width >= 64u || (pitch & 63u))) return N48DML_BAD_ARG;
     struct dml2_instance *instance = mem->alloc(sizeof(*instance));
     struct dml2_initialize_instance_in_out *init = mem->alloc(sizeof(*init));
     struct dml2_display_cfg *cfg = mem->alloc(sizeof(*cfg));
@@ -86,6 +91,7 @@ int n48dml_run(const struct n48dml_stream *streams, unsigned count, const struct
         cfg->overrides.power_management.g6_temp_read_pstate_disable = true;
         cfg->overrides.power_management.g7_ppt_pstate_disable = true;
         for (unsigned i = 0; i < count; ++i) { stream(&cfg->stream_descriptors[i], &streams[i]); plane(&cfg->plane_descriptors[i], i, streams[i].width, streams[i].height); }
+        if (pitch) cfg->plane_descriptors[0].surface.plane0.pitch = pitch;
         /* the clocks the card REALLY runs (the model's own "HW specific overrides"): the display clock and each stream's pipe clock */
         if (clocks && clocks->dispclk_khz) cfg->overrides.hw.dispclk_mhz = clocks->dispclk_khz / 1000.0;
         for (unsigned i = 0; i < count; ++i) if (clocks && clocks->dppclk_khz[i]) cfg->plane_descriptors[i].overrides.hw.dppclk_mhz = clocks->dppclk_khz[i] / 1000.0;

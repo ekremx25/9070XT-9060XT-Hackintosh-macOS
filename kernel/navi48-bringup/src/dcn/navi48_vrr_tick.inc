@@ -11,7 +11,6 @@ namespace {
 thread_call_t gVrrCall = nullptr;
 IOLock *gVrrLookLock = nullptr;      // one user of the gVrrProg bracket at a time: the tick, or a DDC phase of the second display (navi48_dp2_i2c.inc)
 volatile uint32_t gVrrClosing = 0, gVrrArmed = 0;
-IOLock *gAudioLock = nullptr;        // the sound path of a DisplayPort stream (navi48_audio_path.inc)
 volatile uint32_t gVrr2Want = 0, gVrr2MinHz = 0, gVrr2Rate = 0, gVrr2Changes = 0;   // set by the nub (dp2VrrWant)
 uint64_t gVrrLooks = 0, gVrrBusyLooks = 0;
 // No display operation holds the display or one of the engines (read after gVrrProg is raised: the Dekker pair of vrrOpBegin)
@@ -46,6 +45,7 @@ void vrrLookMain() {
 		else if (!__atomic_load_n(&gDpLiveHz, __ATOMIC_ACQUIRE) || s.rateId < 2u || s.rateId != liveId) why = "the link is not live at the Variable mode's rate";
 	} else {
 		if (!gMain.ready) why = "the foreign monitor's rates are not ready";
+		else if (n48hbr3::liveMode(s.rateId,gMain.hbr3Mask)) why = "a rate on HBR3 is fixed refresh only";
 		else if (s.rateId == 0u || gMain.rate != s.rateId) why = "OTG0 does not scan the Variable mode's row yet";
 		else if (mainRateBusy()) why = "a rate change runs";
 	}
@@ -92,7 +92,7 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 		__atomic_store_n(&gVrrProg, 1u, __ATOMIC_SEQ_CST);
 		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); audioLook(); }   // Hdr2Look = the second display's HDR packet; audioLook = the sound of a DisplayPort monitor
 		else { ++gVrrBusyLooks;    // an operation holds the display: it turns the ranges off itself; next look
-			if (hdr2InsideVideoHold()) { vrrHdrInsideVideoHold(); hdr2Look(); } }   // The holder is the video engine: the second display's HDR packet still follows macOS
+			if (hdr2InsideVideoHold()) { vrrHdrInsideVideoHold(); hdr2Look(); audioLook(); } }   // The holder is the video engine: the second display's HDR packet still follows macOS, and the sound comes back
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
 		IOLockUnlock(gVrrLookLock);
 		// HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the

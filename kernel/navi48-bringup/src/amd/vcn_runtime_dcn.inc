@@ -8,6 +8,9 @@ static uint32_t vcnLitMask(){
 }
 bool vcnMainAlone(){
  if(!gDcn.dev||!gDcn.armed)return false;
+ // Main HBR3 (dcn/navi48_main_hbr3.h): a change of the link needs the display lock and the boot's DCF clock; a powered video engine holds the first and may move
+ // the second. So with navi48-mainhbr3=2 the lone-display lease is off, as before 0.1.191: no hardware video.
+ if(gFclkIO.hbr3Trial)return false;
  uint32_t t=0;
  return dpForeignHold(&t,nullptr,nullptr)&&n48dpvideo::eligibleAlone(n48vcn50::mode2(),dpMainForeign(),amdgpu::card().kind==amdgpu::CardKind::Navi48,
    dp2e::slot_up()||dp2e::gLinkLive,dp4kActive()||dp4kPromoted()||modeTrialBusy()||gDp160ForwardOwner||gTrialGate.phase()==1u,dp2e::gHdmiLive,vcnLitMask(),t);

@@ -46,10 +46,13 @@ struct Live {
     bool hardwareQualified; // explicit integration evidence; never inferred from opt-in
     bool cursorReady; // provider reports boot hardware cursor ready; owned image capture still required
     uint32_t expectedOtg0H = 0, expectedOtg0V = 0; // 0 = legacy reference 4K60 totals (kMainH / kMainV)
+    bool hdmiOwn60 = false;                          // (issue #44) the engines run beside 1080p 60 Hz on HDMI in this boot (navi48-dp4khdmi60)
 };
 // HDMI 1080p165 = navi48_hdmi_mode_plans.h mode 4 (2080 x 1136): the timing the 4K120 SECONDARY_SYNC values were computed for
 // (dp-high-refresh/dfs621/4k120odm2-disp621.json secondary_timing). The main is the installed 4K60 (4000 x 2222).
 constexpr uint32_t kMainH = 3999, kMainV = 2221, kHdmiH = 2079, kHdmiV = 1135, kHdmiMode165 = 4;
+constexpr uint32_t kHdmi60H = 2199, kHdmi60V = 1124;   // 1080p 60 Hz (VIC 16): HDMI mode 1
+constexpr bool hdmi_raster_ok(bool own60, uint32_t h, uint32_t v) { return own60 ? (h == kHdmi60H && v == kHdmi60V) : (h == kHdmiH && v == kHdmiV); }
 inline Pre pre_check(const Live &l) {
     if (!l.armed) return PreNotArmed;
     if (!l.hardwareQualified) return PreUnqualified;
@@ -62,10 +65,10 @@ inline Pre pre_check(const Live &l) {
     const uint32_t wantV = l.expectedOtg0V ? l.expectedOtg0V : kMainV;
     if (l.otg0H != wantH || l.otg0V != wantV) return PreMainTiming;
 // DP51-BEGIN
-    if (l.otg2H == 2199u && l.otg2V == 1124u && l.hdmiMode == 1u) return PreHdmiOwnTimingUnqualified;
+    if (!l.hdmiOwn60 && l.otg2H == kHdmi60H && l.otg2V == kHdmi60V && l.hdmiMode == 1u) return PreHdmiOwnTimingUnqualified;
 // DP51-END
-    if (l.otg2H != kHdmiH || l.otg2V != kHdmiV) return PreHdmiTiming;
-    if (l.hdmiMode != kHdmiMode165) return PreHdmiMode;
+    if (!hdmi_raster_ok(l.hdmiOwn60, l.otg2H, l.otg2V)) return PreHdmiTiming;
+    if (l.hdmiMode != (l.hdmiOwn60 ? 1u : kHdmiMode165)) return PreHdmiMode;
     if (!l.dig1DpSst) return PreDig1;
     if (!l.profile60Valid) return PreProfile60;
     if (!l.scanAcquired) return PreScanNotAcquired;

@@ -33,6 +33,7 @@ CXXFLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -pthre
 DISPLAY=(src/dcn/navi48_rx4_sources.cpp "$OUT/libdml.a")
 DCN_CUR=("$OUT/dcn41_dp_cursor.o")
 DP4K=("$OUT/libdcn41dp.a" "$OUT/libdml.a")
+HBR3=(-I../dcn41 src/dcn/navi48_rx4_sources.cpp "$OUT/libdcn41core.a" "$OUT/libdml.a")
 
 # test file | extra sources
 TESTS=(
@@ -40,8 +41,10 @@ TESTS=(
   "tests/appvis_test.cpp|"
   "tests/audio_path_test.cpp|"
   "tests/hdmi3_mode_test.cpp|"
+  "tests/dp2_hdmi_audio_test.cpp|"
   "tests/auto_depth_test.cpp|"
   "tests/boost_test.cpp|"
+  "tests/recprio_test.cpp|"
   "tests/bootarg_cache_test.cpp|"
   "tests/capnotice_test.cpp|"
   "tests/fairq_test.cpp|"
@@ -116,6 +119,8 @@ TESTS=(
   "tests/g2/scanned_base_test.cpp|DISPLAY"
   "tests/g2/main_why_test.cpp|DISPLAY"
   "tests/g3/main_depth_test.cpp|DISPLAY"
+  "tests/g4/main_hbr3_plan_test.cpp|HBR3"
+  "tests/g4/main_hbr3_link_test.cpp|HBR3"
   "tests/hdmi4k/hdmi4k_test.cpp|DISPLAY"
   "tests/hdmi4k/second_sizes_test.cpp|DISPLAY"
   "tests/hp2/hdmic_adopt_test.cpp|DISPLAY"
@@ -177,6 +182,16 @@ build_dcn41_dp() {
   ar rcs "$OUT/libdcn41dp.a" "$OUT"/dcn41dp/*.o
 }
 
+build_dcn41_core() {
+  mkdir -p "$OUT/dcn41core"
+  local f
+  for f in ../dcn41/dcn41_allow.c ../dcn41/dcn41_dmub.c ../dcn41/dcn41_core.c; do
+    clang -std=c11 -O1 -Wall -Wextra -I../dcn41 \
+      -c "$f" -o "$OUT/dcn41core/$(basename "$f" .c).o" || return 1
+  done
+  ar rcs "$OUT/libdcn41core.a" "$OUT"/dcn41core/*.o
+}
+
 pass=0; fail=0; failed=()
 run_one() {   # $1 = "test|extra"
   local t=${1%%|*} extra=${1#*|} name exe log
@@ -184,6 +199,7 @@ run_one() {   # $1 = "test|extra"
   if [ "$extra" = DISPLAY ]; then srcs=("${DISPLAY[@]}")
   elif [ "$extra" = DCN_CUR ]; then srcs=("${DCN_CUR[@]}")
   elif [ "$extra" = DP4K ]; then srcs=("${DP4K[@]}")
+  elif [ "$extra" = HBR3 ]; then srcs=("${HBR3[@]}")
   elif [ -n "$extra" ]; then read -r -a srcs <<< "$extra"; fi
   name=$(echo "${t#tests/}" | tr / _); name=${name%.cpp}
   exe="$OUT/$name"; log="$OUT/$name.log"
@@ -203,19 +219,21 @@ run_one() {   # $1 = "test|extra"
 }
 
 if [ -n "$ONLY" ]; then
-  sel=(); need_dml=0; need_dcn_cur=0; need_dcn41=0
+  sel=(); need_dml=0; need_dcn_cur=0; need_dcn41=0; need_core=0
   for e in "${TESTS[@]}" ${STALE[@]+"${STALE[@]}"}; do
     case "${e%%|*}" in *"$ONLY"*)
       sel+=("$e")
       [ "${e#*|}" = DISPLAY ] && need_dml=1
       [ "${e#*|}" = DCN_CUR ] && need_dcn_cur=1
       [ "${e#*|}" = DP4K ] && { need_dml=1; need_dcn41=1; }
+      [ "${e#*|}" = HBR3 ] && { need_dml=1; need_core=1; }
     ;; esac
   done
   [ ${#sel[@]} -gt 0 ] || { echo "no test path contains '$ONLY'" >&2; exit 2; }
   if [ "$need_dml" = 1 ]; then build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }; fi
   if [ "$need_dcn_cur" = 1 ]; then build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }; fi
   if [ "$need_dcn41" = 1 ]; then build_dcn41_dp || { echo "could not build ../dcn41 for the dp4k tests" >&2; exit 1; }; fi
+  if [ "$need_core" = 1 ]; then build_dcn41_core || { echo "could not build ../dcn41 for the HBR3 tests" >&2; exit 1; }; fi
   for e in "${sel[@]}"; do run_one "$e"; done
   echo "kernel host tests: $pass passed, $fail failed"
   [ "$fail" = 0 ]; exit
@@ -223,6 +241,7 @@ fi
 build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }
 build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }
 build_dcn41_dp || { echo "could not build ../dcn41 for the dp4k tests" >&2; exit 1; }
+build_dcn41_core || { echo "could not build ../dcn41 for the HBR3 tests" >&2; exit 1; }
 # The generated pipe-exchange table must match the plans it was made from.
 if python3 tools/gen-pipeswap.py --check; then printf 'pass        %s\n' "tools/gen-pipeswap.py --check"; pass=$((pass + 1))
 else printf 'FAIL        %s\n' "tools/gen-pipeswap.py --check"; fail=$((fail + 1)); failed+=("gen-pipeswap"); fi

@@ -1,0 +1,483 @@
+diff -ruN a/src/amd/common/darwin/test/ibpool_cs_test.c b/src/amd/common/darwin/test/ibpool_cs_test.c
+--- a/src/amd/common/darwin/test/ibpool_cs_test.c	1970-01-01 02:00:00.000000000 +0200
++++ b/src/amd/common/darwin/test/ibpool_cs_test.c	2026-12-29 21:49:09.913603205 +0300
+@@ -0,0 +1,53 @@
++/* SPDX-License-Identifier: MIT
++ * Host test: the REAL radv_amdgpu_cs.c (included below) with a stand-in for buffers and for the kernel's job numbers. It proves that the IB pool is
++ * really used by a command stream that grows, is submitted and reset (Metal 318 never used it: it tested bo->cpu_map, which macOS leaves NULL). */
++#include "radv_amdgpu_cs.c"
++#include "util/simple_mtx.c"
++#include "util/u_call_once.c"
++#include <assert.h>
++#include <time.h>
++int64_t os_time_get_nano(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ll + t.tv_nsec; }
++static uint64_t emitted, retired; static unsigned made, freed; static int stub_bad;
++struct tbo { struct radv_amdgpu_winsys_bo b; void *mem; uint64_t busy_until; };
++int acd_kext_wait_seq(struct acd_kext *k, uint64_t seq, uint64_t ns, bool *busy, struct acd_wait_status *st)
++{ assert(k && seq == 0 && ns == 0); *busy = false; st->retired = retired; st->emitted = emitted; return 0; }
++struct acd_kext *ac_drm_darwin_kext(ac_drm_device *dev, uint32_t *m) { return (struct acd_kext *)0x1000; }
++static VkResult t_create(struct radeon_winsys *w, uint64_t size, unsigned al, enum radeon_bo_domain d, enum radeon_bo_flag f, unsigned pr, uint64_t va, struct radeon_winsys_bo **out)
++{ struct tbo *t = calloc(1, sizeof *t); t->mem = calloc(1, size); t->b.base.size = size; t->b.base.initial_domain = d; t->b.base.va = (uint64_t)(uintptr_t)t->mem; t->b.bo_handle = ++made; *out = &t->b.base; return VK_SUCCESS; }
++static void t_destroy(struct radeon_winsys *w, struct radeon_winsys_bo *b) { struct tbo *t = (struct tbo *)b; freed++; free(t->mem); free(t); }
++static void *t_map(struct radeon_winsys *w, struct radeon_winsys_bo *b, bool fixed, void *a) { return ((struct tbo *)b)->mem; } /* as on macOS: cpu_map stays NULL */
++/* not linked: the parts of Mesa this path only touches at its edge */
++__attribute__((weak)) void _mesa_hash_table_destroy(struct hash_table *h, void (*d)(struct hash_entry *)) {}
++int main(void)
++{
++   static struct radv_amdgpu_winsys ws; static __typeof__(*ws.alloc_tracker) at; ws.alloc_tracker = &at; struct { struct ac_cmdbuf *cs; uint64_t end; } fr[3] = {{0}};
++   radv_amdgpu_cs_init_functions(&ws);
++   ws.base.buffer_create = t_create; ws.base.buffer_destroy = t_destroy; ws.base.buffer_map = t_map;
++   ws.info.gfx_level = GFX12; ws.info.has_graphics = true; ws.info.ip[AMD_IP_GFX].ib_alignment = 256; ws.info.ip[AMD_IP_GFX].ib_pad_dw_mask = 7; ws.chain_ib = true;
++   simple_mtx_init(&ws.ibpool_lock, mtx_plain); ws.ibpool_on = getenv("NOPOOL") == NULL;
++   const unsigned chunks = 7; unsigned made_at = 0, freed_at = 0;
++   for (unsigned f = 0; f < 200; f++) {
++      unsigned i = f % 3;
++      if (f == 20) { made_at = made; freed_at = freed; }
++      if (!fr[i].cs) fr[i].cs = ws.base.cs_create(&ws.base, AMD_IP_GFX, false);
++      else { if (retired < fr[i].end) retired = fr[i].end; ws.base.cs_reset(fr[i].cs); }
++      struct ac_cmdbuf *c = fr[i].cs;
++      for (unsigned dw = 0; dw < chunks * 262144u; dw += 64) {
++         if (c->max_dw - c->cdw < 64) ws.base.cs_grow(c, 64);
++         for (unsigned k = 0; k < 64; k++) c->buf[c->cdw++] = f * 1000003u + dw + k;
++      }
++      VkResult r = ws.base.cs_finalize(c); assert(r == VK_SUCCESS);
++      /* what the frames still running wrote must be untouched */
++      emitted += 100; fr[i].end = emitted;
++      struct radv_amdgpu_cs *me = radv_amdgpu_cs(c);
++      for (unsigned j = 0; j < 3; j++) if (j != i && fr[j].cs && fr[j].end > retired) {
++         struct radv_amdgpu_cs *o = radv_amdgpu_cs(fr[j].cs);
++         for (unsigned a = 0; a < me->num_ib_buffers; a++) for (unsigned b = 0; b < o->num_ib_buffers; b++) if (me->ib_buffers[a].bo == o->ib_buffers[b].bo) stub_bad++;
++      }
++   }
++   const unsigned m = made - made_at, x = freed - freed_at;
++   printf("180 frames of %u MiB: %u buffers made, %u freed (pool: reused %llu, in it %u)\n", chunks, m, x, (unsigned long long)ws.ibpool.reused, ws.ibpool.n);
++   if (stub_bad) { printf("FAIL: %d chunks of a running frame were used again\n", stub_bad); return 1; }
++   if (ws.ibpool_on ? (m > 3 || x > 3 || ws.ibpool.reused < 500) : m < 500) { printf("FAIL\n"); return 1; }
++   printf("PASS\n"); return 0;
++}
+diff -ruN a/src/amd/common/darwin/test/ibpool_test.c b/src/amd/common/darwin/test/ibpool_test.c
+--- a/src/amd/common/darwin/test/ibpool_test.c	1970-01-01 02:00:00.000000000 +0200
++++ b/src/amd/common/darwin/test/ibpool_test.c	2026-12-29 21:47:29.675310915 +0300
+@@ -0,0 +1,67 @@
++/* SPDX-License-Identifier: MIT
++ * Host test of radv_darwin_ibpool.h. Build: cc -I../../../vulkan/winsys/amdgpu ibpool_test.c && ./a.out */
++#include "radv_darwin_ibpool.h"
++#include <stdio.h>
++#include <stdlib.h>
++#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
++#define MIB (1u << 20)
++#define S 1000000000ull
++static void *P(uintptr_t i) { return (void *)(i * 4096); }
++
++int main(void)
++{
++   struct n48_ibpool p = {0};
++   /* small ones and NULL are never kept */
++   CHECK(!n48_ibpool_put(&p, P(1), 80 * 1024, 0, 1, 1, N48_IBPOOL_VRAM_BYTES) && !n48_ibpool_put(&p, NULL, MIB, 0, 1, 1, N48_IBPOOL_VRAM_BYTES) && p.n == 0);
++   /* a chunk is not handed out while a job of its time may run */
++   CHECK(n48_ibpool_put(&p, P(1), MIB, 0, 100, S, N48_IBPOOL_VRAM_BYTES) && p.bytes == MIB);
++   CHECK(!n48_ibpool_take(&p, MIB, 0, 99) && p.n == 1);
++   CHECK(!n48_ibpool_take(&p, MIB, 1, 100) && !n48_ibpool_take(&p, MIB / 2, 0, 100)); /* another kind, another size */
++   CHECK(n48_ibpool_take(&p, MIB, 0, 100) == P(1) && p.n == 0 && p.bytes == 0);
++   CHECK(!n48_ibpool_take(&p, MIB, 0, 100));
++   /* newer busy ones are skipped for an older free one */
++   CHECK(n48_ibpool_put(&p, P(1), MIB, 0, 10, S, N48_IBPOOL_VRAM_BYTES) && n48_ibpool_put(&p, P(2), MIB, 0, 20, S, N48_IBPOOL_VRAM_BYTES) && n48_ibpool_put(&p, P(3), MIB, 0, 30, S, N48_IBPOOL_VRAM_BYTES));
++   CHECK(n48_ibpool_take(&p, MIB, 0, 25) == P(2) && n48_ibpool_take(&p, MIB, 0, 25) == P(1) && !n48_ibpool_take(&p, MIB, 0, 25) && p.n == 1);
++   /* idle: the oldest, only when its job is over, one a call: after 5 s when nothing runs, after 30 s in any case */
++   CHECK(n48_ibpool_put(&p, P(4), MIB, 0, 40, 2 * S, N48_IBPOOL_VRAM_BYTES));
++   CHECK(!n48_ibpool_trim(&p, 100, 100, 6 * S) && !n48_ibpool_trim(&p, 29, 29, 60 * S) && !n48_ibpool_trim(&p, 100, 100, 0));
++   CHECK(!n48_ibpool_trim(&p, 100, 101, 31 * S));
++   CHECK(n48_ibpool_trim(&p, 100, 100, 6 * S + 1) == P(3) && !n48_ibpool_trim(&p, 100, 100, 6 * S + 1) && p.n == 1);
++   CHECK(!n48_ibpool_trim(&p, 100, 101, 32 * S) && p.n == 1);
++   CHECK(n48_ibpool_pop(&p) == P(4) && !n48_ibpool_pop(&p) && p.bytes == 0);
++   /* bounds */
++   unsigned kept = 0;
++   for (uintptr_t i = 1; i <= 100; i++) kept += n48_ibpool_put(&p, P(i), MIB, 0, i, S, N48_IBPOOL_VRAM_BYTES);
++   CHECK(kept == 24 && p.bytes == N48_IBPOOL_VRAM_BYTES);
++   while (n48_ibpool_pop(&p)) ;
++   kept = 0;
++   for (uintptr_t i = 1; i <= 100; i++) kept += n48_ibpool_put(&p, P(i), MIB, 0, i, S, N48_IBPOOL_BYTES);
++   CHECK(kept == 96 && p.bytes == N48_IBPOOL_BYTES);
++   while (n48_ibpool_pop(&p)) ;
++   kept = 0;
++   for (uintptr_t i = 1; i <= 100; i++) kept += n48_ibpool_put(&p, P(i), 160 * 1024, 0, i, S, N48_IBPOOL_VRAM_BYTES);
++   CHECK(kept == N48_IBPOOL_MAX);
++   while (n48_ibpool_pop(&p)) ;
++   /* a long random run against a model: no chunk twice, none handed out early, the byte count right */
++   static int where[4096]; static uint64_t stamp[4096]; static uint32_t size[4096];
++   uint64_t em = 0, re = 0, now = S; uintptr_t next = 1; unsigned reused = 0;
++   srand(7);
++   for (int step = 0; step < 400000 && next < 4096; step++) {
++      now += (uint64_t)(rand() % 3000000);
++      em += rand() % 3; if (re < em) re += (uint64_t)(rand() % 3); if (re > em) re = em;
++      const uint32_t sz = (rand() % 4) ? MIB : 320 * 1024, key = rand() % 8 == 0;
++      if (rand() % 2) {
++         uintptr_t b = (uintptr_t)n48_ibpool_take(&p, sz, key, re) / 4096;
++         if (b) { CHECK(where[b] == 1 && stamp[b] <= re && size[b] == sz); where[b] = 0; reused++; }
++         else { b = next++; size[b] = sz; }
++         if (n48_ibpool_put(&p, P(b), sz, key, em, now, N48_IBPOOL_VRAM_BYTES)) { where[b] = 1; stamp[b] = em; } else where[b] = 2;
++      } else {
++         uintptr_t b = (uintptr_t)n48_ibpool_trim(&p, re, em, now) / 4096;
++         if (b) { CHECK(where[b] == 1 && stamp[b] <= re); where[b] = 2; }
++      }
++      uint64_t sum = 0; for (uint32_t i = 0; i < p.n; i++) sum += p.e[i].size;
++      CHECK(sum == p.bytes && p.n <= N48_IBPOOL_MAX && p.bytes <= N48_IBPOOL_VRAM_BYTES);
++   }
++   printf("ibpool: PASS (%u reused, %u made)\n", reused, (unsigned)next - 1);
++   return 0;
++}
+diff -ruN a/src/amd/vulkan/meson.build b/src/amd/vulkan/meson.build
+--- a/src/amd/vulkan/meson.build	2026-12-23 00:00:00.000000000 +0300
++++ b/src/amd/vulkan/meson.build	2026-12-29 21:12:52.114266915 +0300
+@@ -254,6 +254,7 @@
+   libradv_files += files(
+     'winsys/amdgpu/radv_darwin_scanout.c',
+     'winsys/amdgpu/radv_darwin_scanout.h',
++    'winsys/amdgpu/radv_darwin_ibpool.h',
+   )
+ endif
+ 
+diff -ruN a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c	2026-12-23 00:00:00.000000000 +0300
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c	2026-12-29 21:49:09.909149983 +0300
+@@ -8,6 +8,7 @@
+ #include <assert.h>
+ #include <libsync.h>
+ #include <pthread.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include "drm-uapi/amdgpu_drm.h"
+ 
+@@ -27,6 +28,11 @@
+ #include "vk_sync.h"
+ #include "vk_sync_dummy.h"
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++#include "common/darwin/ac_darwin_kext.h"
++struct acd_kext *ac_drm_darwin_kext(ac_drm_device *dev, uint32_t *abi_minor);
++#endif
++
+ /* Some BSDs don't define ENODATA (and ENODATA is replaced with different error
+  * codes in the kernel).
+  */
+@@ -178,6 +184,80 @@
+    free(entry->data);
+ }
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++/* The newest job of this process that is over, and the newest one handed in. false = not known: no chunk is kept or used again. */
++static bool
++radv_darwin_progress(struct radv_amdgpu_winsys *ws, uint64_t *retired, uint64_t *emitted)
++{
++   struct acd_kext *k = ws->ibpool_on ? ac_drm_darwin_kext(ws->dev, NULL) : NULL;
++   struct acd_wait_status st = {0};
++   bool busy = false;
++   if (!k || acd_kext_wait_seq(k, 0, 0, &busy, &st) || st.retired > st.emitted)
++      return false;
++   *retired = st.retired;
++   *emitted = st.emitted;
++   return true;
++}
++
++/* What radv_amdgpu_cs_bo_create derives the placement and flags of an IB from. */
++static uint32_t
++radv_darwin_ib_key(const struct radv_amdgpu_cs *cs)
++{
++   return cs->hw_ip << 1 | (cs->is_secondary ? 1u : 0u);
++}
++#endif
++
++/* The IBs a stream does not need any more: `last` (may be NULL) and the finished ones. */
++static void
++radv_amdgpu_cs_release_ibs(struct radv_amdgpu_cs *cs, struct radeon_winsys_bo *last)
++{
++   struct radv_amdgpu_winsys *ws = cs->ws;
++   const unsigned n = cs->num_ib_buffers + (last ? 1 : 0);
++
++#ifdef HAVE_AMDGPU_DARWIN
++   bool big = false;
++   for (unsigned i = 0; i < n; ++i)
++      big |= (i < cs->num_ib_buffers ? cs->ib_buffers[i].bo : last)->size >= N48_IBPOOL_MIN;
++
++   uint64_t retired = 0, emitted = 0;
++   const bool known = big && radv_darwin_progress(ws, &retired, &emitted);
++#endif
++
++   for (unsigned i = 0; i < n; ++i) {
++      struct radeon_winsys_bo *bo = i < cs->num_ib_buffers ? cs->ib_buffers[i].bo : last;
++#ifdef HAVE_AMDGPU_DARWIN
++      if (known) {
++         const uint64_t max = bo->initial_domain & RADEON_DOMAIN_VRAM ? N48_IBPOOL_VRAM_BYTES : N48_IBPOOL_BYTES;
++         simple_mtx_lock(&ws->ibpool_lock);
++         const bool kept =
++            n48_ibpool_put(&ws->ibpool, bo, bo->size, radv_darwin_ib_key(cs), emitted, os_time_get_nano(), max);
++         simple_mtx_unlock(&ws->ibpool_lock);
++         if (kept)
++            continue;
++      }
++#endif
++      ws->base.buffer_destroy(&ws->base, bo);
++   }
++
++#ifdef HAVE_AMDGPU_DARWIN
++   if (known) { /* at most one a call: freeing is the slow part */
++      simple_mtx_lock(&ws->ibpool_lock);
++      struct radeon_winsys_bo *old = n48_ibpool_trim(&ws->ibpool, retired, emitted, os_time_get_nano());
++      simple_mtx_unlock(&ws->ibpool_lock);
++      if (old)
++         ws->base.buffer_destroy(&ws->base, old);
++   }
++#endif
++}
++
++/* The CPU mapping of the current IB. Darwin: acd_bo_cpu_map maps a BO once and keeps it until the BO is freed, so one from the pool gives the
++ * same address again. (bo->cpu_map stays NULL there: radv_amdgpu_winsys_bo_map does not set it on that path. Do not test it.) */
++static uint8_t *
++radv_amdgpu_cs_map_ib(struct radv_amdgpu_cs *cs)
++{
++   return radv_buffer_map(&cs->ws->base, cs->ib_buffer);
++}
++
+ static void
+ radv_amdgpu_cs_destroy(struct ac_cmdbuf *rcs)
+ {
+@@ -185,11 +265,7 @@
+ 
+    _mesa_hash_table_destroy(cs->annotations, radv_amdgpu_cs_free_annotation);
+ 
+-   if (cs->ib_buffer)
+-      cs->ws->base.buffer_destroy(&cs->ws->base, cs->ib_buffer);
+-
+-   for (unsigned i = 0; i < cs->num_ib_buffers; ++i)
+-      cs->ws->base.buffer_destroy(&cs->ws->base, cs->ib_buffers[i].bo);
++   radv_amdgpu_cs_release_ibs(cs, cs->ib_buffer);
+ 
+    free(cs->ib_buffers);
+    free(cs->handles);
+@@ -240,6 +316,23 @@
+    const enum radeon_bo_flag flags = RADEON_FLAG_CPU_ACCESS | RADEON_FLAG_NO_INTERPROCESS_SHARING |
+                                      RADEON_FLAG_READ_ONLY | RADEON_FLAG_GL2_BYPASS | gtt_wc_flag;
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++   uint64_t retired, emitted;
++   if (ib_size >= N48_IBPOOL_MIN && radv_darwin_progress(cs->ws, &retired, &emitted)) {
++      simple_mtx_lock(&cs->ws->ibpool_lock);
++      struct radeon_winsys_bo *bo = n48_ibpool_take(&cs->ws->ibpool, ib_size, radv_darwin_ib_key(cs), retired);
++      const struct n48_ibpool *p = &cs->ws->ibpool;
++      if (cs->ws->ibpool_log)
++         fprintf(stderr, "n48 ibpool: reused %llu made %llu kept %llu dropped %llu\n", (unsigned long long)p->reused,
++                 (unsigned long long)p->made, (unsigned long long)p->kept, (unsigned long long)p->dropped);
++      simple_mtx_unlock(&cs->ws->ibpool_lock);
++      if (bo) {
++         cs->ib_buffer = bo;
++         return VK_SUCCESS;
++      }
++   }
++#endif
++
+    return ws->buffer_create(ws, ib_size, cs->ws->info.ip[cs->hw_ip].ib_alignment, domain, flags, RADV_BO_PRIORITY_CS, 0,
+                             &cs->ib_buffer);
+ }
+@@ -254,7 +347,7 @@
+    if (result != VK_SUCCESS)
+       return result;
+ 
+-   cs->ib_mapped = radv_buffer_map(&cs->ws->base, cs->ib_buffer);
++   cs->ib_mapped = radv_amdgpu_cs_map_ib(cs);
+    if (!cs->ib_mapped) {
+       cs->ws->base.buffer_destroy(&cs->ws->base, cs->ib_buffer);
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+@@ -460,7 +553,7 @@
+       return; /* Navi48: was a fall-through into the chain_ib writes at buf[cdw - 4] with cdw = 0 */
+    }
+ 
+-   cs->ib_mapped = radv_buffer_map(&cs->ws->base, cs->ib_buffer);
++   cs->ib_mapped = radv_amdgpu_cs_map_ib(cs);
+    if (!cs->ib_mapped) {
+       cs->ws->base.buffer_destroy(&cs->ws->base, cs->ib_buffer);
+ 
+@@ -579,8 +672,7 @@
+ 
+    cs->ws->base.cs_add_buffer(&cs->base, cs->ib_buffer);
+ 
+-   for (unsigned i = 0; i < cs->num_ib_buffers; ++i)
+-      cs->ws->base.buffer_destroy(&cs->ws->base, cs->ib_buffers[i].bo);
++   radv_amdgpu_cs_release_ibs(cs, NULL);
+ 
+    cs->num_ib_buffers = 0;
+    cs->ib.ib_mc_address = radv_amdgpu_winsys_bo(cs->ib_buffer)->base.va;
+@@ -861,7 +953,7 @@
+          return;
+       }
+ 
+-      cs->ib_mapped = radv_buffer_map(&cs->ws->base, cs->ib_buffer);
++      cs->ib_mapped = radv_amdgpu_cs_map_ib(cs);
+       if (!cs->ib_mapped) {
+          cs->base.cdw = 0;
+          cs->status = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+diff -ruN a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c	2026-12-29 21:11:24.200344524 +0300
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c	2026-12-29 21:47:11.715712096 +0300
+@@ -7,6 +7,7 @@
+  *
+  * SPDX-License-Identifier: MIT
+  */
++#include <unistd.h>
+ #include "radv_amdgpu_winsys.h"
+ #include <assert.h>
+ #include <stdio.h>
+@@ -165,6 +166,12 @@
+ {
+    struct radv_amdgpu_winsys *ws = (struct radv_amdgpu_winsys *)rws;
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++   for (void *bo; (bo = n48_ibpool_pop(&ws->ibpool)) != NULL;)
++      ws->base.buffer_destroy(&ws->base, bo);
++   simple_mtx_destroy(&ws->ibpool_lock);
++#endif
++
+    if (ws->info.compiler_info.has_smem_with_null_prt_bug) {
+       simple_mtx_destroy(&ws->null_prt_bug.lock);
+       if (ws->null_prt_bug.bo)
+@@ -266,6 +273,12 @@
+       goto winsys_fail;
+ 
+    simple_mtx_init(&ws->vm_ioctl_lock, mtx_plain);
++#ifdef HAVE_AMDGPU_DARWIN
++   simple_mtx_init(&ws->ibpool_lock, mtx_plain);
++   /* Off, to compare: the file below, then quit the application and open it again. */
++   ws->ibpool_on = access("/private/tmp/n48m-noibpool", F_OK) != 0;
++   ws->ibpool_log = getenv("N48_IBPOOL_LOG") != NULL; /* the card tests: is the pool really used? */
++#endif
+ 
+    ws->perftest = perftest_flags;
+    ws->debug_vm = BITSET_TEST(debug_flags, RADV_DEBUG_VM);
+diff -ruN a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h	2026-12-23 00:00:00.000000000 +0300
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h	2026-12-29 21:47:29.675613778 +0300
+@@ -22,6 +22,10 @@
+ #include "vk_sync.h"
+ #include "vk_sync_timeline.h"
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++#include "radv_darwin_ibpool.h"
++#endif
++
+ /**
+  * Process-global per-GPU allocation tracker.
+  *
+@@ -75,6 +79,13 @@
+       struct radeon_winsys_bo *bo;
+       simple_mtx_t lock;
+    } null_prt_bug;
++
++#ifdef HAVE_AMDGPU_DARWIN
++   /* Big IB chunks that wait for their next use (radv_darwin_ibpool.h). */
++   simple_mtx_t ibpool_lock;
++   struct n48_ibpool ibpool;
++   bool ibpool_on, ibpool_log;
++#endif
+ };
+ 
+ static inline struct radv_amdgpu_winsys *
+diff -ruN a/src/amd/vulkan/winsys/amdgpu/radv_darwin_ibpool.h b/src/amd/vulkan/winsys/amdgpu/radv_darwin_ibpool.h
+--- a/src/amd/vulkan/winsys/amdgpu/radv_darwin_ibpool.h	1970-01-01 02:00:00.000000000 +0200
++++ b/src/amd/vulkan/winsys/amdgpu/radv_darwin_ibpool.h	2026-12-29 21:47:11.713309173 +0300
+@@ -0,0 +1,97 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Darwin: the big IB chunks of command buffers are used again instead of freed (pure part, host test: ../../../common/darwin/test/ibpool_test.c).
++ *
++ * WHY (29 Dec 2026, RX 9070 XT, Shadow of the Tomb Raider): a command stream that outgrows its IB chains another one of up to 1 MiB, and a reset frees
++ * every chunk but the last. The kernel driver frees a buffer (and unmaps it) only when all work of the process is done, because it cannot know
++ * which job uses it: in a heavy scene ~35 waits of 20-25 ms a second, each with the session's lock held, and the frame rate fell to ~10.
++ *
++ * A chunk goes to the pool with the newest job number of the moment (`stamp`) and is handed out again only when that job is over: exactly what
++ * the kernel waited for, without the wait. (A command buffer that is reset is not pending any more, but RADV also drops streams of its own early.)
++ */
++#ifndef RADV_DARWIN_IBPOOL_H
++#define RADV_DARWIN_IBPOOL_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#define N48_IBPOOL_MAX   96u               /* chunks kept */
++#define N48_IBPOOL_BYTES (96ull << 20)     /* and bytes, in system memory (three frames in flight of a heavy scene: ~30 MiB) */
++#define N48_IBPOOL_VRAM_BYTES (24ull << 20) /* bytes when IBs sit in CPU-visible VRAM, which all applications share */
++#define N48_IBPOOL_MIN   (128u << 10)      /* smaller IBs (every stream starts with 80 KiB) are created and freed as before */
++#define N48_IBPOOL_IDLE_NS 5000000000ull   /* not used for this long: freed when nothing runs (then the kernel does not wait) ... */
++#define N48_IBPOOL_OLD_NS 30000000000ull   /* ... and after this long in any case */
++
++struct n48_ibpool_ent {
++   void *bo;
++   uint64_t stamp, idle_since;
++   uint32_t size, key;
++};
++struct n48_ibpool {
++   struct n48_ibpool_ent e[N48_IBPOOL_MAX];
++   uint32_t n;
++   uint64_t bytes;
++   uint64_t reused, made, kept, dropped; /* counters, for the tests */
++};
++
++/* The job numbers only grow; `retired` = the newest job that is over. */
++static inline bool
++n48_ibpool_put(struct n48_ibpool *p, void *bo, uint32_t size, uint32_t key, uint64_t stamp, uint64_t now,
++               uint64_t max_bytes)
++{
++   if (!bo || size < N48_IBPOOL_MIN)
++      return false; /* the caller frees it, as before */
++   if (p->n >= N48_IBPOOL_MAX || p->bytes + size > max_bytes) {
++      p->dropped++;
++      return false;
++   }
++   p->kept++;
++   p->e[p->n++] = (struct n48_ibpool_ent){.bo = bo, .stamp = stamp, .idle_since = now, .size = size, .key = key};
++   p->bytes += size;
++   return true;
++}
++
++static inline void *
++n48_ibpool_remove(struct n48_ibpool *p, uint32_t i)
++{
++   void *bo = p->e[i].bo;
++   p->bytes -= p->e[i].size;
++   for (uint32_t k = i + 1; k < p->n; k++) /* keep the order: oldest first */
++      p->e[k - 1] = p->e[k];
++   p->n--;
++   return bo;
++}
++
++/* A chunk of exactly this size and kind that no running job can read; the one put in last (the others get their chance to grow old). */
++static inline void *
++n48_ibpool_take(struct n48_ibpool *p, uint32_t size, uint32_t key, uint64_t retired)
++{
++   for (uint32_t i = p->n; i-- > 0;)
++      if (p->e[i].size == size && p->e[i].key == key && p->e[i].stamp <= retired) {
++         p->reused++;
++         return n48_ibpool_remove(p, i);
++      }
++   p->made++; /* the caller makes a new one */
++   return NULL;
++}
++
++/* One chunk nobody needed for a while, or NULL. */
++static inline void *
++n48_ibpool_trim(struct n48_ibpool *p, uint64_t retired, uint64_t emitted, uint64_t now)
++{
++   const uint64_t age = retired >= emitted ? N48_IBPOOL_IDLE_NS : N48_IBPOOL_OLD_NS;
++   if (p->n && p->e[0].stamp <= retired && now > p->e[0].idle_since && now - p->e[0].idle_since > age)
++      return n48_ibpool_remove(p, 0);
++   return NULL;
++}
++
++/* At the end: everything. */
++static inline void *
++n48_ibpool_pop(struct n48_ibpool *p)
++{
++   return p->n ? n48_ibpool_remove(p, p->n - 1) : NULL;
++}
++
++#endif

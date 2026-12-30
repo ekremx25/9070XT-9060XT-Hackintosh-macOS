@@ -937,6 +937,7 @@ void idle_boost_set(bool on, bool smart = false);
 bool idle_boost_smart();
 void idle_boost_light();      // a light program's period was left out (a counter for the log)
 bool idle_boost_on();
+bool idle_boost_floor(bool aligned);      // 0.1.225: the boost wants its lowest GFX clock now (n48boost::floor_wanted)
 void idle_boost_note(uint64_t startNs, uint64_t nowNs);
 void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips);
 // The poke is NOT always skipped for the boost while the kernel ring (WindowServer) has work pending: n48boost::ws_stuck (0.1.196) decides.

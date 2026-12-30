@@ -124,7 +124,7 @@ struct DpPreparationAbort {
   if(!rd(0x1b4d,c)||!rd(0x1c4d,d)||!clocks(false)||!timings(false)||!owned())return false;
   d=dpSecondaryFrames(d);   // 852 (H2)
   window=now()-start;mainFrames=(c-a)&0xffffffu;hdmiFrames=(d-b)&0xffffffu;
-  if(!n48dpmode2::rate(mainFrames,window,60)||!n48dpmode2::rate(hdmiFrames,window,165))return false;
+  if(!n48dpmode2::rate(mainFrames,window,60)||!n48dpmode2::rate(hdmiFrames,window,dpSecondaryHz()))return false;
   stamp=::now_ns();return true;
  }
  bool cursor(uint64_t end){

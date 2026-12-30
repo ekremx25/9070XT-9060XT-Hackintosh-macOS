@@ -6,6 +6,10 @@
 
 - **Not run on an RX 9060 XT yet:** the new doorbell layout (#37). If the desktop hangs or the driver does not start after the update,
   `sudo nvram navi48-dbalign=2` and a restart bring the old layout back.
+- **Busy boost did nothing in 1.0.1 (better from kernel 0.1.225; run on one RX 9070 XT on 29 December 2026).** It kept the core awake by leaving it in the very state that #37
+  removed. Programs that work in short bursts start slowly without it: Geekbench 7 Metal 159 678 against 195 957 with the old layout on an XFX RX 9070 XT
+  (one run each). The boost now holds the GPU clock at 2000 MHz or more while a heavy program works, and lets it go ten seconds after. Until then
+  `sudo nvram navi48-dbalign=2` and a restart bring the old layout and its boost back; on some cards the desktop draws 108 to 122 W with it.
 - **Black 4K after a wake:** seen once, on one RX 9070 XT with a test build between 1.0 and 1.0.1. Wakes were fine since, but a fault seen
   once is not proven fixed by a few good wakes. If it comes back: shut the Mac down, wait ten seconds, start it, and send an RDNA4 Report.
 - **Apple Photos** draws on the card only when RDNA4 Install installed the driver. A Metal bundle copied by hand is not signed for macOS's own
@@ -49,6 +53,43 @@ older workaround.
   the screen can stay black at every start until the switch is off. Way out: "Reset NVRAM" in the OpenCore boot menu, or safe mode
   (it ignores the switch), then `sudo nvram -d navi48-dp4k`. The 165 / 170 Hz rates of `=2` use a display clock above the one every
   other path uses and were run on one card.
+- **`navi48-dp4k` with a second display on HDMI (#44).** The 4K monitor stays at 60 Hz: its faster rates are qualified only beside an
+  HDMI display running 1080p at 165 Hz, and the installer's HDMI setting keeps that display at 60 Hz. Up to 1.0.1 the faster rates were
+  still listed and choosing one did nothing; from kernel 0.1.219 they are not listed, and the log and RDNA4 Report say why
+  (`Navi48,Dp4k`). With the second display on DisplayPort the switch does not start either.
+  **Trial, run on one RX 9070 XT so far (ZaydelJmz, 30 December 2026, kernel 0.1.222: 4K at 160 Hz beside HDMI at 60 Hz):** `sudo nvram navi48-dp4khdmi60=1`, then restart, lets the 4K monitor run 100 to 160 Hz beside an HDMI display
+  at 1920 x 1080, 60 Hz. `=1` is for one start only (the driver sets it to 0 first), `=2` for every start. If a screen stays black:
+  hold the power button and start again (with `=1` the trial is off then), or unplug the HDMI cable. Video on the card's decoder is not
+  available in this layout.
+- **A rate that needs a faster link than the firmware trained: `navi48-mainhbr3` (#46, by natsukiro; from kernel 0.1.226, off by default).** On many
+  monitors the firmware starts DisplayPort at HBR2, which carries 576 MHz of pixel clock at 10 bits a colour: 2560 x 1440 at 144 Hz then runs with 8
+  bits and 180 Hz is not listed, although card, cable and monitor could do HBR3 (864 MHz). `sudo nvram navi48-mainhbr3=2` and a restart list the
+  monitor's own rates up to that limit at the full depth. The start stays as it was; the link is trained again when you choose such a rate in System
+  Settings, and back when you choose a lower one. `=1` only looks and reports (`Navi48,MainHBR3` in the RDNA4 Report). Only for an RX 9070 / 9070 XT
+  with **one** monitor, on DisplayPort, without DSC, and without `navi48-s3foreign`. Such a rate has to be chosen again after every restart (15
+  seconds after the desktop at the earliest), and has no variable refresh. **While the switch is `2` the card's video engine stays off at every rate**
+  (video is decoded and encoded by the processor): the change of the link needs the display clocks to itself. If the training fails the driver goes
+  back to the boot rate and does not try again until a restart. If the screen stays black: restart; the Mac starts at the boot rate. Off: `sudo nvram
+  -d navi48-mainhbr3`, restart. Run so far: natsukiro's RX 9070 XT with a Dell AW3423DWF at 157 Hz, 10 bits and HDR (a rate of his own: this monitor
+  lists 165 Hz, which HBR3 carries at 8 bits only). **This general version has not run on a card yet.**
+- **Shadow of the Tomb Raider: parts of the ground missing, 10 to 18 frames a second there (frame rate fixed in Metal 320; black patches changed in Metal 321, not checked in the game yet).** The
+  game's hull shaders are compute kernels with stage inputs. The driver looked each input up by the buffer slot the translator had given it, not by its
+  attribute number, so the tessellation read wrong vertices or zeros and patches were not drawn; and it gathered the vertices with one copy per element
+  (38,535 copies, 4.4 ms, several times a frame: 32 of 47 ms on one RX 9070 XT). The number now comes from the shader, and one dispatch gathers them.
+  Until Metal 317 the copies also filled the command stream, whose 1 MiB chunks were freed with a wait for the whole card; since Metal 319 such chunks
+  are used again (`mesa/radv-darwin-ibpool.patch`; to compare: `touch /private/tmp/n48m-noibpool`, quit the game, open it again).
+  In the game on that card the place went from 18 to 106 frames a second (29 December 2026). What was left: single black triangles in the ground. The
+  driver handed the turn of the tessellator's triangles to Vulkan as Metal gives it, but the two count it from opposite sides, so with culling on
+  the back faces of every patch were drawn instead of the front ones; the game's colour pass leaves patches that face away out, its depth pass does
+  not, and where such a patch showed the picture stayed black. Changed for all applications in Metal 321 (MoltenVK swaps the two as well). To compare:
+  `touch /private/tmp/n48m-tesswind320`, quit the game, open it again.
+- **OBS or Streamlabs falls behind while a game keeps the card busy (better from kernel 0.1.225).** Seen with Shadow of the Tomb Raider: the
+  game was smooth, the stream was not, and OBS said "Encoding overloaded". The video engine was not the reason (2.3 ms a frame): OBS waited 15 to
+  28 ms for the card to read each frame back, behind a whole frame of the game; at 60 frames a second there are 16.7 ms. While OBS or
+  Streamlabs draws, the driver now hands over the long jobs of other applications one by one, so that the recorder's turn comes after
+  one of them. Nothing to switch on. On one RX 9070 XT the wait fell to 4 to 5 ms (29 December 2026); in the heaviest scenes it is 8 to 10 ms
+  and a frame can still come late: record at 30 frames a second or limit the game's frame rate there. Not run on an RX 9060 XT yet.
+  Off: `sudo nvram navi48-recprio=0`, then quit OBS and open it again (no restart); back on: `sudo nvram -d navi48-recprio`.
 - **0.1.6: not run yet with this package** on the test Mac: a long sleep, and variable refresh itself (a "Variable" mode was tried: it can be
   selected and the desktop stays up at 160 Hz, but variable refresh did not start, because the monitor's own Adaptive-Sync option
   was off). With the switch above not set, these

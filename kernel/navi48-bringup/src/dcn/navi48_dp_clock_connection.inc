@@ -104,7 +104,7 @@ struct Dp160ClockConnection {
   // One-second window distinguishes165 from160; original timing words are
   // checked as well. This does not prove correct pixels or producer handback.
   const bool ok=da*1000000+2000000>=elapsed*60&&da*1000000<=elapsed*60+2000000&&
-   db*1000000+2000000>=elapsed*165&&db*1000000<=elapsed*165+2000000&&owned();
+   db*1000000+2000000>=elapsed*dpSecondaryHz()&&db*1000000<=elapsed*dpSecondaryHz()+2000000&&owned();   // 165, or 60 (issue #44)
   if(ok){measuredAtNs=::now_ns();measurementUs=elapsed;measuredMain=(uint32_t)da;measuredHdmi=(uint32_t)db;}
   return ok;
  }

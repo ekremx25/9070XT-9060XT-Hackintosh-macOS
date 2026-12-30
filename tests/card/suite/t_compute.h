@@ -154,6 +154,49 @@ static void t_kernel_stage_in_gpu(const char *T) {
 }
 
 
+// Stage inputs next to buffers of the same numbers, as Shadow of the Tomb Raider's hull shaders have them (kernels with 38,535 threads): the translator
+// puts the inputs into free buffer slots, so slot and attribute number differ. Until Metal 320 the first input got another attribute, the others zeros
+// (patches of the ground were missing), and each input took one copy per element (4.4 ms). The source is written by the GPU, in the same command
+// buffer. Also with an indirect dispatch, whose stage inputs were never bound.
+static void t_kernel_stage_in_slots(const char *T) {
+    id<MTLLibrary> l = LIB(@"struct KS { float4 a [[attribute(0)]]; float4 b [[attribute(1)]]; uint4 c [[attribute(4)]]; float2 d [[attribute(6)]]; float s1 [[attribute(7)]]; float3 t3 [[attribute(9)]]; uint u1 [[attribute(10)]]; };\n"
+        "struct E { float4 v[4]; uint4 u; float4 w; };\n"
+        "kernel void kfill(uint3 p [[thread_position_in_grid]], device E *o [[buffer(0)]]) { uint g = p.x; float f = float(g); E e;\n"
+        "    e.v[0] = float4(f, f + 0.25, f + 0.5, 1.0); e.v[1] = float4(f * 2.0, 3.0, 4.0, 5.0); e.v[2] = float4(-1.0); e.v[3] = float4(f * 0.5, 7.0, -2.0, -3.0); e.u = uint4(g, g * 3u, 9u, 0xffffffffu); e.w = float4(-4.0); o[g] = e; }\n"
+        "kernel void kss(KS i [[stage_in]], uint3 p [[thread_position_in_grid]], constant float &k0 [[buffer(0)]], constant float &k1 [[buffer(1)]], constant float &k2 [[buffer(2)]], constant float &k3 [[buffer(3)]],\n"
+        "    device float4 *out [[buffer(5)]], constant uint &n [[buffer(6)]]) { uint g = p.x; if (g >= n) return;\n"
+        "    out[g * 2] = float4(i.a.x * k0, i.a.y + i.b.x * k1, i.b.w * k2, i.d.x + i.d.y * k3); out[g * 2 + 1] = float4(float(i.c.x), float(i.c.y), float(i.c.z), (i.c.w == 0xffffffffu ? 1.0 : 0.0) + i.s1 * 2.0 + dot(i.t3, float3(1.0, 10.0, 100.0)) + float(i.u1) * 0.5); }\n", T);
+    id<MTLComputePipelineState> pf = CP(l, @"kfill", T); NEED(pf, "no fill pipeline");
+    MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = [l newFunctionWithName:@"kss"];
+    MTLStageInputOutputDescriptor *sd = [MTLStageInputOutputDescriptor stageInputOutputDescriptor];
+    static const struct { int a; MTLAttributeFormat f; NSUInteger o; } A[] = { { 0, MTLAttributeFormatFloat4, 0 }, { 1, MTLAttributeFormatFloat4, 16 }, { 4, MTLAttributeFormatUInt4, 64 }, { 6, MTLAttributeFormatFloat2, 48 }, { 7, MTLAttributeFormatFloat, 24 }, { 9, MTLAttributeFormatFloat3, 36 }, { 10, MTLAttributeFormatUInt, 68 } };
+    for (int i = 0; i < 7; i++) { sd.attributes[A[i].a].format = A[i].f; sd.attributes[A[i].a].offset = A[i].o; sd.attributes[A[i].a].bufferIndex = 4; }
+    sd.layouts[4].stride = 96; sd.layouts[4].stepFunction = MTLStepFunctionThreadPositionInGridX; sd.layouts[4].stepRate = 1; d.stageInputDescriptor = sd;
+    NSError *e = nil; id<MTLComputePipelineState> ps = [D newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&e]; NEED(ps, "no compute pipeline: %s", e.localizedDescription.UTF8String);
+    enum { N = 38535, RUNS = 8 };
+    id<MTLBuffer> bv = [D newBufferWithLength:256 + N * 96 options:MTLResourceStorageModePrivate], bo = [D newBufferWithLength:N * 32 options:MTLResourceStorageModeShared], ind = [D newBufferWithLength:12 options:MTLResourceStorageModeShared]; NEED(bv && bo && ind, "no buffers");
+    ((uint32_t *)ind.contents)[0] = (N + 2) / 3; ((uint32_t *)ind.contents)[1] = ((uint32_t *)ind.contents)[2] = 1;
+    const float k[4] = { 2, 3, 5, 7 }; const float *kp = k; const uint32_t n = N; double ms[2] = { 0, 0 };
+    for (int way = 0; way < 2; way++) {
+        memset(bo.contents, 0, bo.length);
+        id<MTLCommandBuffer> cb = [Q commandBuffer]; id<MTLComputeCommandEncoder> en = [cb computeCommandEncoder];
+        [en setComputePipelineState:pf]; [en setBuffer:bv offset:256 atIndex:0]; [en dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [en setComputePipelineState:ps]; for (int i = 0; i < 4; i++) [en setBytes:kp + i length:4 atIndex:i];
+        [en setBuffer:bv offset:256 atIndex:4]; [en setBuffer:bo offset:0 atIndex:5]; [en setBytes:&n length:4 atIndex:6];
+        for (int r = 0; r < RUNS; r++) {
+            if (way) [en dispatchThreadgroupsWithIndirectBuffer:ind indirectBufferOffset:0 threadsPerThreadgroup:MTLSizeMake(3, 1, 1)];
+            else [en dispatchThreadgroups:MTLSizeMake((N + 2) / 3, 1, 1) threadsPerThreadgroup:MTLSizeMake(3, 1, 1)];
+        }
+        [en endEncoding]; CHECK(COMMIT(cb, T)); ms[way] = (cb.GPUEndTime - cb.GPUStartTime) * 1000 / RUNS;
+        const float *o = (const float *)bo.contents;
+        for (int g = 0; g < N; g++) {
+            const float f = (float)g, x[8] = { f * 2, f + 0.25f + f * 2 * 3, 25, f * 0.5f + 49, f, f * 3, 9, 1 + 8 - 111 + f * 1.5f };
+            for (int c = 0; c < 8; c++) if (fabsf(o[g * 8 + c] - x[c]) > 0.02f + fabsf(x[c]) * 1e-6f) FAIL("%s dispatch, thread %d, value %d: got %.2f, expected %.2f", way ? "indirect" : "direct", g, c, o[g * 8 + c], x[c]);
+        }
+    }
+    PASS(" (%.3f ms a dispatch, indirect %.3f)", ms[0], ms[1]);
+}
+
 // A texture that was never written reads as zeros (Metal clears new textures; an engine's temporal volumes rely on it: the fog volume of Rise
 // of the Tomb Raider started from stale memory and its NaNs never left). Twelve rounds: a 3D / 2D / 2D-array texture is filled with a large
 // value by a kernel and released, then a new one of the same description is read by a kernel that sums |texel| over the depth / layers.
@@ -292,4 +335,4 @@ static void t_fresh_buffer_zero(const char *T) {
     if (bad) FAIL("a new buffer is not empty (%s)", first);
     PASS("");
 }
-#define COMPUTE_TESTS X(compute_buffers) X(compute_textures) X(compute_control_flow) X(kernel_stage_in) X(kernel_stage_in_gpu) X(fresh_texture_zero) X(fresh_3d_attachment) X(float_bit_masks) X(fresh_buffer_zero)
+#define COMPUTE_TESTS X(compute_buffers) X(compute_textures) X(compute_control_flow) X(kernel_stage_in) X(kernel_stage_in_gpu) X(kernel_stage_in_slots) X(fresh_texture_zero) X(fresh_3d_attachment) X(float_bit_masks) X(fresh_buffer_zero)

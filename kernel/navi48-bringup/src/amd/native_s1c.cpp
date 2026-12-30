@@ -73,6 +73,7 @@
 #include "n48_vmfault_pure.h"       // roadmap-4k160 0.0.817 (C3d): GPU page faults charged to their session
 #include "n48_userq_pure.h"         // roadmap-4k160 0.0.819 (C5 / K1): the MES user-queue proof experiment
 #include "n48_userq_sess_pure.h"    // roadmap-4k160 0.0.820 (C5 / K2): an application session on its own MES user queue
+#include "n48_recprio_pure.h"         // Recorder first (off with NVRAM navi48-recprio=0): the priority of the queues of OBS and of the encoder service
 #include "amdgpu_mes.h"
 #include "native_g5_pure.h"   // (G5 Stage 1) the application credit (boot-arg navi48-g5=1, default OFF)
 #include "../dcn/navi48_dp160_rounds.h"   // (D1b-2) the round re-arm rules (pure)
@@ -2712,6 +2713,7 @@ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_
     CsView v;
     const uint32_t prc = cs_parse(in, size, &v);
     if (prc != kOk) return (IOReturn)prc;
+    uq_rec_gate(ref);      // only while OBS / Streamlabs works (n48_recprio_pure.h); no lock is held
     IOReturn rc = kIOReturnNotReady;
     Session *s = dp_submit_lock(ref,&rc);
     if (s == nullptr) return rc;

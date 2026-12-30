@@ -36,5 +36,5 @@ bool dal_dp_shared_clock_return60(DeviceContext &, uint32_t token,
 bool dal_dp_shared_clock_cancel_prepare(DeviceContext &, uint32_t token,
     n48shared::Report *, uint64_t deadlineUs);
 // roadmap-4k160 880: one 720 MHz DISPCLK (6) / DPPCLK (7) hard minimum beside a FOREIGN main display (amd/n48_foreign_clock_pure.h)
-bool dal_foreign_clock_floor(DeviceContext &, uint32_t token, uint64_t epoch, uint32_t clock, uint64_t deadlineUs, uint32_t *raw, uint32_t *messages, bool *attempted);
+bool dal_foreign_clock_floor(DeviceContext &, uint32_t token, uint64_t epoch, uint32_t clock, uint64_t deadlineUs, uint32_t *raw, uint32_t *messages, bool *attempted, bool hbr3Floor);
 }

@@ -84,6 +84,7 @@ n48dplt::Live dplt_live(dcn41_dp_profile60 *profile) {
   l.otg0H = dplt_rd2(0x1b2a) & 0x7fffu; l.otg0V = dplt_rd2(0x1b2f) & 0x7fffu;
   l.otg2H = dplt_rd2(0x1c2a) & 0x7fffu; l.otg2V = dplt_rd2(0x1c2f) & 0x7fffu;
   uint32_t now = 0, flags = 0; hdmiTrial144State(&now, &flags); l.hdmiMode = flags ? 0u : now;
+  l.hdmiOwn60 = dpHdmiOwn60();
   if (dpOneDisplay()) { l.otg2H = n48dplt::kHdmiH; l.otg2V = n48dplt::kHdmiV; l.hdmiMode = n48dplt::kHdmiMode165; }   // 852 (H2): no second display, its rows are vacuous
   l.dig1DpSst = dplt_dig1();
   if (dp4kActive()) {
@@ -547,7 +548,7 @@ struct DpLinkTest {
          mainBefore, mainAfter, hdmiBefore, hdmiAfter, (unsigned long long)windowUs, dcn_rreg(&gDcn, 0x4f8a), dcn_rreg(&gDcn, 0x4faa),
          dcn_rreg(&gDcn, 0x3ab4), dcn_rreg(&gDcn, 0x3c6c));
   if(targetHz==160&&(mainAfter==UINT32_MAX||hdmiAfter==UINT32_MAX))return false;
-  if(targetHz==160)return n48dp160::rate(mainBefore,mainAfter,windowUs,gDpPairHz)&&n48dp160::rate(hdmiBefore,hdmiAfter,windowUs,165);   // 835: 160 or 120
+  if(targetHz==160)return n48dp160::rate(mainBefore,mainAfter,windowUs,gDpPairHz)&&n48dp160::rate(hdmiBefore,hdmiAfter,windowUs,dpSecondaryHz());   // 835: 160 or 120
   return n48dplt::rate_ok(mainBefore, mainAfter, windowUs, mainHz) && n48dplt::rate_ok(hdmiBefore, hdmiAfter, windowUs, hdmiHz);
  }
  // roadmap-4k160 787: pair_live records its first failing step and logs it once (read-only evidence).

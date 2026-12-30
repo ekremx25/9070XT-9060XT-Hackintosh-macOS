@@ -41,11 +41,21 @@ inline bool baseline_ok(const Clocks &c) {
            c.enabledMask != 0u && (c.enabledMask & ~15u) == 0u;
 }
 // After the DISPCLK floor: DISPCLK at the floor (or already above it and unchanged), DPPCLK and everything else untouched.
-inline bool after_disp(const Clocks &base, const Clocks &now) {
+// Single-pipe experimental floor. At 4.5 GHz the only accepted divider
+// IDs are 20 and 19. No alternate oscillator or second output is qualified.
+constexpr bool hbr3_floor(uint32_t k) { return k==900000u || k==947368u; }
+inline bool hbr3_baseline(const Clocks &b) {
+    return b.ok && b.vcoKhz==4500000 && b.dcfKhz==750000 &&
+           b.dprefKhz==720000 && b.dtbKhz==720000 && b.enabledMask==1 &&
+           (b.dto[0]&255u) && (b.dto[0]&255u)==((b.dto[0]>>16)&255u);
+}
+inline bool after_disp(const Clocks &base, const Clocks &now, bool hbr3=false) {
+    if (hbr3) return now.ok && same_rest(base,now) && now.dppKhz==base.dppKhz && hbr3_floor(now.dispKhz);
     return now.ok && same_rest(base, now) && now.dppKhz == base.dppKhz && (floor_khz(now.dispKhz) || (base.dispKhz >= 720000u && now.dispKhz == base.dispKhz));
 }
 // After the DPPCLK floor: DPPCLK at the floor (or already above and unchanged), DISPCLK as the previous step left it, the rest untouched.
-inline bool after_dpp(const Clocks &prev, const Clocks &now) {
+inline bool after_dpp(const Clocks &prev, const Clocks &now, bool hbr3=false) {
+    if (hbr3) return now.ok && same_rest(prev,now) && now.dispKhz==prev.dispKhz && hbr3_floor(now.dppKhz);
     return now.ok && same_rest(prev, now) && now.dispKhz == prev.dispKhz && (floor_khz(now.dppKhz) || (prev.dppKhz >= 720000u && now.dppKhz == prev.dppKhz));
 }
 // A display still counts frames at its rate: `frames` in `us` against the reference window (refFrames in refUs, taken at the baseline).
@@ -108,7 +118,7 @@ template <class IO> class Sequencer {
 public:
     explicit Sequencer(IO &i) : io(i) {}
     const Receipt &receipt() const { return r; }
-    bool run() {
+    bool run(bool hbr3=false) {
         if (r.result != Result::Fresh) return false;
         last = io.now();
         if (last > UINT64_MAX - BudgetUs || io.abort() || !io.desktopNotStarted()) { r.result = Result::Refused; return false; }
@@ -126,7 +136,7 @@ public:
             return false;
         // the start, after the DCF pin (the pin may move DCF; the floors must not)
         Clocks b2{};
-        if (!step(Phase::Baseline, [&] { return io.readClocks(r.before) && io.readClocks(b2) && same(r.before, b2) && baseline_ok(r.before) && io.framesOk(end); }))
+        if (!step(Phase::Baseline, [&] { return io.readClocks(r.before) && io.readClocks(b2) && same(r.before, b2) && baseline_ok(r.before) && (!hbr3 || hbr3_baseline(r.before)) && io.framesOk(end); }))
             return false;
         // DISPCLK first (Linux's order), then DPPCLK; each verified before the next
         Clocks d{}, p{};
@@ -134,13 +144,13 @@ public:
                 bool att = false;
                 const bool ok = counted([&](uint32_t &m) { return io.floor(kClkDisp, end, r.rawDisp, m, att); });
                 r.floorAttempted = r.floorAttempted || att;
-                return ok && io.readClocks(d) && after_disp(r.before, d) && reply_matches(r.rawDisp, d.dispKhz) && io.framesOk(end); }))
+                return ok && io.readClocks(d) && after_disp(r.before, d, hbr3) && reply_matches(r.rawDisp, d.dispKhz) && io.framesOk(end); }))
             return false;
         if (!step(Phase::FloorDpp, [&] {
                 bool att = false;
                 const bool ok = counted([&](uint32_t &m) { return io.floor(kClkDpp, end, r.rawDpp, m, att); });
                 r.floorAttempted = r.floorAttempted || att;
-                return ok && io.readClocks(p) && after_dpp(d, p) && reply_matches(r.rawDpp, p.dppKhz) && io.framesOk(end); }))
+                return ok && io.readClocks(p) && after_dpp(d, p, hbr3) && reply_matches(r.rawDpp, p.dppKhz) && io.framesOk(end); }))
             return false;
         Clocks v{};
         if (!step(Phase::Verify, [&] { return io.readClocks(r.after) && io.readClocks(v) && same(r.after, v) && same(r.after, p) && io.framesOk(end); }))

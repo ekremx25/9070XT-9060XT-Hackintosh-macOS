@@ -252,7 +252,8 @@ typedef struct {
     VkPipelineLayout _glPushLayout; // separate from _pl: ordinary and indirect binds remain valid
     VkPipeline _glIndex64; // guarded one-dimensional fixup, push layout only
     N48IndexBatchPSO _glBatch;
-    uint32_t _sinMask; char _sinKind[31];   // Kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+    uint32_t _sinMask; char _sinKind[31];   // Kernel stage inputs (bit = the buffer slot the translator gave the input) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+    uint8_t _sinLoc[31], _sinComps[31], _sinBits[31];   // Metal 320: of the input in each slot: the attribute number (N48SIN_NONE = not known), components and bits of the shader's type
     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
     uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // The kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
     uint32_t _bufWr; BOOL _bufWrKnown;   // Bit i = the kernel may WRITE [[buffer(i)]] (meta "access" is not ReadOnly / Unused)
@@ -265,7 +266,7 @@ typedef struct {
 - (BOOL)n48BufWritable:(uint32_t)i;
 - (BOOL)n48HotRebuild;
 - (BOOL)noop;
-- (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;
+- (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a; - (uint8_t)n48SinLoc:(uint32_t)a; - (uint32_t)n48SinComps:(uint32_t)a bits:(uint32_t *)bits;
 - (VkPipeline)pipelineForLocal:(const uint32_t *)l;
 - (VkPipelineLayout)n48IndexPushLayout;
 - (VkPipeline)n48Index64;

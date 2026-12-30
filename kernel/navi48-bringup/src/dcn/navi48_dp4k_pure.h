@@ -38,6 +38,22 @@ constexpr uint64_t effective_console_len(uint64_t bootFbOff, uint64_t bootFbLen,
 
 // Both console resize (RDNA4,ConsoleResized) AND clear VRAM base above 4K console + 64 KiB cursor
 // must hold before promoting OTG0 to 3840x2160, preventing pitch wrap and PSP/GART VRAM scanout.
+// (issue #44) 4K high rates beside a second display on HDMI (pipe 2): the rate engine is qualified only while that display scans 1080p at 165 Hz
+// (navi48_dp_linktest_pure.h pre_check). `hdmiTrialMode` = what may bring it there in this boot: 4 = the 165 Hz trial, 5 = the live rate list.
+// 0 with the HDMI EDID policy on (NVRAM navi48-hdmiedid=1, the installer's default): the display then keeps its 148.5 MHz raster for the whole
+// boot, every high rate would be refused, so none may be listed. No HDMI display on pipe 2: nothing to ask.
+// own60 = the trial switch navi48-dp4khdmi60: the engines run beside 1080p 60 Hz, with the display model's values for that timing.
+constexpr bool rates_possible_beside_hdmi(bool hdmiOnPipe2, uint32_t hdmiTrialMode, bool own60) {
+    return !hdmiOnPipe2 || own60 || hdmiTrialMode == 4u || hdmiTrialMode == 5u;
+}
+// The switch: 1 = the next start only (the variable is set to 0 before anything it selects runs; one that cannot be set to 0 is not used),
+// 2 = every start until it is removed. A boot-arg is used as it is (it is taken out in the EFI). Anything else, or safe mode: off.
+constexpr bool hdmi60_on(bool fromBootArg, uint32_t value, bool disarmed) {
+    return fromBootArg ? (value == 1u || value == 2u) : (value == 2u || (value == 1u && disarmed));
+}
+// The HDMI display must scan exactly what the values are made for when the rates are offered.
+constexpr bool hdmi60_raster(uint32_t htotalM1, uint32_t vtotalM1) { return n48dplt::hdmi_raster_ok(true, htotalM1, vtotalM1); }
+constexpr const char *kHdmiBlocksRates = "4K above 60 Hz needs the HDMI display at 1080p 165 Hz, which this boot cannot set; no high rate is listed (issue #44)";
 constexpr bool promote_gate_ok(bool consoleResized, uint64_t bootFbOff, uint64_t vramBase) {
     if (!consoleResized || bootFbOff == ~0ull) return false;
     const uint64_t need = kConsole4kBytes + kCursorBytes;

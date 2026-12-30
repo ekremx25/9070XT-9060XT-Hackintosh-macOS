@@ -45,17 +45,24 @@ inline bool acceptBegin(uint32_t mode, const dcn41_dmub_state &st, const DalRing
 //   Refuse  the pointers are not sane, or the transaction is larger than the ring.
 enum class Reserve : uint32_t { Fits = 0, Carry = 1, Refuse = 2 };
 constexpr uint32_t kCarryMaxCmds = 40u;      // a carry starts at most this far from the end (bytes + margin of the largest transaction)
-constexpr Reserve reserve(uint32_t mode, uint32_t capacity, uint32_t wptr, uint32_t bytes) {
+// maxCarry: the farthest from the end a carry may start, in commands. The HBR3 change (navi48_main_hbr3_io.inc) passes the whole ring: its reservation
+// (a training and its way back, 84 commands) cannot fit after one crossing (17 Dec: write pointer 0xac0, 85 commands left, the way back
+// 157 -> 60 refused before blank), and a carry from there only spends idle ring slots.
+constexpr Reserve reserve(uint32_t mode, uint32_t capacity, uint32_t wptr, uint32_t bytes, uint32_t maxCarry = kCarryMaxCmds) {
   return (!capacity || (capacity & 63u) || wptr >= capacity || (wptr & 63u) || bytes + MinFreeBytes + 64u > capacity) ? Reserve::Refuse :
          mode == Dal ? Reserve::Fits : mode != PreOs ? Reserve::Refuse :
          capacity - wptr > bytes + MinFreeBytes ? Reserve::Fits :
-         (capacity - wptr) / 64u <= kCarryMaxCmds ? Reserve::Carry : Reserve::Refuse;
+         (capacity - wptr) / 64u <= maxCarry ? Reserve::Carry : Reserve::Refuse;
 }
 constexpr uint32_t carry_cmds(uint32_t capacity, uint32_t wptr) { return (capacity - wptr) / 64u; }
 static_assert(reserve(PreOs, 8192, 1408, 512) == Reserve::Fits && reserve(PreOs, 8192, 7040, 512) == Reserve::Carry && reserve(PreOs, 8192, 7552, 512) == Reserve::Carry &&
               reserve(PreOs, 8192, 7039 - 63, 512) == Reserve::Fits && reserve(PreOs, 8192, 8128, 512) == Reserve::Carry && reserve(PreOs, 8192, 8192, 512) == Reserve::Refuse &&
               reserve(PreOs, 8192, 65, 512) == Reserve::Refuse && reserve(Dal, 8192, 8128, 512) == Reserve::Fits && reserve(Replaced, 8192, 0, 512) == Reserve::Refuse &&
               reserve(PreOs, 8192, 0, 8192) == Reserve::Refuse && carry_cmds(8192, 7552) == 10 && carry_cmds(8192, 8128) == 1, "ring reserve");
+static_assert(reserve(PreOs, 8192, 0xac0, 84 * 64) == Reserve::Refuse && reserve(PreOs, 8192, 0xac0, 84 * 64, 0xffffffffu) == Reserve::Carry &&
+              reserve(PreOs, 8192, 0x400, 84 * 64, 0xffffffffu) == Reserve::Fits && reserve(PreOs, 8192, 0, 8192, 0xffffffffu) == Reserve::Refuse &&
+              reserve(PreOs, 8192, 65, 512, 0xffffffffu) == Reserve::Refuse && reserve(Replaced, 8192, 0xac0, 512, 0xffffffffu) == Reserve::Refuse,
+              "ring reserve, any carry");
 // Only the pre-OS firmware's send protocol keeps ring variables next to the ring.
 inline bool vbiosRingVariables(uint32_t mode) { return mode == PreOs; }
 }

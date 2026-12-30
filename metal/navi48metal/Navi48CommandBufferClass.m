@@ -1144,7 +1144,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
             NSUInteger align = p->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? N48R.lim.minUniformBufferOffsetAlignment : N48R.lim.minStorageBufferOffsetAlignment;
             for (uint32_t k = 0; k < p->count; k++) {
                 uint32_t ix = p->binding + k; N48BufSlot s = ix < 31 ? st->buf[ix] : (N48BufSlot){ nil, 0 }; N48Buffer *b = s.b; NSUInteger off = s.off;
-                if (!b) { N48LOG("WARN %s buffer(%u) is used by the shader but was never bound: zero-filled dummy", nm, ix); b = n48_dummy_buffer(dev); off = 0; }
+                if (!b) { N48LOGR("WARN %s buffer(%u) is used by the shader but was never bound: zero-filled dummy", nm, ix); b = n48_dummy_buffer(dev); off = 0; }
                 if (!b) { [self n48Fail:@"no dummy buffer"]; return NO; }
                 if (align && off % align) {
                     // Metal accepts any byte offset for a buffer binding, Vulkan only multiples of the device's alignment (4).

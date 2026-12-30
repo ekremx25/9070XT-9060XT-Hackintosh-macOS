@@ -45,6 +45,18 @@ constexpr bool note(State &s, uint64_t startNs, uint64_t nowNs, uint64_t holdNs 
 }
 constexpr bool active(uint64_t untilNs, uint64_t nowNs) { return nowNs < untilNs; }
 
+// 0.1.225: the boost with aligned doorbells (issue #37, 0.1.217). All the boost did was not to clear the stuck fetcher; with aligned doorbells the core
+// never gets stuck (0 of 218 log intervals on 29 Dec 2026, against nearly every one before), so there was nothing left to skip and the boost did
+// nothing: Geekbench 7 Metal 159 678 against 195 957 with navi48-dbalign=2 on an XFX RX 9070 XT (one run each, reported 29 Dec 2026), power falling to
+// ~40 W between the bursts. Now the boost asks the power firmware for a lowest GFX clock while it holds: the message and the range of a profile's
+// "lowest clock" (0.1.206), so a burst starts at kFloorMHz and not at the bottom. An idle core still sleeps. It goes back kFloorHoldNs after the last
+// heavy work, so two programs' pauses do not become messages: at most one up and one down in that time.
+constexpr uint64_t kFloorHoldNs = 10000000000ull;
+constexpr uint32_t kFloorMHz = 2000u;
+constexpr bool floor_wanted(bool aligned, bool on, uint64_t untilNs, uint64_t nowNs) { return aligned && on && untilNs != 0ull && nowNs < untilNs + kFloorHoldNs; }
+// base = the lowest clock of the settings in force, cap = their highest one (0 = none): never above the cap, never below the base.
+constexpr uint32_t floor_mhz(uint32_t base, uint32_t cap) { const uint32_t f = cap != 0u && cap < kFloorMHz ? cap : kFloorMHz; return f > base ? f : base; }
+
 // NVRAM navi48-boost: 1 = this boot only (the driver deletes the variable when it reads it), 2 = every boot until the variable is removed.
 constexpr bool nvram_once(uint32_t v) { return v == 1u; }
 constexpr bool nvram_always(uint32_t v) { return v == 2u; }

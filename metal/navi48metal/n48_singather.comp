@@ -1,0 +1,22 @@
+#version 450
+// Metal 320: one stage-in attribute of a kernel, gathered into a tight array of the shader's own type (n48_singather.h, Navi48ComputeBlit.m). 32-bit components only.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Src { uint s[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Dst { uint d[]; };
+layout(push_constant) uniform PC { uint base, stride, avail, count, comps, w, words; };   // base / stride in words; `words` = words of one output element (1, 2, 4); elements from `avail` on are zeros
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    uvec4 v = uvec4(0u);
+    if (i < avail) {
+        uint a = base + i * stride;
+        v.x = s[a];
+        if (comps > 1u) v.y = s[a + 1u];
+        if (comps > 2u) v.z = s[a + 2u];
+        v.w = comps > 3u ? s[a + 3u] : w;
+    }
+    uint o = i * words;
+    d[o] = v.x;
+    if (words > 1u) d[o + 1u] = v.y;
+    if (words > 2u) { d[o + 2u] = v.z; d[o + 3u] = v.w; }
+}

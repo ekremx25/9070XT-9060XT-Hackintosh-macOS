@@ -15,6 +15,7 @@
 #include "../vendor/rx4darwin/modeset.hpp"
 #include "navi48_hdmi_registers.h"
 #include "n48dml.h"
+#include "navi48_main_hbr3.h"
 #include "navi48_disp2.h"   // 873 (S3c step 3): n48d1_geom, n48d2_timing (the geometry of pipe 1 a base timing becomes)
 namespace n48dp2r {
 constexpr uint32_t kSeg1 = 0xc0u, kSeg2 = 0x34c0u;                 // the DMU segment bases of this card (the HDMI field table is absolute)
@@ -215,21 +216,26 @@ enum class Why : uint32_t { Ok = 0, Mode = 1, Same = 2, Clock = 3, Reference = 4
 // the builder does not write itself (size_steps below). nullptr / 0 = a change of rate on the same plane, as before.
 // Pipe (0 = the main display, 1 = the second display: the default, bit for bit the 0.1.3 plan) and the link's lanes (4 = as before).
 inline Why build(const Table &tb, uint32_t mode, uint32_t from, uint32_t dtoModulo, uint32_t linkKhz, const Image *boot60, uint32_t dig, ModeSet::Plan &scratch, Plan &out,
-                 const ModeSet::Step *extra = nullptr, size_t nextra = 0u, uint32_t pipe = kPipe, uint32_t lanes = 4u) {
+                 const ModeSet::Step *extra = nullptr, size_t nextra = 0u, uint32_t pipe = kPipe, uint32_t lanes = 4u, bool hbr3 = false) {
     out = {};
     if (!find(tb, mode) || !find(tb, from) || dig > 2u || pipe > 1u || !lanes || lanes > 4u) return Why::Mode;      // dig: the encoder / connector number the accessors take (0..2)
     if (mode == from) return Why::Same;
     ModeSet::Target t{};
     if (!timing(tb, mode, t.to) || !timing(tb, from, t.from)) return Why::Mode;
     if (dtoModulo < 600000000u || dtoModulo > 800000000u) return Why::Reference;
-    if ((uint64_t)t.to.pixelClockKHz * 1000ull >= dtoModulo || t.to.pixelClockKHz > link_max_khz(linkKhz, lanes)) return Why::Clock;
+    // DCN401 dccg401_set_dp_dto uses a separate integer and a fractional phase.
+    // Preserve the original limit on every other path, including pipe 1.
+    const uint64_t pixelHz = (uint64_t)t.to.pixelClockKHz * 1000ull;
+    if (hbr3 && (pipe != 0u || dig != 1u || dtoModulo != 720000000u ||
+                  !n48hbr3::linkFits(t.to.pixelClockKHz, linkKhz, lanes))) return Why::Clock;
+    if ((!hbr3 && pixelHz >= dtoModulo) || t.to.pixelClockKHz > link_max_khz(linkKhz, lanes)) return Why::Clock;
     Image img{};
     if (mode == 1u) { if (!boot60 || !image_matches(*boot60, t.to)) return Why::Image; img = *boot60; }
     else { img = find(tb, mode)->image; if (!image_matches(img, t.to)) return Why::Image; }
     t.otg = t.opp = t.hubp = (uint8_t)pipe; t.dig = t.link = (uint8_t)dig; t.dp = true;
     t.extra = extra; t.nextra = extra ? nextra : 0u;
     t.dpMaxKHz = link_max_khz(linkKhz, lanes);
-    t.dto = { 0u, t.to.pixelClockKHz * 1000u, dtoModulo };
+    t.dto = { (uint32_t)(pixelHz / dtoModulo), (uint32_t)(pixelHz % dtoModulo), dtoModulo };
     t.vidM = ModeSet::dpVidM(t.to.pixelClockKHz, linkKhz);
     const char *why = nullptr;
     if (!ModeSet::build(t, scratch, &why) || scratch.ncmds != 0u) return Why::Builder;

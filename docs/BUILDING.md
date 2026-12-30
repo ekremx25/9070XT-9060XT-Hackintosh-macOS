@@ -38,7 +38,7 @@
 
 Requirements: macOS 26 on x86_64, Xcode command-line tools, [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK),
 Rust (for the translator), a Mesa checkout at commit `f5cb8ee032a` with `mesa/radv-darwin.patch` applied and the files in
-`mesa/new-files/` added, meson + ninja.
+`mesa/new-files/` added, then `mesa/radv-gfx1200-runtime.patch` and `mesa/radv-darwin-ibpool.patch`, meson + ninja.
 
 ```bash
 make -C kernel/navi48-bringup all BUILD=build MKSDK=/path/to/MacKernelSDK

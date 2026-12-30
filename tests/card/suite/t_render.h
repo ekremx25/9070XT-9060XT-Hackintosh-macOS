@@ -624,6 +624,45 @@ static void t_position_fma_pair(const char *T) {
     if (miss) FAIL("%lu of %lu covered pixels were rejected by the Equal test after a pre-pass written with fma (first: %s)", miss, total, first);
     PASS("");
 }
+// Command buffers of several MiB (a heavy game scene): 40 frames, three in flight, every frame with its own colour in the last of 30,000 draws, and every
+// frame checked. The driver uses the chunks of such a stream again (mesa/radv-darwin-ibpool.patch): a chunk used too early shows as a wrong frame.
+// The time a frame takes is printed; before the chunks were kept, freeing them waited for the whole GPU.
+static void t_big_command_buffers(const char *T) {
+    enum { FR = 40, DR = 30000, FL = 3 };
+    id<MTLRenderPipelineState> p = SOLIDP(MTLPixelFormatRGBA8Unorm, nil, T); NEED(p, "no pipeline");
+    id<MTLTexture> c[FL]; id<MTLBuffer> rd = [D newBufferWithLength:FR * W * H * 4 options:MTLResourceStorageModeShared]; NEED(rd, "no buffer");
+    for (int i = 0; i < FL; i++) { c[i] = RT(); NEED(c[i], "no render target"); }
+    dispatch_semaphore_t sem = dispatch_semaphore_create(FL); __block int bad = 0;
+    double t0 = 0;
+    id<MTLCommandBuffer> last = nil;
+    for (int f = 0; f < FR; f++) @autoreleasepool {
+        if (f == 10) t0 = CFAbsoluteTimeGetCurrent();      // the first frames make pipelines and chunks
+        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        id<MTLCommandBuffer> cb = [Q commandBuffer];
+        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:PASSD(c[f % FL], 0, 0, 0, 1)];
+        [e setRenderPipelineState:p];
+        for (int d = 0; d < DR; d++) {
+            [e setScissorRect:(d == DR - 1) ? (MTLScissorRect){ 0, 0, W, H } : (MTLScissorRect){ (NSUInteger)(d % 60), (NSUInteger)(d / 60 % 60), 4, 4 }];
+            if (d == DR - 1) SOLID(e, 0, (f * 5 + 5) / 255.0f, (250 - f * 5) / 255.0f, (f % 7) * 30 / 255.0f, 1); else SOLID(e, 0, (d & 255) / 255.0f, 1, 0, 1);
+        }
+        [e endEncoding];
+        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+        [bl copyFromTexture:c[f % FL] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1) toBuffer:rd destinationOffset:(NSUInteger)f * W * H * 4 destinationBytesPerRow:W * 4 destinationBytesPerImage:W * H * 4];
+        [bl endEncoding];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> b) { if (b.status != MTLCommandBufferStatusCompleted) bad++; dispatch_semaphore_signal(sem); }];
+        [cb commit]; last = cb;
+    }
+    [last waitUntilCompleted];
+    for (int i = 0; i < FL; i++) dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    const double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000 / (FR - 10);
+    for (int i = 0; i < FL; i++) dispatch_semaphore_signal(sem);
+    NEED(!bad, "%d command buffers failed", bad);
+    for (int f = 0; f < FR; f++) for (int i = 0; i < W * H; i += 97) {
+        const uint8_t *x = (const uint8_t *)rd.contents + (f * W * H + i) * 4;
+        NEED(abs(x[0] - (f * 5 + 5)) <= 2 && abs(x[1] - (250 - f * 5)) <= 2 && abs(x[2] - (f % 7) * 30) <= 2, "frame %d pixel %d is %d,%d,%d", f, i, x[0], x[1], x[2]);
+    }
+    PASS(" (%.1f ms a frame)", ms);
+}
 #define RENDER_TESTS X(clear) X(solid_and_uv) X(bgra_target) X(viewport_scissor) X(depth_test) X(depth_clip_clamp) X(stencil) X(blend) X(mrt_independent_blend) X(dual_source_blend) \
     X(msaa_resolve) X(msaa_fresh) X(alpha_to_coverage) X(instancing) X(indexed_and_indirect) X(points_lines_restart) X(cull_winding_fill) X(fragment_features) X(clip_distance) X(layered_rendering) X(a8_target) X(rt3d_plane) X(layered_3d) \
-    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(depth_bias) X(position_invariance) X(position_fma_pair)
+    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(depth_bias) X(position_invariance) X(position_fma_pair) X(big_command_buffers)

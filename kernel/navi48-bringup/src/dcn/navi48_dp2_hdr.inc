@@ -97,7 +97,8 @@ void hdr2OffNow(const char *why) {
 	if (!gDcn.dev || !gDcn.armed || __atomic_load_n(&gHdr2Dead, __ATOMIC_ACQUIRE) || !dp2e::gUp) return;
 	dcn41_dp_hdr_state st {};
 	if (dcn41_dp_hdr_read(&kHdr2Io, &st) != 0 || !st.gsp3_on) return;
-	const int rc = dcn41_dp_hdr_off(&kHdr2Io);
+	int rc = 0;
+	{ AudioSecGuard ag; rc = dcn41_dp_hdr_off(&kHdr2Io); }      // DP_SEC_CNTL is shared with the sound packets (navi48_audio_path.inc)
 	if (rc) { hdr2Fail("turning the packet off", rc); return; }
 	++gHdr2Offs;
 	char t[160]; snprintf(t, sizeof(t), "off (%s); on %u / off %u times this boot", why, gHdr2Ons, gHdr2Offs); hdr2Publish(t);
@@ -147,7 +148,9 @@ void hdr2LookPacket() {
 			if (after && now < gHdr2SdrUntil) return;   // the notice is on the wire: wait
 			if (!after) {
 				uint8_t sdr[n48dphdr::SdpBytes]; n48dphdr::build_sdr(sdr);
-				if (dcn41_dp_hdr_on(&kHdr2Io, sdr, nullptr) == 0) {   // slot 3 = the notice, the VSC SDP off, the colorimetry back in MISC0
+				int sdrRc = 0;
+				{ AudioSecGuard ag; sdrRc = dcn41_dp_hdr_on(&kHdr2Io, sdr, nullptr); }
+				if (sdrRc == 0) {   // slot 3 = the notice, the VSC SDP off, the colorimetry back in MISC0
 					memcpy(gHdr2On, sdr, sizeof(sdr)); gHdr2Vsc = 0u; gHdr2VscBpc = 0u; gHdr2SdrUntil = now + n48dphdr::kSdrNoticeNs; ++gHdr2SdrNotices;
 					char t[160]; snprintf(t, sizeof(t), "leaving HDR: SDR notice (EOTF 0) for 2 s, then the packet stops; notice %u, on %u / off %u times this boot", gHdr2SdrNotices, gHdr2Ons, gHdr2Offs);
 					hdr2Publish(t); return;
@@ -165,9 +168,10 @@ void hdr2LookPacket() {
 	const bool depthOk = bpc != n48maindepth::kUnknown;   // a depth that is not understood = no VSC SDP (the main display's rule)
 	const bool vsc = sinkVsc && depthOk;
 	uint8_t vscPkt[n48dphdr::SdpBytes]; n48dphdr::build_vsc(vscPkt, bpc);
-	const int rc = dcn41_dp_hdr_on(&kHdr2Io, sdp, vsc ? vscPkt : nullptr);
+	int rc = 0;
+	{ AudioSecGuard ag; rc = dcn41_dp_hdr_on(&kHdr2Io, sdp, vsc ? vscPkt : nullptr); if (rc && rc != 8) (void)dcn41_dp_hdr_off(&kHdr2Io); }      // as the main display: nothing half-sent stays
 	if (rc == 8) return;   // the video went away between the read and the write: the next look
-	if (rc) { hdr2Fail("turning the packet on", rc); (void)dcn41_dp_hdr_off(&kHdr2Io); return; }   // as the main display: nothing half-sent stays
+	if (rc) { hdr2Fail("turning the packet on", rc); return; }
 	memcpy(gHdr2On, sdp, sizeof(sdp)); gHdr2Vsc = vsc ? 1u : 0u; gHdr2VscBpc = bpc; ++gHdr2Ons;
 	char t[200]; snprintf(t, sizeof(t), "ON: HDR static metadata (max %u cd/m2) on connector %u%s%s; on %u / off %u times this boot", (unsigned)(sdp[4 + 2 + 18] | (sdp[4 + 2 + 19] << 8)),
 	                      dp2e::R.conn, vsc ? ", VSC SDP BT.2020 RGB " : sinkVsc ? " (no VSC SDP: the stream's depth is not understood)" : " (the sink lists no VSC colorimetry)", vsc ? (bpc == 8u ? "8 bpc" : bpc == 10u ? "10 bpc" : "12 bpc") : "", gHdr2Ons, gHdr2Offs);

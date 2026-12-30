@@ -168,7 +168,7 @@ struct DpFramebufferOwner {
   // publish went out without its measurement, RDNA4FB refused it, and the first transition of the boot failed after the mode change
   // (live 835, 09:44: op 6 rc 3 at Publish, DP frozen). The measurement is back; tests/fb_owner_test.py pins every field.
   q.milliHz=op==n48dpmode2::Publish160?gDpPairHz*1000u:op==n48dpmode2::Check?checkMilliHz:60000;
-  q.measuredAtNs=stamp;q.windowUs=us;q.mainDelta=main;q.hdmiDelta=hdmi;
+  q.measuredAtNs=stamp;q.windowUs=us;q.mainDelta=main;q.hdmiDelta=dpSecondaryPublished(hdmi,us);
   return fb->callPlatformFunction(mode2Symbol,false,gDcn.owner,&q,&reply,nullptr)==kIOReturnSuccess&&
    reply.version==n48dpmode2::Version&&reply.size==sizeof(reply)&&
    reply.milliHz==q.milliHz&&(op==n48dpmode2::ReleaseWriters||healthy());

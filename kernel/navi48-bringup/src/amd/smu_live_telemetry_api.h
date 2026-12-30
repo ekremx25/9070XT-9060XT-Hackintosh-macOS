@@ -3,6 +3,7 @@
 #include "../Navi48BootCaptureGate.h"
 #include "../Navi48PostEngineABI.h"
 #include "n48_tune_live_pure.h"
+#include "n48_boost_pure.h"
 #include "n48_thermal_monitor_pure.h"
 namespace amdgpu {
 struct DeviceContext;
@@ -18,6 +19,9 @@ bool smu_tune_live_attempt(DeviceContext&,const n48captureboot::ReadTicket&,bool
 bool smu_app_profile_attempt(DeviceContext&,const n48captureboot::ReadTicket&,const n48prof::Table&,uint32_t slot,bool*done,char*text,size_t cap);
 bool smu_app_profile_current(const DeviceContext&);      // the last switch still holds (the power firmware was not started again since)
 n48prof::Change smu_app_profile_change(const DeviceContext&,const n48prof::Table&,uint32_t slot);      // 0.1.207
+// 0.1.225, the busy boost's lowest clock (n48boost::floor_wanted), on the profile's own thread call. due: something is to be sent. attempt: true = busy, come back
+bool smu_boost_floor_due(const DeviceContext&,bool wanted);
+bool smu_boost_floor_attempt(DeviceContext&,const n48captureboot::ReadTicket&,bool wanted);
 bool smu_app_profile_needed(const n48prof::Table&,uint32_t slot);      // false: slot 0 with nothing to undo and no power limit of the OC page
 bool dal_dp_tune_live(DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);
 void dal_tune_live(const DeviceContext&,const n48captureboot::ReadTicket&,const n48tunelive::Want&,n48tunelive::Report&);

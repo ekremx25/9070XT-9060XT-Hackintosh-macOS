@@ -334,7 +334,7 @@ bool dal_display_clock_refresh(DeviceContext&dev,uint32_t token,const DisplayClo
         RREG32(dev,kRegResp)==kRespOk&&RREG32(dev,kPpsmcResp)==kRespOk);
     return smu_display_clock_refresh_locked(dev,token,lease,out,report,observation);
 }
-static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, uint32_t param, DalMsg *m, bool diagnostic, uint64_t deadline, uint32_t dpToken=0, bool memory=false) {
+static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, uint32_t param, DalMsg *m, bool diagnostic, uint64_t deadline, uint32_t dpToken=0, bool memory=false, bool hbr3Floor=false) {
     DalMsg local;
     DalMsg *o = m != nullptr ? m : &local;
     memset(o, 0, sizeof(*o));
@@ -360,7 +360,7 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
     const uint32_t dpMax6=dpTables?gDpMemory.disp.mhz[gDpMemory.disp.count-1]:0u;
     const uint32_t dpMax7=dpTables?gDpMemory.dpp.mhz[gDpMemory.dpp.count-1]:0u;
     const uint32_t clockShape=sharedSending?
-        n48sharedpolicy::allow(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables,gDpMemory.firmware,gDpMemory.driverIf,dal_dp4k_tier2_armed()):
+        n48sharedpolicy::allow(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables,gDpMemory.firmware,gDpMemory.driverIf,dal_dp4k_tier2_armed(),hbr3Floor && dpOwned && !diagnostic && !memory):
         n48dpclock::allow_owned_step(dal_gated_level(),msg,param,dpMax6,dpMax7,dpTables);
     const uint32_t why = s3Rest ? (memoryOwner ? kRefMsg : kAllow) : memoryOwner&&dpToken!=memoryOwner ? kRefMsg : (thermalQuery||fixedSending) ? kAllow : memory ? (memoryAllowed?kAllow:kRefMsg) : dpToken ? (!dpOwned||diagnostic||!dpMessage||memoryOwner!=dpToken ? kRefMsg : clockShape)
         : diagnostic ? (n48dpm::allowed(dal_gated_level(), msg, param) ? kAllow : kRefMsg) : allow_check(dal_gated_level(), msg, param, gDal.max[0], gDal.max[1]);

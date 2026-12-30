@@ -14,6 +14,18 @@ int main() {
     const char *heavy[] = {"Geekbench 7", "geekbench_avx2", "java", "eurotrucks2", "cs2_osx64", "MC_Client", "Skydive", "n48enctest", "launcher", "OBS", "Resolve", "heaven_x64.macos", "RDNA3", "Operator", "Arcade"};
     for (const char *n : light) if (!light_app(n)) { bad++; std::printf("%s should be light\n", n); }
     for (const char *n : heavy) if (light_app(n)) { bad++; std::printf("%s should be heavy\n", n); }
+    // 0.1.225: the lowest clock with aligned doorbells
+    {
+        const uint64_t s1 = 1000000000ull, until = 50 * s1;
+        const bool ok = floor_wanted(true, true, until, 49 * s1) && floor_wanted(true, true, until, 59 * s1) && !floor_wanted(true, true, until, 60 * s1) &&
+                        !floor_wanted(false, true, until, 49 * s1) && !floor_wanted(true, false, until, 49 * s1) && !floor_wanted(true, true, 0, s1) &&
+                        floor_mhz(0, 0) == 2000u && floor_mhz(600, 1500) == 1500u && floor_mhz(0, 3000) == 2000u && floor_mhz(1200, 1000) == 1200u;
+        if (!ok) { bad++; std::printf("the boost's lowest clock is wrong\n"); }
+        // a benchmark: a second of work, five seconds of its own CPU work, for five minutes: one up and one down
+        unsigned changes = 0; bool was = false;
+        for (uint64_t t = s1; t < 400 * s1; t += s1 / 2) { const uint64_t k = t / (6 * s1), last = (k > 49 ? 49 : k) * 6 * s1 + s1; const bool w = floor_wanted(true, true, last + kSmartHoldNs, t); if (w != was) changes++; was = w; }
+        if (changes != 2u || was) { bad++; std::printf("the boost's lowest clock changed %u times\n", changes); }
+    }
     // 0.1.196: the WindowServer poke. frames(rate, stuckUs): `rate` frames a second for 5 s, each kept waiting `stuckUs` unless poked; a look every 100 us
     auto frames = [](unsigned rate, unsigned stuckUs, unsigned *late) {
         WsWait w {}; unsigned pokes = 0; *late = 0; uint64_t front = 7;

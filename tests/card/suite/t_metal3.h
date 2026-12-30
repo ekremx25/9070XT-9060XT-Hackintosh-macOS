@@ -873,6 +873,39 @@ static void t_m3_vertex_amplification(const char *T) {
     PASS("");
 }
 
+// Metal 321: which way round the triangles of a patch go. One patch covers the target with the control points of the full-screen triangle (counter-
+// clockwise on screen). MTLWindingCounterClockwise keeps the order of the control points, MTLWindingClockwise turns it round (MoltenVK's CTS-tested
+// mapping, see n48_tess.h), so with back faces culled a strip is drawn exactly when the output winding and the front winding are the same.
+static void t_m3_tess_winding(const char *T) {
+    id<MTLLibrary> l = LIB(@"struct CP { float4 p [[attribute(0)]]; };\n"
+        "struct PI { patch_control_point<CP> cp; };\n"
+        "[[patch(triangle, 3)]] vertex V tw(PI in [[stage_in]], float3 b [[position_in_patch]]) {\n"
+        "    V o; o.p = b.x * in.cp[0].p + b.y * in.cp[1].p + b.z * in.cp[2].p; o.uv = float2(0); return o; }\n"
+        "fragment float4 ftw(V i [[stage_in]]) { return float4(0.0, 1.0, 0.0, 1.0); }\n", T);
+    NSMutableArray<id<MTLRenderPipelineState>> *p = [NSMutableArray array];   // an array of C type cannot be used in a block
+    for (int w = 0; w < 2; w++) {
+        id<MTLRenderPipelineState> q = RP(l, @"tw", @"ftw", MTLPixelFormatRGBA8Unorm, ^(MTLRenderPipelineDescriptor *d) {
+            d.tessellationOutputWindingOrder = w ? MTLWindingCounterClockwise : MTLWindingClockwise; d.tessellationPartitionMode = MTLTessellationPartitionModeInteger; d.maxTessellationFactor = 16;
+            MTLVertexDescriptor *v = [MTLVertexDescriptor vertexDescriptor];
+            v.attributes[0].format = MTLVertexFormatFloat4; v.attributes[0].offset = 0; v.attributes[0].bufferIndex = 0;
+            v.layouts[0].stride = 16; v.layouts[0].stepFunction = MTLVertexStepFunctionPerPatchControlPoint; v.layouts[0].stepRate = 1; d.vertexDescriptor = v; }, T);
+        NEED(q, "no patch pipeline for winding %d", w); [p addObject:q];
+    }
+    const float cp[12] = { -1, -1, 0, 1, 3, -1, 0, 1, -1, 3, 0, 1 }; const uint16_t f[4] = { 0x4200, 0x4200, 0x4200, 0x4200 };   // half 3.0
+    id<MTLBuffer> cb = [D newBufferWithBytes:cp length:sizeof cp options:MTLResourceStorageModeShared], fb = [D newBufferWithBytes:f length:sizeof f options:MTLResourceStorageModeShared];
+    id<MTLTexture> c = RT();
+    CHECK(DRAW(PASSD(c, 0, 0, 0, 1), ^(id<MTLRenderCommandEncoder> e) {
+        [e setCullMode:MTLCullModeBack]; [e setVertexBuffer:cb offset:0 atIndex:0]; [e setTessellationFactorBuffer:fb offset:0 instanceStride:0];
+        for (int i = 0; i < 4; i++) {   // strips: output cw / front cw, output cw / front ccw, output ccw / front cw, output ccw / front ccw
+            [e setRenderPipelineState:p[i >> 1]]; [e setFrontFacingWinding:(i & 1) ? MTLWindingCounterClockwise : MTLWindingClockwise];
+            [e setScissorRect:(MTLScissorRect){ (NSUInteger)i * 16, 0, 16, 64 }];
+            [e drawPatches:3 patchStart:0 patchCount:1 patchIndexBuffer:nil patchIndexBufferOffset:0 instanceCount:1 baseInstance:0]; } }, T));
+    NSData *d = READ(c, 0, 0, 4, T); BOOL ok = YES;
+    static const char *const N[4] = { "output clockwise, front clockwise: drawn", "output clockwise, front counter-clockwise: culled", "output counter-clockwise, front clockwise: culled", "output counter-clockwise, front counter-clockwise: drawn" };
+    for (int i = 0; i < 4; i++) for (int y = 5; y < 64; y += 18) ok &= PX(d, W, (NSUInteger)i * 16 + 8, (NSUInteger)y, 0, i == 0 || i == 3 ? 255 : 0, 0, 255, 1, NO, T, N[i]);
+    CHECK(ok); PASS("");
+}
+
 // Metal 264: buffers above 1 GiB. maxBufferLength follows the kernel's largest GTT BO (0.1.127: 3.5 GiB). A Private and a Shared buffer
 // of maxBufferLength each: a kernel reads and writes words at the start, the middle and the LAST word; the Shared one is checked by the
 // CPU both ways. With an older kernel maxBufferLength stays 1 GiB and the same checks run at 1 GiB.
@@ -1554,4 +1587,4 @@ static void t_m4_mpp_types(const char *T) {
         PASS(" (half x int4, half x uint4 into a cooperative destination, int8 x int4, uint8 cooperative left / right inputs, bfloat 4 SIMD groups)");
     } else SKIP("needs macOS 26");
 }
-#define METAL3_TESTS X(m3_report) X(m3_argbuf_address) X(m3_argenc_device) X(m3_argbuf_texbuf) X(m3_bindless_array) X(m3_argbuf_fragment) X(m3_mesh) X(m3_mesh_object) X(m3_raytrace) X(m3_function_table) X(m3_metalfx_spatial) X(m3_io_load) X(m3_barycentric) X(m3_dynamic_library) X(m3_raster_order_groups) X(m3_sample_positions) X(m3_sample_positions_depth) X(m3_pull_model) X(m4_placement_sparse) X(m4_placement_sparse_texture) X(m3_motion_blur) X(m3_vertex_amplification) X(m3_large_buffer) X(m4_machine_learning) X(m4_shader_tensor) X(m4_tensor_ops) X(m4_conv2d) X(m4_coop_tensor) X(m4_coop_reduce) X(m4_mpp_types)
+#define METAL3_TESTS X(m3_report) X(m3_argbuf_address) X(m3_argenc_device) X(m3_argbuf_texbuf) X(m3_bindless_array) X(m3_argbuf_fragment) X(m3_mesh) X(m3_mesh_object) X(m3_raytrace) X(m3_function_table) X(m3_metalfx_spatial) X(m3_io_load) X(m3_barycentric) X(m3_dynamic_library) X(m3_raster_order_groups) X(m3_sample_positions) X(m3_sample_positions_depth) X(m3_pull_model) X(m4_placement_sparse) X(m4_placement_sparse_texture) X(m3_motion_blur) X(m3_vertex_amplification) X(m3_tess_winding) X(m3_large_buffer) X(m4_machine_learning) X(m4_shader_tensor) X(m4_tensor_ops) X(m4_conv2d) X(m4_coop_tensor) X(m4_coop_reduce) X(m4_mpp_types)

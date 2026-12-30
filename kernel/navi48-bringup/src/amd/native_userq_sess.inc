@@ -44,6 +44,100 @@ static uint32_t uq_flush_own(const Session *s) {
 static uint32_t sess_flush(Session *s) {
     return flush_vmid_mask(n48uqs::sess_tlb_mask(uq_state(s), n48native::g2::slot_static(s->slot), s->vmid));
 }
+// Recorder first (n48_recprio_pure.h): the mode, who a session belongs to, and how long the jobs of OBS and of the encoder service take.
+static volatile uint32_t gRecMode = 0;
+static uint32_t rec_mode() { return __atomic_load_n(&gRecMode, __ATOMIC_ACQUIRE); }
+static uint32_t uq_recorder(const Session *s) {
+    static uint64_t keys[n48recprio::kNames];   // the keys of constant names (idempotent); the last one is written last
+    if (__atomic_load_n(&keys[n48recprio::kNames - 1u], __ATOMIC_ACQUIRE) == 0ull)
+        for (uint32_t i = 0; i < n48recprio::kNames; i++) __atomic_store_n(&keys[i], n48a_comm_key(n48recprio::kName[i].name), __ATOMIC_RELEASE);
+    return __atomic_load_n(&s->app, __ATOMIC_ACQUIRE) ? n48recprio::who(s->appKey, keys) : 0u;
+}
+static n48recprio::Stat gRecStat[n48recprio::kWho];
+static IOLock *gRecLock;
+static uint64_t gRecLastNs;            // the last Submit of OBS / Streamlabs (n48recprio::starts_gate)
+static n48recprio::Gate gRecGate[kMaxSessions];      // under gRecLock
+static uint64_t gRecGateWaits, gRecGateUs;
+static void uq_rec_submitted(const Session *s, uint32_t who, uint64_t seq, uint64_t at) {
+    if (who == 0u) {
+        if (!n48recprio::gate_applies(rec_mode(), s->ws, who, at, __atomic_load_n(&gRecLastNs, __ATOMIC_RELAXED)) || lazy_lock(&gRecLock) == nullptr) return;
+        IOLockLock(gRecLock);
+        n48recprio::gate_handed(gRecGate[s->slot], s->id, seq, at);
+        IOLockUnlock(gRecLock);
+        return;
+    }
+    if (n48recprio::starts_gate(who)) __atomic_store_n(&gRecLastNs, at, __ATOMIC_RELAXED);
+    if (lazy_lock(&gRecLock) == nullptr) return;
+    IOLockLock(gRecLock);
+    n48recprio::submitted(gRecStat[who], s->id, seq, at);
+    IOLockUnlock(gRecLock);
+}
+// Mode 2 (n48_recprio_pure.h): before another application's Submit, with NO lock held. Returns when little of its earlier work is left, when
+// the recorder is gone, or after kGateCapNs. It never fails a Submit and touches no hardware.
+static void uq_rec_gate(const N1cRef &ref) {
+    if (rec_mode() != (uint32_t)n48recprio::kOneByOne) return;
+    const uint64_t t0 = now_ns();
+    bool waited = false;
+    for (;;) {
+        Session *s = sess_peek(ref);
+        if (s == nullptr || !uq_active(s) || sess_poisoned(s) || hung_now()) break;
+        const uint64_t now = now_ns();
+        if (!n48recprio::gate_applies(rec_mode(), s->ws, uq_recorder(s), now, __atomic_load_n(&gRecLastNs, __ATOMIC_RELAXED)) || now - t0 >= n48recprio::kGateCapNs) break;
+        if (lazy_lock(&gRecLock) == nullptr) break;
+        IOLockLock(gRecLock);
+        n48recprio::gate_update(gRecGate[ref.slot], ref.id, uq_retired(s), now);
+        const bool open = n48recprio::gate_open(gRecGate[ref.slot]);
+        IOLockUnlock(gRecLock);
+        if (open) break;
+        waited = true;
+        wait_relax(n48recprio::relax_ns(rec_mode(), true, now - t0, n48relax::kNapUntilNs));
+    }
+    if (!waited) return;
+    const uint64_t n = __atomic_add_fetch(&gRecGateWaits, 1ull, __ATOMIC_RELAXED), us = __atomic_add_fetch(&gRecGateUs, (now_ns() - t0) / 1000ull, __ATOMIC_RELAXED);
+    if (n <= 2ull || (n % 3000ull) == 0ull) N1C_LOG("recprio: hand-over one by one: %llu jobs of other applications waited, %llu us each on average (slot %u now)", (unsigned long long)n, (unsigned long long)(us / n), ref.slot);
+}
+// At every idle tick (its thread), reads only: whose work was unfinished while a recorder works. Reported by the caller's clock.
+void n1c_rec_share(bool report) {
+    static uint32_t n, ws, rec, enc, other, recWs, recOther, recAlone;      // one thread
+    if (gCtx == nullptr) return;
+    const uint64_t now = now_ns(), last = __atomic_load_n(&gRecLastNs, __ATOMIC_RELAXED);
+    if (last != 0ull && now < last + n48recprio::kRecorderNs) {
+        const uint64_t em = emitted_now();
+        const bool w = retired_now(em) < em;
+        bool r = false, e = false, o = false;
+        for (uint32_t k = 1u; k < kMaxSessions; k++) {
+            Session *v = slot_ptr(k);
+            if (v == nullptr || !__atomic_load_n(&v->open, __ATOMIC_ACQUIRE) || !uq_active(v) || uq_retired(v) >= uq_emitted(v)) continue;
+            const uint32_t who = uq_recorder(v);
+            if (who == 1u) r = true; else if (who == 2u) e = true; else o = true;
+        }
+        n++; ws += w; rec += r; enc += e; other += o; recWs += r && w; recOther += r && o; recAlone += r && !w && !o && !e;
+    }
+    if (!report || n == 0u) return;
+    N1C_LOG("recprio: of %u looks with a recorder at work, unfinished work of: WindowServer %u, OBS %u, the encoder service %u, other applications %u | OBS together with WindowServer %u, with others %u, alone %u",
+            n, ws, rec, enc, other, recWs, recOther, recAlone);
+    n = ws = rec = enc = other = recWs = recOther = recAlone = 0u;
+}
+// While a recorder waits: how far every OTHER application queue has come (its fence pages, reads only).
+static void uq_rec_watch(const Session *self, n48recprio::Watch &w, uint64_t now) {
+    uint64_t sum = 0; bool busy = false;
+    for (uint32_t k = 1u; k < kMaxSessions; k++) {
+        Session *v = slot_ptr(k);
+        if (v == nullptr || v == self || !__atomic_load_n(&v->open, __ATOMIC_ACQUIRE) || !uq_active(v)) continue;
+        const uint64_t re = uq_retired(v);
+        sum += re; busy = busy || re < uq_emitted(v);
+    }
+    n48recprio::watch(w, sum, busy, now);
+}
+static void uq_rec_finished(const Session *s, uint32_t who, uint64_t seq, const n48recprio::Watch &w) {
+    if (who == 0u || lazy_lock(&gRecLock) == nullptr) return;
+    n48recprio::Report r {};
+    IOLockLock(gRecLock);
+    const bool full = n48recprio::finished(gRecStat[who], s->id, seq, now_ns(), w, r);
+    IOLockUnlock(gRecLock);
+    if (full) N1C_LOG("recprio: %s, mode %u: %u jobs waited for, submit to done us mean %u max %llu, over 16.7 ms %u, over 33.3 ms %u | meanwhile others: finished %u.%u times a wait, longest without one us mean %u max %llu",
+                      n48recprio::who_text(who), rec_mode(), r.n, r.meanUs, (unsigned long long)r.maxUs, r.late16, r.late33, r.others10 / 10u, r.others10 % 10u, r.gapMeanUs, (unsigned long long)r.gapMaxUs);
+}
 static inline void uq_note_progress(Session *s, uint64_t re, uint64_t now) {
     if (__atomic_load_n(&s->uqLastRetired, __ATOMIC_ACQUIRE) != re) {
         __atomic_store_n(&s->uqLastRetired, re, __ATOMIC_RELEASE);
@@ -168,10 +262,14 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
     const uint64_t res = n48uqs::wait_target(target, em);
     const uint64_t to = wait_timeout_ns(timeoutNs), start = now_ns();
     uint64_t re = 0;
+    bool waited = false;
+    const uint32_t rec = uq_recorder(s);
+    n48recprio::Watch w {};
     for (;;) {
         em = uq_emitted(s); re = uq_retired(s);
         if (sess_poisoned(s)) return kIOReturnAborted;
         if (res == 0ull || re >= res) {
+            if (waited && res != 0ull) uq_rec_finished(s, rec, res, w);   // it ended while this call waited: now is its end
             if (n48uqs::idle(re, em)) {   // (busy boost) the queue is idle again: its busy period is counted once
                 const uint64_t st = __atomic_exchange_n(&s->uqBusyStartNs, 0ull, __ATOMIC_ACQ_REL);
                 if (st != 0ull) { if (s->boostLight && idle_boost_smart()) idle_boost_light(); else idle_boost_note(st, now_ns()); }
@@ -184,7 +282,9 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
         if (uq_is_stalled(s, re, em, now)) { uq_on_stall(s, "WaitSeq"); if (sess_poisoned(s)) return kIOReturnAborted; }   // Only the queue that holds the pipe is stalled
         const uint64_t el = now - start;
         if (el >= to) break;
-        wait_relax(el);
+        waited = true;
+        if (rec != 0u) uq_rec_watch(s, w, now);
+        wait_relax(n48recprio::relax_ns(rec_mode(), rec != 0u, el, n48relax::kNapUntilNs));
     }
     out[0] = 1; out[1] = re; out[2] = em;
     return kIOReturnSuccess;
@@ -317,6 +417,14 @@ static void uq_create(Session *s) {
         mq.mqd_mc = b.mc + (uint64_t)uq::kPgMqd * kPage; mq.ring_va = n48uqs::kVaRing; mq.rptr_va = n48uqs::kVaRptr; mq.wptr_va = n48uqs::kVaWptr;
         mq.shadow_va = n48uqs::kVaShadow; mq.csa_va = n48uqs::kVaCsa; mq.fence_mc = b.mc + (uint64_t)uq::kPgFence * kPage;
         mq.ring_dwords = uq::kRingDwords; mq.doorbell_dw = db;
+        const uint32_t rec = uq_recorder(s);
+        if (rec != 0u) {      // the switch is read each time a recorder makes its queue: quit the program and open it again, no restart
+            char t[8] = {}; const bool stored = navi48_nvram_text("navi48-recprio", t, sizeof t - 1) != 0;
+            const uint32_t m = n48recprio::mode_of(stored, stored ? ::navi48_nvram_u32("navi48-recprio") : 0u), was = __atomic_exchange_n(&gRecMode, m, __ATOMIC_ACQ_REL);
+            if (m != was) N1C_LOG("recprio: mode %u (was %u): %s", m, was, n48recprio::mode_text(m));
+        }
+        mq.hqd_priority = n48recprio::hqd_level(rec_mode(), rec != 0u);
+        mq.hqd_slice = n48recprio::slice(rec_mode(), rec != 0u);
         if (cp_gfx_userq_mqd_fill(reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(b.mem.cpu) + (size_t)uq::kPgMqd * kPage), mq) != kIOReturnSuccess) { why = "MQD"; break; }
         sysmem_wmb();
         amdgpu_hdp_flush(dev);
@@ -324,12 +432,22 @@ static void uq_create(Session *s) {
         in.process_id = n48uqs::pasid_of(s->id); in.page_table_base_addr = s->rootPa | kPteValid; in.process_va_end = kMaxPfn - 1ull;
         in.process_context_addr = b.mc + (uint64_t)uq::kPgProcCtx * kPage; in.gang_context_addr = b.mc + (uint64_t)uq::kPgGangCtx * kPage;
         in.mqd_addr = mq.mqd_mc; in.wptr_mc_addr = b.mc + (uint64_t)uq::kPgWptr * kPage; in.doorbell_offset = db;
-        in.vm_context_cntl = cntl; in.queue_size_dw = uq::kRingDwords; in.priority = uq::kPriorityNormal;
+        in.vm_context_cntl = cntl; in.queue_size_dw = uq::kRingDwords; in.priority = n48recprio::mes_level(rec_mode(), rec != 0u);
         IOLockLock(gRingLock);
         add = mes_add_user_gfx_queue(dev, gCtx->mes, in);
         IOLockUnlock(gRingLock);
         if (diag) uq_diag(add == kIOReturnSuccess ? "create: after ADD_QUEUE acked" : "create: after ADD_QUEUE NOT acked", true);
         if (add == kIOReturnSuccess) uq_settle();      // before the session's first doorbell on the new queue
+        if (add == kIOReturnSuccess && rec != 0u && rec_mode() != 0u) {
+            N1C_LOG("recprio: session %u (slot %u) is %s: its queue goes before the other applications' (descriptor level %u, scheduler level %u; WindowServer's ring stays first)",
+                    s->id, s->slot, n48recprio::who_text(rec), mq.hqd_priority, in.priority);
+            static uint32_t shown;   // what the hardware queues really carry: the first six recorder queues of a boot, reads only besides the queue select
+            if (__atomic_fetch_add(&shown, 1u, __ATOMIC_RELAXED) < 6u) {
+                IOLockLock(gRingLock);
+                cp_dump_gfx_queues_brief(dev, "recprio", 8u);
+                IOLockUnlock(gRingLock);
+            }
+        }
         if (add != kIOReturnSuccess) { why = "the MES did not acknowledge ADD_QUEUE"; if (add == kIOReturnTimeout) b.stuck = true; break; }
         s->uqDoorbell = db; s->uqPasid = in.process_id; s->uqWc = 0ull;
         __atomic_store_n(&s->uqEmitted, uq_base(s), __ATOMIC_RELEASE);        // 949: 0 for a first queue; after a park the seqnos go on from the base
@@ -394,7 +512,7 @@ static uint32_t uq_submit(Session *s, const uint64_t *va, const uint32_t *by, ui
     DeviceContext &dev = *gCtx->dev;
     UqBlk &b = gUqBlk[s->slot];
     uint32_t *const job = gUqJob[s->slot];
-    const uint32_t n = n48uqs::job_build(job, n48uqs::kJobMaxDwords, va, by, nIbs, (mes_ws_prio() & 2u) != 0u);
+    const uint32_t n = n48uqs::job_build(job, n48uqs::kJobMaxDwords, va, by, nIbs, (mes_ws_prio() & 2u) != 0u || n48recprio::preemptible(rec_mode(), uq_recorder(s) != 0u));
     if (n == 0u) return (uint32_t)kIOReturnInternalError;
     const uint64_t t0 = now_ns();
     for (;;) {   // room in the queue's ring
@@ -424,6 +542,7 @@ static uint32_t uq_submit(Session *s, const uint64_t *va, const uint32_t *by, ui
     *reinterpret_cast<volatile uint64_t *>(static_cast<uint8_t *>(b.mem.cpu) + (size_t)uq::kPgWptr * kPage) = wc;
     sysmem_wmb();
     amdgpu_hdp_flush(dev);
+    uq_rec_submitted(s, uq_recorder(s), seq, now_ns());
     WDOORBELL64(dev, (uint64_t)s->uqDoorbell * 4u, wc);
     *seqOut = seq;
     return kOk;

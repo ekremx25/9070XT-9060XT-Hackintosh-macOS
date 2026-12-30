@@ -5,6 +5,7 @@
 #include "Navi48Internal.h"
 #include "n48_indexguard.h"
 #include "n48_indexbatch_spv.h"
+#include "n48_singather.h"
 
 #include "n48_lolpipes.inc"
 #include "n48_lolpair.inc"
@@ -1000,9 +1001,34 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
 - (BOOL)noop { return _noop; }
 - (uint32_t)n48SinMask { return _sinMask; }
 - (char)n48SinKind:(uint32_t)a { return a < 31 && _sinKind[a] ? _sinKind[a] : 'f'; }
+- (uint8_t)n48SinLoc:(uint32_t)a { return a < 31 ? _sinLoc[a] : N48SIN_NONE; }
+- (uint32_t)n48SinComps:(uint32_t)a bits:(uint32_t *)bits { const BOOL k = a < 31 && _sinComps[a]; *bits = k ? _sinBits[a] : 32u; return k ? _sinComps[a] : 4u; }
+// Metal 320: the attribute number of every stage input, read from the kernel's AIR metadata by parameter (n48_singather.h). An application makes
+// the same kernel many times (Shadow of the Tomb Raider: about 200 times each): the answer is kept per bitcode. A function without bitcode (the
+// threadgroup specialisation of n48_m4tg104.inc) leaves them unknown; the encoder then asks the pipeline the application set.
+- (void)n48SinLocate:(id)fn params:(const uint32_t *)params {
+    SEL sel = NSSelectorFromString(@"bitcodeData");
+    NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    if (![bc isKindOfClass:[NSData class]] || !bc.length) return;
+    NSMutableString *key = [NSMutableString stringWithString:n48_sha256hex(bc) ?: @""]; if (!key.length) return;
+    for (uint32_t a = 0; a < 31; a++) if (_sinMask & (1u << a)) [key appendFormat:@"|%u:%u", a, params[a]];
+    static NSMutableDictionary<NSString *, NSData *> *tab; NSData *hit;
+    @synchronized ([N48ComputePipelineState class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[key]; }
+    if (hit.length == sizeof _sinLoc) { memcpy(_sinLoc, hit.bytes, sizeof _sinLoc); return; }
+    NSError *e = nil; NSString *ll = n48_mesh_air(fn, &e); const char *t = ll.UTF8String;
+    if (!t) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 320: no AIR text of '%s' (%s): its stage inputs keep the slot numbers", [[fn name] UTF8String] ?: "?", e.localizedDescription.UTF8String ?: "?"); return; }
+    const size_t n = strlen(t); NSMutableString *say = [NSMutableString string];
+    for (uint32_t a = 0; a < 31; a++) if ((_sinMask & (1u << a)) && _sinLoc[a] == N48SIN_NONE) {
+        _sinLoc[a] = n48sin_location(t, n, params[a]);
+        if (_sinLoc[a] == N48SIN_NONE) [say appendFormat:@" slot %u = ?", a]; else [say appendFormat:@" slot %u = attribute %u", a, (unsigned)_sinLoc[a]];
+    }
+    N48LOG("Metal 320: stage inputs of '%s':%s", [[fn name] UTF8String] ?: "?", say.UTF8String);
+    @synchronized ([N48ComputePipelineState class]) { if (tab.count >= 4096) [tab removeAllObjects]; tab[key] = [NSData dataWithBytes:_sinLoc length:sizeof _sinLoc]; }
+}
 - (instancetype)initWithDevice:(id)dev function:(id)fn error:(NSError **)err {
     self = [super init]; if (!self) return nil;
     _dev = dev; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
+    memset(_sinLoc, N48SIN_NONE, sizeof _sinLoc); id fn320 = fn;
     if (!n48v_compute(self,dev,&fn,err)) return nil;
     // #12 R1: the cache lookup comes first, so a miss (placeholder case) needs no Vulkan device.
     NSString *fname = nil; NSDictionary *meta = nil; NSError *e = nil;
@@ -1030,12 +1056,18 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
         }
         _nargs = ok212 ? n212 : 0; _ntexArgs = ok212 ? t212 : 0; _bufWr = wr213; _bufWrKnown = ok212 && ok213;
     }
+    uint32_t sp320[31] = { 0 }; BOOL ask320 = NO;
     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {
         if (![b_ isKindOfClass:[NSDictionary class]] || ![b_[@"kind"] isEqual:@"KernelStageInput"] || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]]) continue;
         const uint32_t a_ = [b_[@"metal_index"] unsignedIntValue]; if (a_ >= 31) continue;
         NSString *tn = [b_[@"type_name"] isKindOfClass:[NSString class]] ? b_[@"type_name"] : @"float4";
         _sinMask |= 1u << a_; _sinKind[a_] = ([tn hasPrefix:@"uint"] || [tn hasPrefix:@"ushort"] || [tn hasPrefix:@"uchar"]) ? 'u' : ([tn hasPrefix:@"int"] || [tn hasPrefix:@"short"] || [tn hasPrefix:@"char"]) ? 'i' : 'f';
+        (void)n48sin_type(tn.UTF8String, &_sinComps[a_], &_sinBits[a_]);
+        id lo_ = b_[@"stage_input_location"], pa_ = b_[@"param_index"];   // the translator's answer when it gives one, else the AIR text by parameter
+        if ([lo_ isKindOfClass:[NSNumber class]] && [lo_ unsignedIntValue] < 31) _sinLoc[a_] = (uint8_t)[lo_ unsignedIntValue];
+        else if ([pa_ isKindOfClass:[NSNumber class]]) { sp320[a_] = [pa_ unsignedIntValue]; ask320 = YES; }
     }
+    if (ask320 && !n48_is_ws()) [self n48SinLocate:fn320 params:sp320];
     N48sRefl *r = calloc(1, sizeof *r); N48sMod m = {0}; char why[256] = "";
     if (!r) { if (err) *err = n48_err(64, @"no memory for the SPIR-V reflection"); return nil; }
     if (n48s_parse(spv.bytes, spv.length / 4, &m, why, sizeof why) || !m.has_ep || m.ep_model != 5 || n48s_reflect(&m, 2, r)) {

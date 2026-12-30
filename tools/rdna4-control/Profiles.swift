@@ -15,7 +15,20 @@ import UniformTypeIdentifiers
 /// What runs now, by every name a person may know it by.
 enum Processes {
     private static var lastFront: pid_t = 0
-    struct Item { let pid: pid_t; let names: [String]; let front: Bool }
+    private static var games: [String: Bool] = [:]      // by the bundle's path: its Info.plist is read once
+    struct Item { let pid: pid_t; let names: [String]; let front: Bool; var game = false }
+
+    /// 1.18.7: a program that needs the whole card: a game (Steam's folder, or a game by its own Info.plist, but no shop or launcher) or Geekbench.
+    private static func isGame(_ a: NSRunningApplication) -> Bool {
+        guard a.activationPolicy == .regular, let u = a.bundleURL ?? a.executableURL else { return false }
+        if let known = games[u.path] { return known }
+        let id = (a.bundleIdentifier ?? "").lowercased(), name = u.lastPathComponent.lowercased()
+        let shop = id.hasPrefix("com.apple.") || id.hasPrefix("com.valvesoftware.steam") || ["launcher", "gog.galaxy", "battle.net", "battlenet"].contains { id.contains($0) || name.contains($0) }
+        let kind = a.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String } ?? ""
+        let yes = u.path.contains("/steamapps/common/") || name.hasPrefix("geekbench") || (!shop && kind.hasPrefix("public.app-category.") && kind.hasSuffix("games"))
+        games[u.path] = yes
+        return yes
+    }
 
     static func apps() -> [Item] {
         // this app's own window or panel in front is no change of what the user works with: the app before it counts
@@ -23,7 +36,7 @@ enum Processes {
         let front = lastFront
         return NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { a -> Item in
             let names: [String?] = [a.localizedName, a.executableURL?.lastPathComponent, a.bundleURL?.lastPathComponent, a.bundleURL?.deletingPathExtension().lastPathComponent, a.bundleIdentifier]
-            return Item(pid: a.processIdentifier, names: names.compactMap { $0 }, front: a.processIdentifier == front)
+            return Item(pid: a.processIdentifier, names: names.compactMap { $0 }, front: a.processIdentifier == front, game: isGame(a))
         }
     }
     /// Programs without a window of their own as well: the kernel's list, names cut to 16 characters there.
@@ -80,12 +93,12 @@ struct ProfileRule: Codable, Hashable, Identifiable {
         guard !wanted.isEmpty else { return false }
         return item.names.contains { n in let l = n.lowercased(); return l == wanted || (wanted.utf8.count > 16 && l.utf8.count == 16 && wanted.hasPrefix(l)) }
     }
-    func fits(apps: [Processes.Item], all: () -> [Processes.Item]) -> Bool {
+    func fits(apps: [Processes.Item], all: () -> [Processes.Item], inFront: Bool = true) -> Bool {
         func ok(_ item: Processes.Item) -> Bool {
             guard named(item) else { return false }
             return !filterArguments || arguments.isEmpty || Processes.arguments(item.pid).localizedCaseInsensitiveContains(arguments)
         }
-        if kind == .front { return apps.contains { $0.front && ok($0) } }
+        if kind == .front && inFront { return apps.contains { $0.front && ok($0) } }
         return apps.contains { ok($0) } || all().contains { ok($0) }
     }
 }
@@ -115,6 +128,14 @@ struct AppProfile: Codable, Identifiable, Equatable {
     func fits(apps: [Processes.Item], all: () -> [Processes.Item]) -> Bool {
         guard !rules.isEmpty else { return false }
         return matchAll ? rules.allSatisfy { $0.fits(apps: apps, all: all) } : rules.contains { $0.fits(apps: apps, all: all) }
+    }
+}
+
+extension AppProfile {
+    /// Daily and its like: a clock limit that was not made for any of the heavy programs that run now (1.18.7). It must not slow them down, whichever way its
+    /// own rules fit: "Finder is running" is always true. A profile that names the game or the benchmark itself keeps its limit.
+    func isResting(beside heavy: [Processes.Item]) -> Bool {
+        maxMHz != nil && !heavy.isEmpty && !rules.contains { $0.fits(apps: heavy, all: { [] }, inFront: false) }
     }
 }
 
@@ -259,7 +280,11 @@ final class ProfileModel: ObservableObject {
         let apps = Processes.apps()
         var cached: [Processes.Item]? = nil
         let all: () -> [Processes.Item] = { if let c = cached { return c }; let c = Processes.everything(); cached = c; return c }
-        let profile: AppProfile? = autoSwitch ? saved.first { $0.fits(apps: apps, all: all) } : saved.first { $0.id == chosen }
+        var profile: AppProfile? = autoSwitch ? saved.first { $0.fits(apps: apps, all: all) } : saved.first { $0.id == chosen }
+        if autoSwitch, profile?.maxMHz != nil {      // 1.18.7: while a heavy program runs, the next profile that fits without such a limit, else Default
+            let heavy = self.heavy(apps, all)
+            if profile?.isResting(beside: heavy) == true { profile = saved.first { !$0.isResting(beside: heavy) && $0.fits(apps: apps, all: all) } }
+        }
         var mode: Int? = quickBoost      // the menu bar first, then a profile's own busy boost, then the list of apps
         if mode == nil, profile?.boost == nil {
             for b in boosts {
@@ -272,6 +297,13 @@ final class ProfileModel: ObservableObject {
         if let i = slots.firstIndex(where: { $0.profile == profile?.id && $0.boost == mode }) { return i + 1 }
         if let id = profile?.id, let i = slots.firstIndex(where: { $0.profile == id }) { return i + 1 }      // no room for both: the profile
         return 0
+    }
+    /// What runs now of games, Geekbench and the apps that the user has put under Default ("Busy boost for apps", whichever boost they have there).
+    private func heavy(_ apps: [Processes.Item], _ all: () -> [Processes.Item]) -> [Processes.Item] {
+        let named = boosts.map { b -> ProfileRule in var rule = ProfileRule(); rule.name = b.name; return rule }
+        let listed: (Processes.Item) -> Bool = { item in named.contains { $0.fits(apps: [item], all: { [] }) } }
+        let found = apps.filter { $0.game || listed($0) }
+        return found.isEmpty && !named.isEmpty ? all().filter { listed($0) } : found
     }
     func matchesNow(_ x: AppProfile) -> Bool { x.fits(apps: Processes.apps(), all: { Processes.everything() }) }
 
@@ -365,7 +397,7 @@ final class ProfileModel: ObservableObject {
         if save() { edited = kept + new } else { edited = kept }
     }
     /// 1.14.0: for daily work. Everyday apps need no 3 GHz: what the card draws above its idle there comes from short bursts at the highest clock and voltage.
-    /// Only while one of these is in front, so a game gets the user's own settings as soon as it comes to the front. Those that are on this Mac go into the rules.
+    /// Only while one of these is in front and no game or other heavy program runs (heavy). Those that are on this Mac go into the rules.
     static let dailyMHz = 1500
     private static let dailyApps = ["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
         "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.Notes", "com.apple.iCal", "com.apple.Preview",
@@ -619,7 +651,7 @@ struct BoostApps: View {
     @State private var choosing = false
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            RowName(name: T("Busy boost for apps"), note: T("While the app runs, without a profile")).padding(.top, 3)
+            RowName(name: T("Busy boost for apps"), note: T("While the app runs. The Daily profile stays off meanwhile.")).padding(.top, 3)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(p.boosts) { b in
                     HStack(spacing: 8) {

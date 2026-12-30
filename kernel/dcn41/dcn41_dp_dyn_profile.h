@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 enum {
- DCN41_DP_DYN_MAX_ENTRIES = 80u,
+ DCN41_DP_DYN_MAX_ENTRIES = 96u,   /* 71 of the main display + 15 of a second display at its own timing (dcn41_dp_dyn_add_secondary) */
  DCN41_DP_DYN_DTO_REF_HZ = 720000000u,
  DCN41_DP_DYN_VID_N = 32768u,
  DCN41_DP_DYN_HBR2_KHZ = 540000u,
@@ -163,7 +163,7 @@ static inline bool dcn41_dp_dyn_build_target(const struct dcn41_dp_dyn_timing *t
 }
 
 static inline bool dcn41_dp_dyn_push_pipe_dlg(struct dcn41_dp_dyn_overlay *ov,
-                                              uint16_t base_delta,
+                                              uint8_t stage, uint16_t base_delta,
                                               const struct n48dml_pipe *p) {
  if (!ov || !p || !p->refcyc_per_htotal) return false;
  if (p->refcyc_per_htotal > 0x001fffffu || p->dlg_vblank_end > 0x7fffu ||
@@ -175,23 +175,23 @@ static inline bool dcn41_dp_dyn_push_pipe_dlg(struct dcn41_dp_dyn_overlay *ov,
      p->qos_level_high_wm > 0x3fffu || p->qos_level_low_wm > 0x3fffu ||
      p->refcyc_per_req_delivery_l > 0x007fffffu || p->refcyc_per_req_delivery_pre_l > 0x007fffffu)
   return false;
- return dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x63du + base_delta), 0x001fffffu, p->refcyc_per_htotal) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x63bu + base_delta), 0x7fff1fffu,
+ return dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x63du + base_delta), 0x001fffffu, p->refcyc_per_htotal) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x63bu + base_delta), 0x7fff1fffu,
                           (p->dlg_vblank_end << 16) | p->refcyc_h_blank_end) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x63cu + base_delta), 0x0003ffffu, p->min_dst_y_next_start) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x63fu + base_delta), 0xff3fffffu,
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x63cu + base_delta), 0x0003ffffu, p->min_dst_y_next_start) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x63fu + base_delta), 0xff3fffffu,
                           (p->dst_y_prefetch << 24) | p->vratio_prefetch) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x654u + base_delta), 0x001fffffu, p->ref_freq_to_pix_freq) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x652u + base_delta), 0x1fff1fffu, p->refcyc_per_line_delivery_l) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x651u + base_delta), 0x1fff1fffu, p->refcyc_per_line_delivery_pre_l) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x63eu + base_delta), 0x00071fffu,
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x654u + base_delta), 0x001fffffu, p->ref_freq_to_pix_freq) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x652u + base_delta), 0x1fff1fffu, p->refcyc_per_line_delivery_l) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x651u + base_delta), 0x1fff1fffu, p->refcyc_per_line_delivery_pre_l) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x63eu + base_delta), 0x00071fffu,
                           (p->dst_y_after_scaler << 16) | p->refcyc_x_after_scaler) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x622u + base_delta), 0xf0ffffffu, 0xe0000000u | p->min_ttu_vblank) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x621u + base_delta), 0x3fff3fffu,
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x622u + base_delta), 0xf0ffffffu, 0xe0000000u | p->min_ttu_vblank) &&
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x621u + base_delta), 0x3fff3fffu,
                           (p->qos_level_high_wm << 16) | p->qos_level_low_wm) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x623u + base_delta), 0x1f7fffffu,
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x623u + base_delta), 0x1f7fffffu,
                           0x08000000u | p->refcyc_per_req_delivery_l) &&
-        dcn41_dp_dyn_push(ov, 8u, 2u, (uint16_t)(0x624u + base_delta), 0x007fffffu, p->refcyc_per_req_delivery_pre_l);
+        dcn41_dp_dyn_push(ov, stage, 2u, (uint16_t)(0x624u + base_delta), 0x007fffffu, p->refcyc_per_req_delivery_pre_l);
 }
 
 static inline bool dcn41_dp_dyn_valid(const struct dcn41_dp_dyn_overlay *ov) {
@@ -271,8 +271,8 @@ static inline bool dcn41_dp_dyn_build(const struct dcn41_dp_dyn_timing *t,
    dcn41_dp_dyn_push(ov, 4u, 1u, 0x0082u, 0xffffffffu, dto_modulo_hz) &&
    dcn41_dp_dyn_push(ov, 4u, 1u, 0x006fu, 0x0000001eu, ((uint32_t)dto_int << 1)) &&
    /* Stage 8 (DCN41_DP_MS_DLG): HUBPREQ0 & HUBPREQ3 DLG/TTU */
-   dcn41_dp_dyn_push_pipe_dlg(ov, 0x000u, &so->pipe[0]) &&
-   dcn41_dp_dyn_push_pipe_dlg(ov, 0x294u, &so->pipe[1]);
+   dcn41_dp_dyn_push_pipe_dlg(ov, 8u, 0x000u, &so->pipe[0]) &&
+   dcn41_dp_dyn_push_pipe_dlg(ov, 8u, 0x294u, &so->pipe[1]);
 
   /* Stage 8 (DCN41_DP_MS_DLG): DCHUBBUB ARB watermarks (sets A & B) */
   static const uint16_t kUrgRegs[8] = { 0x4feu, 0x500u, 0x501u, 0x4ffu, 0x511u, 0x513u, 0x514u, 0x512u };
@@ -299,6 +299,27 @@ static inline bool dcn41_dp_dyn_build(const struct dcn41_dp_dyn_timing *t,
   }
  }
  return true;
+}
+
+/* (issue #44) The profile's SECONDARY_SYNC rows (stage 7: OTG2's global sync, HUBPREQ2's DLG / TTU) are the ones of a second display on
+ * pipe 2 at 1080p 165 Hz. A display there at another timing gets the display model's values for THAT timing: the same 15 words, nothing
+ * else (its totals, link and pixel clock are never written). For 1080p 165 Hz the model gives the profile's own values (all but the
+ * VUPDATE width: tests/dp4k/dyn_profile_test.cpp). `ov` must be a built overlay; on a failure it is left invalid. */
+static inline bool dcn41_dp_dyn_add_secondary(struct dcn41_dp_dyn_overlay *ov, const struct n48dml_out *dml, unsigned stream) {
+ if (!dcn41_dp_dyn_valid(ov)) return false;
+ ov->valid = false;
+ if (!dml || stream != 1u || !dml->supported || !dml->programmed) return false;
+ const struct n48dml_stream_out *so = &dml->stream[stream];
+ if (so->num_odms != 1u || so->num_dpps != 1u || !so->vstartup_lines || so->vstartup_lines > 0x3ffu ||
+     !so->vupdate_width_pixels || so->vupdate_width_pixels > 0x3ffu || so->vupdate_offset_pixels > 0xffffu ||
+     so->vready_offset_pixels > 0xffffu) return false;
+ if (!dcn41_dp_dyn_push(ov, 7u, 2u, 0x1c85u, 0x000003ffu, so->vstartup_lines) ||
+     !dcn41_dp_dyn_push(ov, 7u, 2u, 0x1c86u, 0x03ffffffu, (so->vupdate_width_pixels << 16) | so->vupdate_offset_pixels) ||
+     !dcn41_dp_dyn_push(ov, 7u, 2u, 0x1c87u, 0x0000ffffu, so->vready_offset_pixels) ||
+     !dcn41_dp_dyn_push_pipe_dlg(ov, 7u, 0x1b8u, &so->pipe[0])) return false;
+ ov->valid = true;
+ if (!dcn41_dp_dyn_valid(ov)) ov->valid = false;
+ return ov->valid;
 }
 
 static inline bool dcn41_dp_promote60_push(struct dcn41_dp_promote60_overlay *ov,

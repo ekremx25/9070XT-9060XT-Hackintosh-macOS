@@ -4,7 +4,7 @@
 // amdgpu::dal_foreign_clock_floor, each verified by the DFS / DENTIST readback and by the running displays' frame counters.
 namespace {
 struct ForeignClockIO : PreholdIO {
- bool second=false;
+ bool second=false,hbr3Trial=false;uint32_t hbr3Row=0;   // hbr3Row: bytes a row of the firmware's surface has
  uint32_t refFrames[2]{};uint64_t refUs[2]{};       // the displays' reference windows from the baseline (OTG0, OTG1); 0 = not measured yet
  bool admitted(){n48prehold::Identity id{};return PreholdIO::admitted(id)&&n48prehold::valid(id);}
  bool thermal(bool two,uint64_t end,uint32_t&m){
@@ -42,7 +42,7 @@ struct ForeignClockIO : PreholdIO {
   return true;
  }
  bool floor(uint32_t clk,uint64_t end,uint32_t&raw,uint32_t&m,bool&att){
-  return gDcn.dev&&amdgpu::dal_foreign_clock_floor(*gDcn.dev,token,epoch,clk,end,&raw,&m,&att);
+  return gDcn.dev&&amdgpu::dal_foreign_clock_floor(*gDcn.dev,token,epoch,clk,end,&raw,&m,&att,hbr3Trial);
  }
  void retain(const n48fclk::Receipt&r){
   // No retry, no restore. Nothing sent yet: the owner is given back. Otherwise it is kept for the boot (the memory policy holds it).
@@ -67,15 +67,16 @@ static void dpForeignHoldRefresh(const n48dpmem::State&memory,const n48fixed::St
 }
 // Once per boot, from the native boot only (before the Metal nub and the restart window), only beside a foreign main display.
 // 0 = held; 1 = not run (not foreign / already ran / another DP operation); 3 = refused or failed (the receipt says where).
-uint32_t foreignClockRun(bool second,char*text,uint32_t cap){
+uint32_t foreignClockRun(bool second,char*text,uint32_t cap,uint32_t hbr3Row){
  if(text&&cap)text[0]=0;
  if(!dpMainForeign())return 1;
  if(__atomic_exchange_n(&gFclkRan,1u,__ATOMIC_ACQ_REL))return 1;
  if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)||__atomic_load_n(&gDpLtRan,__ATOMIC_ACQUIRE)||__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE))return 1;
  gFclkIO.second=second;
+ gFclkIO.hbr3Trial=hbr3Row&&!second;gFclkIO.hbr3Row=gFclkIO.hbr3Trial?hbr3Row:0u;
  bool ok;
  { ::amdgpu::N48LogQuiet quiet;   // (issue #27, 0.1.181) the run's firmware steps keep 100-200 ms budgets: with -v each IOLog line drew on the
-   ok=gFclkSeq.run(); }             // boot console (two monitors: ~30 ms a line) and the DCF pin ran out of time (fault 6). The ring keeps every line.
+   ok=gFclkSeq.run(gFclkIO.hbr3Trial); }   // boot console (two monitors: ~30 ms a line) and the DCF pin ran out of time (fault 6). The ring keeps every line.
  const auto&r=gFclkSeq.receipt();
  if(text&&cap)snprintf(text,cap,"%s at %s (first %s): disp/dpp %u/%u -> %u/%u kHz, dcf %u kHz, replies %u/%u, %u message(s), floor attempted %u",
   n48fclk::result_name(r.result),n48fclk::phase_name(r.phase),n48fclk::phase_name(r.first),r.before.dispKhz,r.before.dppKhz,r.after.dispKhz,r.after.dppKhz,

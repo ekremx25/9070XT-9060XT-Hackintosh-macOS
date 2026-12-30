@@ -1621,11 +1621,12 @@ cp_gfx_userq_mqd_fill(uint32_t *m, const GfxUserqMqdIn &in)
     m[GfxMqd::cp_gfx_hqd_vmid] = 0;   // the MES assigns the VMID
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUEUE_PRIORITY;
-    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, 0);
+    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, in.hqd_priority & 15u);
     m[GfxMqd::cp_gfx_hqd_queue_priority] = tmp;
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUANTUM;
     tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUANTUM, QUANTUM_EN, 1);
+    if (in.hqd_slice != 0u) tmp = (tmp & ~0x3f00u) | ((in.hqd_slice & 0x3fu) << 8);
     m[GfxMqd::cp_gfx_hqd_quantum] = tmp;
 
     const uint64_t hqd_gpu_addr = in.ring_va >> 8;

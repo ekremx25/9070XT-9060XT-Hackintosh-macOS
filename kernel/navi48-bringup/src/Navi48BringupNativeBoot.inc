@@ -173,6 +173,38 @@ void nb_children(IOService *pci, char *buf) {
 	}
 	if (!buf[0]) snprintf(buf, cap, "none");
 }
+// Main HBR3 (dcn/navi48_main_hbr3.h, issue #46). Read the already published boot snapshot only. Do not issue an AUX
+// transaction before the desktop. A new live probe is mandatory at selection.
+static uint32_t nb_hbr3_sink(IOService *pci) {      // 0 = not that monitor, else how many of its rates could need HBR3
+    if (!pci) return 0;
+    auto *it=pci->getChildIterator(gIOServicePlane);
+    if (!it) return 0;
+    unsigned count=0; uint32_t rates=0;
+    while (auto *o=it->getNextObject()) {
+        auto *fb=OSDynamicCast(IOService,o);
+        if (!fb || !fb->metaCast("RDNA4FB")) continue;
+        ++count;
+        auto *p=fb->copyProperty("DPCD,Snapshot");
+        auto *e=fb->copyProperty("EDID,AUX1-Full");
+        auto *ed=OSDynamicCast(OSData,e);
+        if (auto *snap=OSDynamicCast(OSDictionary,p)) {
+            auto bytes=[&](const char *name,unsigned len)->const uint8_t * {
+                auto *v=OSDynamicCast(OSData,snap->getObject(name));
+                return v && v->getLength()==len ? (const uint8_t *)v->getBytesNoCopy() : nullptr;
+            };
+            auto *aux=OSDynamicCast(OSNumber,snap->getObject("AUXInstance"));
+            auto *dsc=bytes("DSCCaps",16), *fec=bytes("FECCaps",1);
+            const bool able=aux && aux->unsigned32BitValue()==1 && dsc && !dsc[0] && fec && !fec[0] &&
+                      n48hbr3::qualifiedDpcd(bytes("ReceiverCaps",16),bytes("ExtendedReceiverCaps",16)) &&
+                      ed;
+            rates=able ? n48dcn::mainHbr3Candidates((const uint8_t *)ed->getBytesNoCopy(),ed->getLength()) : 0u;
+        }
+        if (p) p->release();
+        if (e) e->release();
+    }
+    it->release();
+    return count==1 ? rates : 0u;
+}
 // 878: the bytes of that EDID property (at most `cap`); 0 = none
 uint32_t nb_framebuffer_edid(IOService *pci, const char *key, uint8_t *buf, uint32_t cap) {
 	uint32_t n = 0;
@@ -308,6 +340,7 @@ void Navi48Bringup::nativeBoot() {
 	// not "EDID,AUX<n>". From the card's own route table and the boot state, ONCE, before the EDID is looked for; reads only. The display is
 	// then a FOREIGN one (its firmware mode stays; no rate engine, no rate list). NVRAM navi48-nohdmimain=1 = as before 0.1.115.
 	bool hdmiMainResolved = false;
+	uint32_t mainHdmiPhy = n48mainhdmi::kNone;
 	auto resolveMainHdmi = [&]() {
 		if (hdmiMainResolved || amdgpu::main_hdmi() || !pci) return;
 		char routes[256];
@@ -330,6 +363,7 @@ void Navi48Bringup::nativeBoot() {
 			return;
 		}
 		amdgpu::gMainHdmiDdc = line;
+		mainHdmiPhy = phy;
 		char mh[96];
 		snprintf(mh, sizeof(mh), "HDMI on PHY %c, EDID over DDC line %u (%s); firmware mode, no rate list", n48ports::link_letter((int)phy), line, amdgpu::dp_edid_key());
 		setProperty("Navi48,MainHdmi", mh);
@@ -435,6 +469,38 @@ void Navi48Bringup::nativeBoot() {
 	//   * otherwise the second-display stage is skipped entirely and ONE pipe is adopted. The display machine's own rule already allows
 	//     that (n48m6::expect_mask: "exactly the instances that have a published framebuffer, the DP always").
 	if (!fb) { fail("framebuffer", 0, 0, 0); return; }      // 878: the wait (and the hot-plug word) moved up to the role check
+	// Read the full main-display EDID once unconditionally for Navi48Audio across all main-display boot paths.
+	auto cacheMainAudioEdid = [&](const n48ports::Table &tbl) {
+		uint8_t *ed = (uint8_t *)IOMalloc(1024);
+		if (!ed) return;
+		const char *baseKey = amdgpu::dp_edid_key();
+		uint32_t n = nb_framebuffer_edid(pci, baseKey, ed, 1024u);
+		if (n >= 128u && ed[126] != 0u) {
+			char fk[48]; snprintf(fk, sizeof(fk), "%s-Full", baseKey);
+			uint8_t *full = (uint8_t *)IOMalloc(1024);
+			if (full) {
+				uint32_t fn = nb_framebuffer_edid(pci, fk, full, 1024u);
+				for (unsigned i = 0; i < 10 && fn < 256u; ++i) { IOSleep(100); fn = nb_framebuffer_edid(pci, fk, full, 1024u); }
+				if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ed, 128) == 0) { memcpy(ed, full, fn); n = fn; }
+				IOFree(full, 1024);
+			}
+		}
+		uint32_t mainDig = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : 1u;
+		if (mainHdmi) {
+			if (mainHdmiPhy != n48mainhdmi::kNone) {
+				mainDig = mainHdmiPhy;
+			} else if (tbl.ok) {
+				for (unsigned i = 0; i < tbl.count; ++i) {
+					if (tbl.port[i].kind == n48ports::Kind::HDMI && tbl.port[i].ddc == amdgpu::gMainHdmiDdc && tbl.port[i].link >= 0) {
+						mainDig = static_cast<uint32_t>(tbl.port[i].link);
+						break;
+					}
+				}
+			}
+		}
+		n48dcn::audioSetMainEdid(ed, n, mainHdmi, mainDig);
+		IOFree(ed, 1024);
+	};
 	// (ports step 1, navi44/ports/PLAN.md) the card's route table from its VBIOS (RDNA4FB "AtomBIOS,ConnectorRoutes"), READ ONLY: per
 	// connector its kind, transmitter (PHY A..F), DDC / AUX line, hot-plug pin, whether a monitor is plugged (DC_GPIO_HPD_Y) and whether the
 	// framebuffer driver read its EDID. Nothing below decides with it yet: the paths are still the reference card's.
@@ -461,6 +527,8 @@ void Navi48Bringup::nativeBoot() {
 		} else N48LOG("ports: the framebuffer driver publishes no route table (RDNA4FB older than 0.0.41)");
 		setProperty("Navi48,Ports", ports[0] ? ports : "unknown (no route table)");
 	}
+	cacheMainAudioEdid(portTable);
+	n48dcn::dp2SetHdmiAudioWanted(nb_nvram_u32("navi48-hdmi3audio") == 1u);
 	bool hdmi = false;
 	// (issue #27) beside a FOREIGN main display the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60) was never run (879). The RX 9060 XT's PHY C stage
 	// runs beside a foreign display (tester reports, 28 Nov), and the RX 9070 XT's second DisplayPort display does with navi48-foreign2: the reference card's HDMI
@@ -1104,7 +1172,28 @@ void Navi48Bringup::nativeBoot() {
 	if (foreign && !dp2 && clkFloor && nb_switch_on("navi48-foreign-clk")) {      // 882: with a second display it ran before the second link (above)
 		(void)n48dcn::bind(this);
 		char fc[224];
-		const uint32_t frc = n48dcn::foreignClockRun(false, fc, sizeof(fc));
+		// Main HBR3 (dcn/navi48_main_hbr3.h, issue #46). NVRAM navi48-mainhbr3: 1 = look and report only, 2 = list the rates that need HBR3.
+		// Nothing is trained here: that happens when macOS selects such a rate.
+		const uint32_t level=nb_nvram_u32("navi48-mainhbr3");
+		bool hbr3Trial=false;
+		if (level==n48hbr3::Inspect || level==n48hbr3::Trial) {
+			const bool directB=!amdgpu::gPortSwap.on && !amdgpu::gPortsIrregular && hpdY==0x100u &&
+			                   !strcmp(amdgpu::dp_edid_key(),"EDID,AUX1");
+			const bool route=n48hbr3::route(level,amdgpu::card_profile_for_device(0x7550)==&amdgpu::card(),
+				directB,dpSinks,mainHdmi||hdmiPlug||hdmi||hdmic||third||hdmi3||dp2Idle,
+				gS3LightLevel||nb_nvram_u32("navi48-s3foreign")==1u,bootFbRow);
+			uint32_t rates=0;
+			const bool qualified=route && nb_nvram_u32("navi48-nomainrates")!=1u &&
+			                     n48dcn::dp4kLevel()<=1 && (rates=nb_hbr3_sink(pci))!=0u;
+			hbr3Trial=qualified && level==n48hbr3::Trial;
+			char ht[200];
+			if (!route) snprintf(ht,sizeof(ht),"refused: only an RX 9070 (XT) with one display, on the DisplayPort connector the driver calls B (AUX1), and without navi48-s3foreign");
+			else if (!qualified) snprintf(ht,sizeof(ht),"refused: the monitor does not report HBR3 x4 with TPS4, reports DSC, or lists no rate that needs HBR3");
+			else snprintf(ht,sizeof(ht),"%s: the monitor can do HBR3 x4, %u rate(s) of its size could need it; the boot link is unchanged",hbr3Trial?"on":"look only",rates);
+			setProperty("Navi48,MainHBR3",ht);
+			N48LOG("main HBR3: level %u: %s",level,ht);
+		}
+		const uint32_t frc = n48dcn::foreignClockRun(false, fc, sizeof(fc),hbr3Trial?uint32_t(bootFbRow):0u);
 		setProperty("Navi48,ForeignClock", fc[0] ? fc : "not run");
 		N48LOG("native-boot: foreign clock floor rc %u after %llu ms: %s", frc, ms(), fc);
 	}

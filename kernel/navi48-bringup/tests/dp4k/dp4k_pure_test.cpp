@@ -350,6 +350,38 @@ int main() {
         CHECK(hpSrc.find("dpWantNoSinkWaiting()") != std::string::npos);
     }
 
+    // (issue #44) 4K high rates are offered beside an HDMI display on pipe 2 only when this boot can bring it to 1080p 165 Hz.
+    {
+        for (uint32_t m = 0; m < 8u; ++m) CHECK(n48dp4k::rates_possible_beside_hdmi(false, m, false));   // one display, or the second one on DisplayPort
+        for (uint32_t m = 0; m < 8u; ++m) CHECK(n48dp4k::rates_possible_beside_hdmi(true, m, false) == (m == 4u || m == 5u));
+        for (uint32_t m = 0; m < 8u; ++m) CHECK(n48dp4k::rates_possible_beside_hdmi(true, m, true));
+        // the trial switch: 1 only when the variable is really gone, 2 every start, a boot-arg as it is
+        CHECK(!n48dp4k::hdmi60_on(false, 0u, false) && !n48dp4k::hdmi60_on(false, 0u, true) && !n48dp4k::hdmi60_on(false, 1u, false) && n48dp4k::hdmi60_on(false, 1u, true));
+        CHECK(n48dp4k::hdmi60_on(false, 2u, false) && !n48dp4k::hdmi60_on(false, 3u, true) && !n48dp4k::hdmi60_on(true, 0u, false) && n48dp4k::hdmi60_on(true, 1u, false) && !n48dp4k::hdmi60_on(true, 9u, true));
+        CHECK(n48dp4k::hdmi60_raster(2199u, 1124u) && !n48dp4k::hdmi60_raster(2639u, 1124u) && !n48dp4k::hdmi60_raster(2079u, 1135u));
+        // the property text is built in 200 bytes with this prefix: it must not be cut
+        CHECK(std::strlen("not started (tier 2): ") + std::strlen(n48dp4k::kHdmiBlocksRates) < 200u);
+        // the engine's own check: 1080p60 on HDMI is refused by name, 1080p165 is taken
+        n48dplt::Live l{};
+        l.armed = l.hardwareQualified = l.display = l.cursorReady = l.dmub = l.dig1DpSst = l.profile60Valid = l.scanAcquired = true;
+        l.otg0H = 3999u; l.otg0V = 2221u; l.otg2H = 2199u; l.otg2V = 1124u; l.hdmiMode = 1u;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreHdmiOwnTimingUnqualified);
+        l.otg2H = 2079u; l.otg2V = 1135u; l.hdmiMode = 4u;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreOk);
+        // with the trial on it is the other way round: 1080p60 is taken, 165 Hz, 50 Hz and a wrong mode number are not
+        l.hdmiOwn60 = true;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreHdmiTiming);
+        l.otg2H = 2639u; l.otg2V = 1124u; l.hdmiMode = 1u;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreHdmiTiming);
+        l.otg2H = 2199u; l.hdmiMode = 4u;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreHdmiMode);
+        l.hdmiMode = 1u;
+        CHECK(n48dplt::pre_check(l) == n48dplt::PreOk);
+        std::ifstream in("src/dcn/navi48_dp4k_init.inc"); std::ostringstream ss; ss << in.rdbuf(); const std::string init = ss.str();
+        const size_t gate = init.find("rates_possible_beside_hdmi(withHdmi2, hdmiTrialMode(), own60)"), probe = init.rfind("if (!dp4kProbeSink("), table = init.find("n48mainrates::OpTable;");
+        CHECK(gate != std::string::npos && probe != std::string::npos && table != std::string::npos && gate < probe && gate < table);   // before the sink is asked and the list is handed over
+    }
+
     std::printf("dp4k_pure_test: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

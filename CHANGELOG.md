@@ -3,6 +3,21 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 1.0.2
+
+Install it over 1.0.1 with RDNA4 Install > Update and restart. Your settings stay. RDNA4 Control is 1.18.8, Adobe AMD Fix 1.2 is unchanged.
+
+- **Shadow of the Tomb Raider** — Missing ground is drawn, and the slowest place we measured went from 18 to 106 frames a second on one RX 9070 XT. The black triangles in the ground should be gone too; please report any you still see.
+- **X-Plane 12 (by poorlymac, #43, #48, #50)** — Fewer stutters and less work per draw. He measured 34 to 44 frames a second parked at YSSY.
+- **League of Legends (by natsukiro, #51)** — Hover outlines are complete and stutters are shorter. One part of #51 is not in yet: it does not fit with #50.
+- **RX 9060 XT at 75 Hz (by moka12579, #49)** — The sensors keep working and the video engine starts.
+- **Monitor Sound (by Zephyr-Lyu, #47)** — Each monitor with sound support is its own output in macOS, the main DisplayPort monitor included. Optional and off by default.
+- **OBS and Streamlabs** — Recording falls behind less while a game keeps the card busy.
+- **Busy boost** — It works again and holds 2000 MHz or more while a heavy program runs.
+- **RDNA4 Control 1.18.8** — Choose the monitor for sound. The Daily profile stays out while a game runs.
+- **Trials, off by default** — 4K at 100 to 160 Hz beside an HDMI display at 1080p 60 Hz (#44, worked at 160 Hz for ZaydelJmz), and rates that need DisplayPort HBR3 (#46, by natsukiro; this version has not run on a card yet). See [Known issues](docs/KNOWN_ISSUES.md).
+- **Tested** — One RX 9070 XT: 88 of 88 card tests, three sleep and wake cycles, normal gaming. X-Plane and League of Legends were run by their authors only, and this exact build has not run on an RX 9060 XT. Every game starts slower once, because its shaders are prepared again.
+
 ## 1.0.1
 
 Install it over 1.0 with RDNA4 Install > Update and restart. Your settings stay. RDNA4 Control 1.18.5 and Adobe AMD Fix 1.2 are unchanged.

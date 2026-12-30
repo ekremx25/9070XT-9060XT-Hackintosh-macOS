@@ -85,7 +85,11 @@ BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *desc
         MTLVertexBufferLayoutDescriptor *l=d.vertexDescriptor.layouts[a.bufferIndex];
         [attrs addObject:@{@"location":@(i),@"buffer":@(a.bufferIndex),@"offset":@(a.offset),@"format":@(a.format),@"stride":@(l.stride),@"step":@(l.stepFunction),@"rate":@(l.stepRate)}];
     }
-    NSDictionary *req=@{@"ll":ll,@"entry":[fn name],@"partition":@(d.tessellationPartitionMode),@"winding":@(d.tessellationOutputWindingOrder),@"attributes":attrs};
+    static _Atomic int w321=-1;int as320=atomic_load(&w321);
+    if(as320<0){as320=access("/private/tmp/n48m-tesswind320",F_OK)==0;atomic_store(&w321,as320);
+        N48LOG("Metal 321: the triangles of a patch go round %s (/private/tmp/n48m-tesswind320)",as320?"the way Metal 320 had it":"as Metal defines it");}
+    N48LOGR("Metal 321: patch pipeline: output winding %lu, partition %lu, max factor %lu",(unsigned long)d.tessellationOutputWindingOrder,(unsigned long)d.tessellationPartitionMode,(unsigned long)d.maxTessellationFactor);
+    NSDictionary *req=@{@"ll":ll,@"entry":[fn name],@"partition":@(d.tessellationPartitionMode),@"winding":@(n48t_spirv_winding((unsigned)d.tessellationOutputWindingOrder,as320)),@"attributes":attrs};
     NSData *blob=nil;NSDictionary *pack=n48_tess_package(req,&blob,error);if(!pack)return NO;
     if([pack[@"version"] intValue]!=1)N48T_REFUSE(@"Metal 67: invalid package version");
     N48TessPipeline *t=[N48TessPipeline new];t->package=pack;t->descriptor=[d copy];t->cp=[pack[@"control_points"] unsignedIntValue];t->quad=[pack[@"quad"] boolValue];

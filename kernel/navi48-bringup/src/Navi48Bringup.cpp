@@ -53,6 +53,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "Navi48UserClient.hpp"
 #include "dcn/navi48_dcn.hpp"
 #include "dcn/navi48_dp4k_pure.h"
+#include "dcn/navi48_main_hbr3.h"
 #include "dcn/navi48_dp2_engine_rows_pure.h"   // option 4, stage 5: n48e2r::boot (the 4K as the second display)
 #include "dcn/navi48_hdmic_why.h"   // The HdmiC adoption (NVRAM navi48-n44hdmirates)
 // HDMI40-BEGIN
@@ -1148,6 +1149,9 @@ bool navi48_nvram_mark(const char *name, char state) {      // one character, wr
 	char back[8] = {};
 	return ok && navi48_nvram_text(name, back, sizeof back - 1) >= 1 && back[0] == state;
 }
+// A one-start switch is taken back before it is used: 0 is written, synced and read back. (Deleting it is not enough: on macOS 26.7.5 the
+// deletion is not confirmed this early in the start - 29 Dec 2026, navi48-recprio - and a switch that is still there is not used.)
+bool navi48_nvram_disarm(const char *name) { return navi48_nvram_mark(name, '0') && ::navi48_nvram_u32(name) == 0u; }
 bool navi48_tune_mark(char state) {
 	if (!navi48_nvram_mark("navi48-tune-run", state)) return false;
 	gTuneMark = state;
@@ -2854,7 +2858,8 @@ IOReturn Navi48Bringup::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1
   auto*gpu=OSDynamicCast(IOPCIDevice,getProvider());
   if(wait||p3||p4||!p2||!hda||!gpu||hda->getBusNumber()!=gpu->getBusNumber()||hda->getDeviceNumber()!=gpu->getDeviceNumber())return kIOReturnNotPermitted;
   auto&m=*static_cast<n48audabi::Message*>(p2);
-  if(isInactive()&&m.op!=n48audabi::OpEnd)return kIOReturnNotReady;
+  if(isInactive()&&m.op!=n48audabi::OpEnd&&m.op!=n48audabi::OpDetach)return kIOReturnNotReady;
+  if(!rmmio)return kIOReturnNotReady;      // stopped: the registers are unmapped
   return n48dcn::audioPathCall(m);
  }
  if(!aux&&!coord)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);

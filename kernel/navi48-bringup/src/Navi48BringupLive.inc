@@ -41,6 +41,7 @@ void Navi48Bringup::boostSet(uint32_t nvram, bool on, bool smart) {
 	    : smart ? "on, smart (NVRAM navi48-boost=3): as with 2, but browsers, video and window-only programs do not arm it (12 ms in 100 ms, held 1 s)"
 	    : nvram == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
 	                  : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)");
+	if (on) profileQueue(500);      // 0.1.225: the profile's call looks for heavy work from now on
 }
 
 void Navi48Bringup::liveSay(const char *text) {

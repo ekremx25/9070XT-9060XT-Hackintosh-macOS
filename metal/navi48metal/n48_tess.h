@@ -36,6 +36,12 @@ static inline int n48t_descriptor(uint64_t cp,uint64_t max,unsigned format,unsig
     /* Metal's pow2 maximum must itself be representable by this partition. */
     return partition!=0 || !(max&(max-1));
 }
+/* Metal 321. Which way round the tessellator's triangles go, as the translator takes it (0 = SPIR-V VertexOrderCw, 1 = VertexOrderCcw).
+ * The two APIs look at the patch's (u, v) domain from opposite sides: Vulkan's v axis points down (domain origin upper left), Metal's up. So the
+ * same turn is clockwise in one and counter-clockwise in the other. MoltenVK, which has to get the same thing right in the other direction, swaps
+ * them too (mvkMTLWindingFromSpvExecutionMode, github.com/KhronosGroup/MoltenVK, mvk_datatypes.mm). Until Metal 320 the value was passed on as it was: with
+ * culling on, the front faces of every patch were thrown away and the back faces drawn (Shadow of the Tomb Raider: ground missing or black). */
+static inline unsigned n48t_spirv_winding(unsigned metalWinding,int as320) {return as320?metalWinding:metalWinding?0u:1u;}
 static inline int n48t_draw(uint64_t cp,uint64_t start,uint64_t count,uint64_t instances,uint64_t base,uint32_t *vertices) {
     uint64_t end,n;
     if(cp>32 || !n48t_checked_add(start,count,&end) || end>UINT32_MAX || !n48t_checked_add(base,instances,&end) || end>UINT32_MAX || !n48t_mul(cp?cp:1,count,&n) || n>UINT32_MAX)return 0;
