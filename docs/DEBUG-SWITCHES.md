@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-239 names.
+240 names.
 
 | Name | Read by |
 |---|---|
@@ -169,6 +169,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nosigwait270` | **metal/navi48metal**: `metal/navi48metal/n48_m4command.inc` |
 | `/private/tmp/n48m-nosmall252` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-nosp257` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nostampfast` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nosubmitwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nosysprofquirk` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
 | `/private/tmp/n48m-notensor266` | **metal/navi48metal** **translator/metal2vulkan**: `metal/navi48metal/n48_m4tensor104.inc`, `translator/metal2vulkan/src/tensor266.rs` |

@@ -130,10 +130,18 @@ static void n48ctr_settle(N48CounterPool *p) {
 @implementation N48CounterTicket @end
 @interface N48CounterBuffer : NSObject<MTLCounterSampleBuffer> {
 @public id dev; NSString *lbl; NSUInteger count,mode; NSMutableArray *slots; BOOL live;
+    // The short way (N48FX_STAMP): pool and query of a sample instead of a ticket in `slots`. fast[i].pool is the newer one whenever it is set.
+    struct { __strong N48CounterPool *pool; uint32_t query; } *fast;
 }
 @end
+// The pool and query of one sample, or nil; call with the buffer locked.
+static N48CounterPool *n48ctr_at(__unsafe_unretained N48CounterBuffer *b,NSUInteger i,uint32_t *query) {
+    if(b->fast && b->fast[i].pool){*query=b->fast[i].query;return b->fast[i].pool;}
+    __unsafe_unretained id slot=b->slots[i];if(slot==[NSNull null])return nil;
+    __unsafe_unretained N48CounterTicket *t=slot;*query=t->query;return t->pool;
+}
 @implementation N48CounterBuffer
-- (void)dealloc { if(live)atomic_fetch_sub(&n48ctr_live,1); }
+- (void)dealloc { if(fast){for(NSUInteger i=0;i<count;i++)fast[i].pool=nil;free(fast);} if(live)atomic_fetch_sub(&n48ctr_live,1); }
 - (id)device { return dev; }
 - (NSString *)label { return lbl; }
 - (NSUInteger)sampleCount { return count; }
@@ -141,15 +149,16 @@ static void n48ctr_settle(N48CounterPool *p) {
     if(mode!=MTLStorageModeShared || !n48ctr_range(count,r.location,r.length))return nil;
     NSMutableData *data=[NSMutableData dataWithLength:r.length*8];uint64_t *out=data.mutableBytes;
     @synchronized(self) {for(NSUInteger i=0;i<r.length;i++) {
-        id slot=slots[r.location+i];out[i]=MTLCounterErrorValue;if(slot==[NSNull null])continue;
-        N48CounterTicket *t=slot;if(!atomic_load(&t->pool->complete))continue;
-        if(t->pool->vals){const uint64_t *v=t->pool->vals+2*(size_t)t->query;out[i]=n48ctr_scale(v[0],n48ctr_bits,N48R.lim.timestampPeriod,v[1]!=0);continue;}
-        uint64_t raw[2]={0,0};VkResult rc=vkGetQueryPoolResults(N48R.dev,t->pool->pool,t->query,1,sizeof raw,raw,sizeof raw,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        uint32_t query=0;N48CounterPool *pool=n48ctr_at(self,r.location+i,&query);out[i]=MTLCounterErrorValue;
+        if(!pool || !atomic_load(&pool->complete))continue;
+        if(pool->vals){const uint64_t *v=pool->vals+2*(size_t)query;out[i]=n48ctr_scale(v[0],n48ctr_bits,N48R.lim.timestampPeriod,v[1]!=0);continue;}
+        uint64_t raw[2]={0,0};VkResult rc=vkGetQueryPoolResults(N48R.dev,pool->pool,query,1,sizeof raw,raw,sizeof raw,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         out[i]=n48ctr_scale(raw[0],n48ctr_bits,N48R.lim.timestampPeriod,rc==VK_SUCCESS && raw[1]);
     }}return data;
 }
 @end
 static N48CounterPool *n48ctr_pool(N48CommandBuffer *cb,BOOL create) {
+    if(cb->_ctrPool)return cb->_ctrPool;
     N48CounterPool *p=objc_getAssociatedObject(cb,&n48ctr_cb_key);
     if(!p && create && n48ctr_ready()) {
         p=[N48CounterPool new];p->owner=cb;
@@ -159,6 +168,7 @@ static N48CounterPool *n48ctr_pool(N48CommandBuffer *cb,BOOL create) {
             if(n48ctr_reuse_on()){pthread_mutex_lock(&n48ctr_fmu);n48ck_out(&n48ctr_res);pthread_mutex_unlock(&n48ctr_fmu);}
         }
         vkCmdResetQueryPool([cb vk],p->pool,0,N48CTR_QUERY_COUNT); // caller is OUTSIDE a render pass
+        if(n48fx_on & N48FX_STAMP)cb->_ctrPool=p;else
         objc_setAssociatedObject(cb,&n48ctr_cb_key,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }return p;
 }
@@ -167,8 +177,13 @@ static void n48ctr_sample(N48CommandBuffer *cb,id buffer,NSUInteger index,BOOL e
     if(ended || ![buffer isKindOfClass:[N48CounterBuffer class]] || [buffer device]!=[cb device] || n48ctr_index([(N48CounterBuffer *)buffer sampleCount],index)!=1){[cb n48Fail:@"M77 counter sample: ended encoder, foreign buffer or invalid sample index"];return;}
     N48CounterPool *p=n48ctr_pool(cb,!insideRender);uint32_t query;
     if(!p || !n48ctr_query(p->used,&query)){[cb n48Fail:@"M77 timestamp pool absent or exhausted (16384 samples per command buffer); create sample buffers before the render encoder"];return;}
+    if(n48fx_on & N48FX_STAMP) {   // The pool is held by its command buffer until the GPU has finished, and by the sample until it is written again
+        __unsafe_unretained N48CounterBuffer *q=buffer;BOOL put=NO;
+        @synchronized(q){if(!q->fast)q->fast=(__typeof__(q->fast))calloc(q->count,sizeof *q->fast);if(q->fast){q->fast[index].pool=p;q->fast[index].query=query;if((id)q->slots[index]!=[NSNull null])q->slots[index]=[NSNull null];put=YES;}}
+        if(put){p->used++;n48cb_hold(cb,q);n48ctr_write([cb vk],VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,p->pool,query);return;}
+    }
     p->used++;N48CounterTicket *t=[N48CounterTicket new];t->pool=p;t->query=query;
-    N48CounterBuffer *b=buffer;@synchronized(b){b->slots[index]=t;}
+    N48CounterBuffer *b=buffer;@synchronized(b){b->slots[index]=t;if(b->fast)b->fast[index].pool=nil;}
     [cb n48Retain:b];[cb n48Retain:t];
     /* BOTTOM_OF_PIPE is deliberately stronger than withBarrier:NO. It is legal
      * inside a render pass and adds no barrier command / pass split. */
@@ -178,6 +193,23 @@ void n48ctr_begin(id encoder,id commandBuffer,id descriptor,int kind) {
     if(!atomic_load(&n48ctr_live))return;
     N48CommandBuffer *cb=commandBuffer;if(!n48ctr_pool(cb,YES))return;
     if(!descriptor)return;
+    if(cb->_ctrEnd.n && cb->_ctrEnd.enc==(__bridge const void *)encoder){for(uint32_t i=0;i<cb->_ctrEnd.n;i++)cb->_ctrEnd.e[i].b=nil;cb->_ctrEnd.n=0;}   // left by an encoder that never ended
+    if((n48fx_on & N48FX_STAMP) && !cb->_ctrEnd.n) {
+        // Reading element i of Apple's list makes it when it is not there. _descriptorAtIndex: does not; without it the list is read as before.
+        const id list=kind==0?(id)[(MTLRenderPassDescriptor *)descriptor sampleBufferAttachments]:kind==1?(id)[(MTLComputePassDescriptor *)descriptor sampleBufferAttachments]:(id)[(MTLBlitPassDescriptor *)descriptor sampleBufferAttachments];
+        static SEL look;static dispatch_once_t once;dispatch_once(&once,^{look=sel_getUid("_descriptorAtIndex:");});
+        const BOOL can=[list respondsToSelector:look];uint32_t n=0;
+        for(NSUInteger i=0;i<4;i++) {
+            id a=can?((id(*)(id,SEL,NSUInteger))objc_msgSend)(list,look,i):list[i];if(!a)continue;
+            const id sb=[(MTLRenderPassSampleBufferAttachmentDescriptor *)a sampleBuffer];if(!sb)continue;
+            NSUInteger e0,e1=MTLCounterDontSample;
+            if(kind==0){MTLRenderPassSampleBufferAttachmentDescriptor *r=a;n48ctr_sample(cb,sb,r.startOfVertexSampleIndex,NO,NO);n48ctr_sample(cb,sb,r.startOfFragmentSampleIndex,NO,NO);e0=r.endOfVertexSampleIndex;e1=r.endOfFragmentSampleIndex;}
+            else {MTLComputePassSampleBufferAttachmentDescriptor *c=a;n48ctr_sample(cb,sb,c.startOfEncoderSampleIndex,NO,NO);e0=c.endOfEncoderSampleIndex;}
+            cb->_ctrEnd.e[n].b=sb;cb->_ctrEnd.e[n].i[0]=e0;cb->_ctrEnd.e[n].i[1]=e1;n++;
+        }
+        if(n){cb->_ctrEnd.enc=(__bridge const void *)encoder;cb->_ctrEnd.n=n;}
+        return;
+    }
     NSMutableArray *end=[NSMutableArray array];
     for(NSUInteger i=0;i<4;i++) {
         if(kind==0) {
@@ -191,16 +223,23 @@ void n48ctr_begin(id encoder,id commandBuffer,id descriptor,int kind) {
             [end addObject:@[a.sampleBuffer,@(a.endOfEncoderSampleIndex)]];
         }
     }
+    if(end.count)cb->_ctrEnd.slow=YES;
     if(end.count)objc_setAssociatedObject(encoder,&n48ctr_attachments_key,end,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-void n48ctr_end(id encoder,id cb) {
+void n48ctr_end(id encoder,id commandBuffer) {
     if(!atomic_load(&n48ctr_live))return;
+    N48CommandBuffer *cb=commandBuffer;
+    if(cb->_ctrEnd.n && cb->_ctrEnd.enc==(__bridge const void *)encoder) {
+        const uint32_t n=cb->_ctrEnd.n;for(uint32_t i=0;i<n;i++){const id sb=cb->_ctrEnd.e[i].b;for(int j=0;j<2;j++)n48ctr_sample(cb,sb,cb->_ctrEnd.e[i].i[j],NO,NO);cb->_ctrEnd.e[i].b=nil;}
+        cb->_ctrEnd.n=0;cb->_ctrEnd.enc=NULL;return;
+    }
+    if(!cb->_ctrEnd.slow && (n48fx_on & N48FX_STAMP))return;   // no encoder of this command buffer has kept a list
     NSArray *end=objc_getAssociatedObject(encoder,&n48ctr_attachments_key);
     for(NSArray *a in end)for(NSUInteger i=1;i<a.count;i++)n48ctr_sample(cb,a[0],[a[i] unsignedIntegerValue],NO,NO);
     objc_setAssociatedObject(encoder,&n48ctr_attachments_key,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 void n48ctr_keep_uncertain(id cb,VkResult result) {
-    if(result==VK_SUCCESS || result==VK_ERROR_DEVICE_LOST || !atomic_load(&n48ctr_live) || !objc_getAssociatedObject(cb,&n48ctr_cb_key))return;
+    if(result==VK_SUCCESS || result==VK_ERROR_DEVICE_LOST || !atomic_load(&n48ctr_live) || !n48ctr_pool(cb,NO))return;
     // An exhausted fence wait is not completion. Keep the entire CB (queries,
     // resolver scratch/destinations and VkCommandBuffer) until process teardown.
     static NSMutableArray *holds;
@@ -268,11 +307,11 @@ static BOOL n48ctr_resolver(void) {
     [_cb n48Retain:raw];[_cb n48Retain:b];[_cb n48Retain:dst];
     vkCmdFillBuffer([_cb vk],[raw vkBuffer],0,r.length*16,0);n48_full_barrier([_cb vk]);
     @synchronized(b){for(NSUInteger i=0;i<r.length;i++) {
-        id slot=b->slots[r.location+i];if(slot==[NSNull null])continue;N48CounterTicket *t=slot;
-        const BOOL done=atomic_load(&t->pool->complete);
-        if(done && t->pool->vals){n48ctr_put([_cb vk],[raw vkBuffer],i*16,16,t->pool->vals+2*(size_t)t->query);continue;}
-        if(t->pool->owner!=_cb && !done){[_cb n48Fail:@"M77 resolve from another incomplete command buffer is unsupported; complete its producer first"];return;}
-        [_cb n48Retain:t];n48ctr_copy([_cb vk],t->pool->pool,t->query,1,[raw vkBuffer],i*16,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT|VK_QUERY_RESULT_WAIT_BIT);
+        uint32_t query=0;N48CounterPool *pool=n48ctr_at(b,r.location+i,&query);if(!pool)continue;
+        const BOOL done=atomic_load(&pool->complete);
+        if(done && pool->vals){n48ctr_put([_cb vk],[raw vkBuffer],i*16,16,pool->vals+2*(size_t)query);continue;}
+        if(pool->owner!=_cb && !done){[_cb n48Fail:@"M77 resolve from another incomplete command buffer is unsupported; complete its producer first"];return;}
+        [_cb n48Retain:pool];n48ctr_copy([_cb vk],pool->pool,query,1,[raw vkBuffer],i*16,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT|VK_QUERY_RESULT_WAIT_BIT);
     }}
     n48_full_barrier([_cb vk]);
     uint64_t align=MAX((uint64_t)8,N48R.lim.minStorageBufferOffsetAlignment),base=offset/align*align,span=(offset-base)+r.length*8;

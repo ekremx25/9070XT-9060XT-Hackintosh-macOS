@@ -36,6 +36,7 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
 
 @interface N48CommandBuffer : _MTLCommandBuffer {
 @public   // read directly by the draw path (N48FX_DIRECT)
+    id _ctrPool; struct { const void *enc; uint32_t n; BOOL slow; struct { __strong id b; NSUInteger i[2]; } e[4]; } _ctrEnd;   // N48FX_STAMP: the query pool, and the samples an encoder takes when it ends
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
