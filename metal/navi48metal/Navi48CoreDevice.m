@@ -1175,8 +1175,8 @@ static void n48_drawopt_report(unsigned tick) {
                    (unsigned long long)atomic_load(&N48KS.turns), (unsigned long long)atomic_load(&N48KS.poolsMade), (unsigned long long)atomic_load(&N48KS.poolsHeld),
                    atomic_load(&N48KS.dead) ? ", STOPPED after a timed-out command buffer" : "", getprogname(), (int)getpid());
         if (n48lol_on(N48LOL_MEM))
-            N48LOG("T1 shader memory: keys remembered %llu / computed %llu, modules from memory %llu / read %llu [%s pid %d, cumulative]", (unsigned long long)atomic_load(&n48lol_keyHits), (unsigned long long)atomic_load(&n48lol_keyMiss),
-                   (unsigned long long)atomic_load(&n48lol_modHits), (unsigned long long)atomic_load(&n48lol_modMiss), getprogname(), (int)getpid());
+            N48LOG("T1 shader memory: keys remembered %llu / computed %llu, modules from memory %llu / read %llu, pairs kept %llu / used again %llu [%s pid %d, cumulative]", (unsigned long long)atomic_load(&n48lol_keyHits), (unsigned long long)atomic_load(&n48lol_keyMiss),
+                   (unsigned long long)atomic_load(&n48lol_modHits), (unsigned long long)atomic_load(&n48lol_modMiss), (unsigned long long)atomic_load(&n48lol_pairKept), (unsigned long long)atomic_load(&n48lol_pairHits), getprogname(), (int)getpid());
         N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
                (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
                (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());

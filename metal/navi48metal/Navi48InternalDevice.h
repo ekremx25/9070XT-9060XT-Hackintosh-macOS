@@ -370,6 +370,8 @@ N48_SHARED BOOL n48sh_current(n48sh_e *e, uint32_t *seedOut);
 N48_SHARED int n48lol_on(int what);              // n48_lol.h: read once per process
 N48_SHARED void n48lol_pipes_end(void);         // n48_lolpipes.inc: at exit
 N48_SHARED _Atomic uint64_t n48lol_keyHits, n48lol_keyMiss, n48lol_modHits, n48lol_modMiss;   // n48_lolmem.h
+N48_SHARED _Atomic uint64_t n48lol_pairHits, n48lol_pairKept;   // n48_lolpair.inc
+N48_SHARED NSData *n48lol_pair_key(id vfn, id ffn, NSData *v, NSData *f);
 N48_SHARED BOOL n48lol_plain(id fn, BOOL set);  // n48_lolmem.h: known to be no ray function / remember that
 N48_SHARED void n48sh_set_seed(n48sh_e *e, uint32_t seed);
 N48_SHARED void n48sh_invalidate(n48sh_e *e);

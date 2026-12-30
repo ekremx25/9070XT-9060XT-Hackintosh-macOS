@@ -4,6 +4,7 @@
 //          with one vertex function (camera matrix read as 16 floats) and its hover outline with another (4 rows of float4). The one canonical order comes
 //          from a hash that tells the two readings apart: the depths differ in the last bits and the outline comes out full of holes that flicker.
 //   MEM    A shader a pipeline already used comes back from memory instead of being hashed and read from the disk cache again (n48_lolmem.h).
+//          A pipeline that joins two shaders an earlier one joined takes over their modules and reflection (n48_lolpair.inc).
 //   PIPES  A pipeline no cache holds is linked from separately compiled stages; the full compile runs behind it and takes over (n48_lolpipes.inc).
 // No other process looks at these files, and nothing changes in any other process.
 #ifndef N48_LOL_H

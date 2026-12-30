@@ -7,6 +7,7 @@
 #include "n48_indexbatch_spv.h"
 
 #include "n48_lolpipes.inc"
+#include "n48_lolpair.inc"
 @implementation N48RenderPipelineState
 - (BOOL)n48IndirectReady { return n48i_render_contract(_m59PushSize,_fallback); }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)err { return [self initWithDevice:dev descriptor:d noFallback:NO error:err]; }
@@ -39,8 +40,12 @@
     // 11e: SPIR-V from the cache; on a miss in WindowServer (or N48M_FORCE_FALLBACK with N48M_ALLOW) build BOTH stages
     // from the built-in magenta shaders instead of failing (the AIR is dumped by the caller-side n48_dump_pipeline).
     NSString *vname = nil, *fname = nil; NSError *e1 = nil, *e2 = nil; NSDictionary *mv_ = nil, *mf_ = nil;
-    NSData *vsd = n48_spv_lookup(d.vertexFunction, "vertex", &e1, &vname, &mv_);
-    NSData *fsd = n48_fs_lookup(d, &e2, &fname, &mf_);
+    const BOOL plainStages = n48lol_on(N48LOL_MEM) && !n48v_has(self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT;
+    N48LolPair *pair = plainStages ? n48lol_pair_find(n48lol_pair_key(d.vertexFunction, d.fragmentFunction, nil, nil)) : nil;   // n48_lolpair.inc
+    if (pair) { vname = pair->vn; fname = pair->fn; mv_ = pair->mv; mf_ = pair->mf; }
+    NSData *vsd = pair ? pair->vsd : n48_spv_lookup(d.vertexFunction, "vertex", &e1, &vname, &mv_);
+    NSData *fsd = pair ? pair->fsp : n48_fs_lookup(d, &e2, &fname, &mf_);
+    NSData *const fsd0 = fsd;
     n48_rt_pipeline(self,mv_,0); n48_rt_pipeline(self,mf_,1); // M72
     if(n48_rt_is_ray(d.vertexFunction) || n48_rt_is_ray(d.fragmentFunction)) nofb=YES;
     strlcpy(_vnm, vname.UTF8String ? vname.UTF8String : "?", sizeof _vnm); strlcpy(_fnm, fname.UTF8String ? fname.UTF8String : "?", sizeof _fnm);
@@ -105,10 +110,14 @@
     }
     N48sRefl *rv = NULL, *rf = NULL; N48sMod mv = {0}, mf = {0}; char vep[128] = "main", fep[128] = "main";
     NSData *fsp = nil;
-    if (!fb && d.fragmentFunction && n48x_active() && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48glrefl_is_gl(d.vertexFunction) && !n48glrefl_is_gl(d.fragmentFunction) &&
+    if (!fb && !pair && d.fragmentFunction && n48x_active() && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48glrefl_is_gl(d.vertexFunction) && !n48glrefl_is_gl(d.fragmentFunction) &&
         !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction))
         fsd = n48m149_link(d.vertexFunction, d.fragmentFunction, vsd, fsd, _vnm, _fnm);   // Fragment inputs take the locations of the vertex outputs of the same names
-    if (!fb) {
+    if (pair) {
+        fsp = pair->fsp; rv = n48lol_unpack(pair->rv, 0); rf = n48lol_unpack(pair->rf, 1);
+        if (!rv || !rf) { free(rv); free(rf); if (err) *err = n48_err(51, @"no memory for the SPIR-V reflection"); return nil; }
+        strlcpy(vep, pair->vep, sizeof vep); strlcpy(fep, pair->fep, sizeof fep);
+    } else if (!fb) {
         char why[256] = "";
         // Metal 52 BEGIN fs_set: step E. With the switch on the heap's set keeps its number (every other set still becomes set 1).
         if (n48_m3_status() == N48M3_ENABLED) fsp = n48_m3_spv_set(fsd, 1); else
@@ -138,12 +147,22 @@
     if (!n48_tess_reflect(self,rv,err)) { free(rv); free(rf); return nil; }
     strlcpy(_vep, vep, sizeof _vep); strlcpy(_fep, fep, sizeof _fep);
     BOOL ok = NO;
-    do {
+    if (pair) { _lolPair = pair; _vs = pair->vs; _fs = pair->fs; ok = YES; }
+    else do {
         _vs = fb ? n48_spv_module(n48_fb_vs_spv, sizeof n48_fb_vs_spv, "vertex", err) : n48_spv_module(vsd.bytes, vsd.length, "vertex", err); if (!_vs) break;
         _fs = fb ? n48_spv_module(n48_fb_fs_spv, sizeof n48_fb_fs_spv, "fragment", err) : n48_spv_module(fsp.bytes, fsp.length, "fragment", err); if (!_fs) break;
         ok = YES;
     } while (0);
     if (!ok) { free(rv); free(rf); return nil; }
+    if (plainStages && !pair && !fb && !_gl92 && rv->maxset <= 0 && rf->maxset <= 1) {
+        NSData *key = n48lol_pair_key(d.vertexFunction, d.fragmentFunction, vsd, fsd0);
+        if (key) {
+            N48LolPair *p = [N48LolPair new]; p->vsd = vsd; p->fsp = fsp; p->rv = n48lol_pack(rv, 0); p->rf = n48lol_pack(rf, 1); p->mv = mv_; p->mf = mf_; p->vn = vname; p->fn = fname;
+            strlcpy(p->vep, vep, sizeof p->vep); strlcpy(p->fep, fep, sizeof p->fep); p->hash = n48lol_vs_hash(vsd, _vep, sizeof _vep);
+            p->vs = _vs; p->fs = _fs;   // Before another thread can find it
+            if (n48lol_pair_keep(key, p)) _lolPair = p; else p->vs = p->fs = VK_NULL_HANDLE;
+        }
+    }
     VkAttachmentDescription ads[9]; VkAttachmentReference refs[8]; uint32_t na = 0;
     {   // bundle 10: sample count, dynamic states, depth bias: n48pc_config (a colour-only single-sample pipeline gets exactly the old three dynamic states, one sample, no bias)
         const char *pcwhy = NULL;
@@ -363,9 +382,8 @@
     free(rv); free(rf);
     uint32_t dk0 = [self n48DSKey:NULL];   // bundle 10: 0 for a colour-only pipeline (the key below is then exactly the old one)
     if (n48lol_on(N48LOL_PIPES) && N48R.pipeLibs && !fb && !_gl92 && !_fetch && !_m3Heap && !_b284 && !pcs && !n48v_has(self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self)) {
-        uint8_t h[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_CTX cx; CC_SHA256_Init(&cx); CC_SHA256_Update(&cx, vsd.bytes, (CC_LONG)vsd.length); CC_SHA256_Update(&cx, _vep, sizeof _vep); CC_SHA256_Final(h, &cx);
         for (uint32_t i = 0; i < na; i++) _lolFmt[i] = ads[i].format;
-        _lolVS = [NSData dataWithBytes:h length:sizeof h];
+        _lolVS = _lolPair ? ((N48LolPair *)_lolPair)->hash : n48lol_vs_hash(vsd, _vep, sizeof _vep);
     }
     [_lock lock];   // The background compile of n48Lol stores into _variants under this lock
     NSError *ve = nil; VkPipeline p0 = [self n48Build:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST cull:VK_CULL_MODE_NONE front:VK_FRONT_FACE_CLOCKWISE ds:dk0 error:&ve];
@@ -665,8 +683,8 @@
         for (int i = 0; i < 2; i++) if (_dsl[i]) vkDestroyDescriptorSetLayout(N48R.dev, _dsl[i], NULL);
         for (NSValue *v in _owned) vkDestroySampler(N48R.dev, (VkSampler)v.pointerValue, NULL);
         if (_rp) vkDestroyRenderPass(N48R.dev, _rp, NULL);
-        if (_vs) vkDestroyShaderModule(N48R.dev, _vs, NULL);
-        if (_fs) vkDestroyShaderModule(N48R.dev, _fs, NULL);
+        if (_vs && !_lolPair) vkDestroyShaderModule(N48R.dev, _vs, NULL);
+        if (_fs && !_lolPair) vkDestroyShaderModule(N48R.dev, _fs, NULL);
     }
     free(_pbV); free(_pbF);
     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);   // the published real object
