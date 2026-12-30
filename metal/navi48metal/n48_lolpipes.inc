@@ -31,6 +31,10 @@ static VkPipeline n48lol_lib(const VkGraphicsPipelineCreateInfo *g, VkGraphicsPi
     VkPipeline p = VK_NULL_HANDLE;
     return vkCreateGraphicsPipelines(N48R.dev, N48R.pc, 1, &c, NULL, &p) == VK_SUCCESS ? p : VK_NULL_HANDLE;
 }
+static NSData *n48lol_vs_hash(NSData *spv, const char *ep, size_t n) {   // The vertex module and its entry point (the whole name field)
+    uint8_t h[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_CTX cx; CC_SHA256_Init(&cx); CC_SHA256_Update(&cx, spv.bytes, (CC_LONG)spv.length); CC_SHA256_Update(&cx, ep, (CC_LONG)n); CC_SHA256_Final(h, &cx);
+    return [NSData dataWithBytes:h length:sizeof h];
+}
 static NSMutableDictionary<NSData *, NSValue *> *n48lol_libs; static NSLock *n48lol_lk;   // NULL inside = being made
 static void n48lol_open(void) { static dispatch_once_t once; dispatch_once(&once, ^{ n48lol_libs = [NSMutableDictionary dictionary]; n48lol_lk = [NSLock new]; }); }
 static BOOL n48lol_claim(NSData *key) {   // YES once per key: the caller has the library made

@@ -1057,6 +1057,23 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
     return spv;
 }
 
+// n48_lolpair.inc: the two shaders and the cache entries they come from, as they are now. v and f (or nil): the modules must be the ones kept in memory.
+NSData *n48lol_pair_key(id vfn, id ffn, NSData *v, NSData *f) {
+    if (!vfn || !ffn || !n48lol_on(N48LOL_MEM) || n48_force_fallback()) return nil;
+    NSString *dir = n48x_active() ? n48x_user_dir() : nil; if (!dir || n48x_dir_is_mem(dir)) return nil;
+    n48lolmem_id at[2]; const char *sha[2]; const BOOL m3 = n48_m3_status() == N48M3_ENABLED;
+    for (int i = 0; i < 2; i++) {
+        id fn = i ? ffn : vfn; NSData *want = i ? f : v; NSString *s = n48lol_sha(fn);
+        if (s.length != 64 || n48_lk_for(fn) || (m3 && !n48lol_plain(fn, NO)) || !n48lolmem_look(dir.fileSystemRepresentation, s.UTF8String, &at[i])) return nil;
+        if (want) { N48LolMod *m = n48lolmem_get(dir, s, &at[i]); if (!m || m->spv != want) return nil; }
+        sha[i] = s.UTF8String;
+    }
+    NSMutableData *k = [NSMutableData dataWithCapacity:256];   // NSData hashes its first 80 bytes: half of each name comes first
+    for (int h = 0; h < 2; h++) for (int i = 0; i < 2; i++) [k appendBytes:sha[i] + 32 * h length:32];
+    for (int i = 0; i < 2; i++) { const int64_t w[5] = { at[i].dev, (int64_t)at[i].ino, at[i].size, at[i].born.tv_sec, at[i].born.tv_nsec }; [k appendBytes:w length:sizeof w]; }
+    return k;
+}
+
 NSData *n48_spv_lookup(id fn, const char *role, NSError **err, NSString **fname, NSDictionary **meta) {
     uint64_t t_ = n48_now(); NSData *d = n48_spv_lookup_impl(fn, role, err, fname, meta); n48t_add(&T1.spv, n48_now() - t_); return d;
 }
