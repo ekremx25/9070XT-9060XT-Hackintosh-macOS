@@ -523,6 +523,12 @@ NSArray *n48air_fn_bindings(id fn) {
     NSString *sha = n48_sha256hex(bc);
     @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
     if (hit) return hit == (id)[NSNull null] ? nil : hit;
+    NSString *dir = n48x_active() ? n48x_user_dir() : nil; if (dir && n48x_dir_is_mem(dir)) dir = nil;
+    if (dir) {   // An earlier run asked for this function
+        NSData *d = n48x_dir_read(dir, sha, N48X_EXT_REFL); n48air_fn *f = d.length ? (n48air_fn *)malloc(sizeof *f) : NULL;
+        NSArray *r = f && n48air_unpack(d.bytes, d.length, f) ? n48air_objc_bindings(f) : nil; free(f);
+        if (r) { @synchronized ([N48LinkCtx class]) { tab[sha] = r; } N48_ONCE("Metal 177: bindings an earlier run read from the AIR come from the disk cache"); return r; }
+    }
     pthread_mutex_lock(&N48XL.mu);
     if (!N48XL.engineInit) {
         const char *rl = n48_allow() ? getenv("N48M_TEST_LLVM_LIB") : NULL;
@@ -541,6 +547,11 @@ NSArray *n48air_fn_bindings(id fn) {
         if (pr == -2 && f) pr = n48air_parse(text, tl, NULL, f);   // the module's entry has another name than the function (League: wrapped_main)
         if (pr == 0) r = n48air_objc_bindings(f);
         else if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 177: no bindings read for %s (parse code %d)", [[fn name] UTF8String], pr);
+        if (r && dir) {
+            char p[N48X_PATH_MAX]; size_t fl = 0; void *file = n48air_pack(f, &fl);
+            if (file && n48x_file_path(p, sizeof p, dir.fileSystemRepresentation, sha.UTF8String, N48X_EXT_REFL)) (void)n48x_write_atomic(p, file, fl);
+            free(file);
+        }
         free(f);
     } else if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 177: no AIR text for %s (code %d: %s)", [[fn name] UTF8String], rc, err);
     free(text);
