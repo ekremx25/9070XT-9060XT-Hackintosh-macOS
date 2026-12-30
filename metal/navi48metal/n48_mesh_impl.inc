@@ -372,10 +372,10 @@ static NSUInteger n48_mesh_legacy_limit(id obj,SEL selector) {
 #undef N48MESH_END_COMPUTE
     if([_cb n48Error]) return;
     n48_full_barrier([_cb vk]);
-    N48BufSlot saved=_sv.buf[30]; _sv.buf[30]=(N48BufSlot){out,0};
+    N48BufSlot saved=_sv.buf[30]; _sv.buf[30]=(N48BufSlot){out,0}; N48_SLOTS_WRITTEN;
     b->drawing=YES; _dvc=plan.vertices;
     if([self n48PrepareDraw:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST]) vkCmdDraw([_cb vk],plan.vertices,plan.instances,0,0);
-    b->drawing=NO; _sv.buf[30]=saved;
+    b->drawing=NO; _sv.buf[30]=saved; N48_SLOTS_WRITTEN;
 }
 - (void)drawMeshThreadgroups:(MTLSize)g threadsPerObjectThreadgroup:(MTLSize)o threadsPerMeshThreadgroup:(MTLSize)m { N48MESH_LEGACY_VOID(void (*)(struct objc_super *, SEL, MTLSize, MTLSize, MTLSize), g, o, m); [self n48MeshDraw:g objectLocal:o meshLocal:m exact:NO]; }
 - (void)drawMeshThreads:(MTLSize)g threadsPerObjectThreadgroup:(MTLSize)o threadsPerMeshThreadgroup:(MTLSize)m { N48MESH_LEGACY_VOID(void (*)(struct objc_super *, SEL, MTLSize, MTLSize, MTLSize), g, o, m); [self n48MeshDraw:g objectLocal:o meshLocal:m exact:YES]; }

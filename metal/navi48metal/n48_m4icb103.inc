@@ -73,10 +73,10 @@ id n48_m103_specialize(id value,MTLRenderPipelineDescriptor *descriptor,id devic
 #undef N48MESH_END_COMPUTE
     if([_cb n48Error]) return;
     n48_full_barrier([_cb vk]);
-    N48BufSlot saved=_sv.buf[30]; _sv.buf[30]=(N48BufSlot){out,0};
+    N48BufSlot saved=_sv.buf[30]; _sv.buf[30]=(N48BufSlot){out,0}; N48_SLOTS_WRITTEN;
     b->drawing=YES; _dvc=plan.vertices;
     if([self n48PrepareDraw:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST]) n48_DrawIndirect([_cb vk],[drawArguments vkBuffer],0,1,sizeof(VkDrawIndirectCommand));
-    b->drawing=NO; _sv.buf[30]=saved;
+    b->drawing=NO; _sv.buf[30]=saved; N48_SLOTS_WRITTEN;
 }
 - (void)n48M103Tess:(NSUInteger)cp start:(NSUInteger)start count:(NSUInteger)count patches:(id)patches patchOffset:(NSUInteger)po indices:(id)indices indexOffset:(NSUInteger)io indexed:(BOOL)indexed instances:(NSUInteger)instances base:(NSUInteger)base range:(N48Buffer *)range index:(NSUInteger)index countLimit:(NSUInteger)countLimit {
     if(_ended || [_cb n48Error]){if(_ended)[_cb n48Fail:@"Metal 67: patch draw after endEncoding"];return;}
@@ -102,10 +102,10 @@ id n48_m103_specialize(id value,MTLRenderPipelineDescriptor *descriptor,id devic
     N48Buffer *upload=nil;NSUInteger offset=0;if(![_cb n48Bytes:params length:sizeof params buffer:&upload offset:&offset])return;
     // Generated stages see whole buffers; the upload ring offset remains aligned.
     for(NSNumber *slot in p->package[@"attribute_buffers"])_sv.buf[slot.unsignedIntValue].off=0;
-    _sv.buf[27]=(N48BufSlot){b->factor,0};_sv.buf[28]=(N48BufSlot){patches,0};_sv.buf[29]=(N48BufSlot){indices,0};_sv.buf[30]=(N48BufSlot){upload,offset};
+    _sv.buf[27]=(N48BufSlot){b->factor,0};_sv.buf[28]=(N48BufSlot){patches,0};_sv.buf[29]=(N48BufSlot){indices,0};_sv.buf[30]=(N48BufSlot){upload,offset}; N48_SLOTS_WRITTEN;
     [_cb n48Retain:patches];[_cb n48Retain:indices];[_cb n48Retain:b->factor];_dvc=vertices;
     if([self n48PrepareDraw:VK_PRIMITIVE_TOPOLOGY_PATCH_LIST])n48_DrawIndirect([_cb vk],[drawArguments vkBuffer],0,1,sizeof(VkDrawIndirectCommand));
-    _sv=saved;
+    _sv=saved; N48_SLOTS_WRITTEN;
 }
 - (void)n48M103Replay:(N48M77ICBDraw *)p range:(N48Buffer *)range index:(NSUInteger)index count:(NSUInteger)count {
     n48_indirect_entries();

@@ -267,6 +267,8 @@ typedef struct {
     __unsafe_unretained N48Texture *texture;
     __unsafe_unretained N48SamplerState *sampler;
 } N48GLStageSnapshot;
+// Every place that writes _sv / _sf without a setter says so (n48_samedraw.h)
+#define N48_SLOTS_WRITTEN do { for (int s_ = 0; s_ < 2; s_++) { n48sd_all(&_sd[s_].chg); n48sd_all(&_sx[s_].chg); } } while (0)
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
@@ -296,6 +298,7 @@ typedef struct {
     uint64_t _crBytes, _crDraws;   // n48_cbroom.h
     BOOL _pdOn, _pbOn; uint8_t _attState;   // N48DO.plainDraw. _attState: 1 = no attachment is a shadowed or a display surface, 2 = one is
     const N48PsoInfo *_pi; __unsafe_unretained N48RenderPipelineState *_piFor;
+    unsigned _fx; n48sd_texs _sx[2]; n48sd_sets _sd[2];   // N48FX_*, n48_samedraw.h: 0 = vertex, 1 = fragment stage
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder

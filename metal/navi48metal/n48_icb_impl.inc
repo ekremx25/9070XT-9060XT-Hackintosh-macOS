@@ -262,7 +262,7 @@ static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSR
         ran++;
     }
     n48m77_restore_extra(self,extra0);
-    _pso = pso0; memcpy(_sv.buf, v0, sizeof v0); memcpy(_sf.buf, f0, sizeof f0); _cull = cull0; _wind = wind0; memcpy(_bias, bias0, sizeof bias0); _dsi = dsi0;
+    _pso = pso0; memcpy(_sv.buf, v0, sizeof v0); memcpy(_sf.buf, f0, sizeof f0); N48_SLOTS_WRITTEN; _cull = cull0; _wind = wind0; memcpy(_bias, bias0, sizeof bias0); _dsi = dsi0;
     N48LOGR("executeCommandsInBuffer (render): %lu of %lu command(s) replayed", (unsigned long)ran, (unsigned long)r.length);
 }
 - (void)executeCommandsInBuffer:(id)icb indirectBuffer:(id)buf indirectBufferOffset:(NSUInteger)off {

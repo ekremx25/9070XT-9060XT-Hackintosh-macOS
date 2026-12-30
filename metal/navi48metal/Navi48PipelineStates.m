@@ -438,6 +438,19 @@
             _info.hasDS = _dsVk != VK_FORMAT_UNDEFINED; _info.hasDepth = _dpf != MTLPixelFormatInvalid; _info.dsVk = _dsVk; _info.samples = _pc.samples;
             _info.layout = _pl; _info.dsl[0] = _dsl[0]; _info.dsl[1] = _dsl[1];
             for (int i = 0; i < 2; i++) _info.stage[i] = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
+            for (int s = 0; s < 2; s++) {
+                n48sd_use *u = &_info.use[s]; n48sd_use_begin(u);
+                for (uint32_t i = 0; i < _info.n[s] && u->simple; i++) {
+                    const N48PB *p = &_info.pb[s][i]; if (p->embedded.kind || p->dynamicRange) { u->simple = 0; break; }
+                    switch (p->type) {
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: if (p->moving) n48sd_use_buf(u, p->binding, p->count, 1); else u->simple = 0; break;
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: n48sd_use_buf(u, p->binding, p->count, 0); break;
+                    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: if (p->binding >= 32) n48sd_use_tex(u, p->binding - 32, p->count); else u->simple = 0; break;
+                    case VK_DESCRIPTOR_TYPE_SAMPLER: if (p->binding >= 160) n48sd_use_smp(u, p->binding - 160, p->count); else u->simple = 0; break;
+                    default: u->simple = 0;
+                    }
+                }
+            }
             _info.plain = !_gl92 && !_fallback && !_fetch && !_m3Heap && !_b284 && !(_npbV && _pbV[0].embedded_head) && !(_npbF && _pbF[0].embedded_head) &&
                 n48_mesh_draw_allowed(nil, self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self);
             atomic_store_explicit(&_info.ready, 1, memory_order_release);

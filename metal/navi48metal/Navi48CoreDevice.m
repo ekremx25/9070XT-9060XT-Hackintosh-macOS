@@ -1022,6 +1022,7 @@ VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fe
 }
 // ---- n48_setcache.h ----
 struct N48KS_s N48KS = { .mu = PTHREAD_MUTEX_INITIALIZER };
+unsigned n48fx_on;
 VkDescriptorPool n48_set_pool(VkResult *res) {
     VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
                                    { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
@@ -1066,6 +1067,8 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
     N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
+    n48fx_on = access("/private/tmp/n48m-nosamedraw", F_OK) != 0 ? N48FX_SAME : 0;
+    N48LOG("T1 draws: unchanged steps are left out: %s (latched at device creation); /private/tmp/n48m-nosamedraw disables", n48fx_on & N48FX_SAME ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)

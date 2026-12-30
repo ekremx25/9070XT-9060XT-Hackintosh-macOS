@@ -43,6 +43,7 @@ N48_SHARED BOOL n48tw220_want(NSUInteger opts, NSUInteger len, void *caller);
 N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 @class N48Buffer;
 @interface N48Buffer : _MTLResource {
+@public   // read directly by the draw path (N48FX_SAME)
     N48Buffer *_tw;   // The CPU copy of a twin (Managed) buffer; nil = one allocation
     NSArray *_twc;    // The CPU copy in imported pieces of <= 256 MiB (_tw = the first); nil = one piece
     id _dev; NSUInteger _len; void *_ptr; VkBuffer _vkbuf; VkDeviceMemory _vkmem; NSString *_lbl; NSUInteger _opts; NSUInteger _asz;
