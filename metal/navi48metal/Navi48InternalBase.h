@@ -97,6 +97,7 @@
 #include "n48_fbcache.h"   // Lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache (host test: test-fbcache.c)
 #include "n48_computehazard.h" // Write-hazard tracking between the dispatches of a compute encoder (host test: test-computehazard.c)
 #include "n48_limits.h"   // (C4b) the working set and buffer limit an application is told (host test: test-limits.c)
+#include "n48_lol.h"      // What the driver does for League of Legends only (host test: test-lol.c)
 // Metal 51 BEGIN include: pure opt-in policy and counter layout.
 #include "n48_m4.h"
 #include "n48_m4res.h"

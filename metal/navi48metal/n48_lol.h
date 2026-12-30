@@ -1,0 +1,18 @@
+// n48_lol.h: what the driver does for League of Legends only (host test: test-lol.c). Each part has a file that leaves it out, read once when the game starts:
+//   /private/tmp/n48m-nololorder
+//   ORDER  Vertex positions are added up in the order the game wrote (n48_spvcanon.h, mode 2, as for Shadow of the Tomb Raider). The game draws a character
+//          with one vertex function (camera matrix read as 16 floats) and its hover outline with another (4 rows of float4). The one canonical order comes
+//          from a hash that tells the two readings apart: the depths differ in the last bits and the outline comes out full of holes that flicker.
+// No other process looks at these files, and nothing changes in any other process.
+#ifndef N48_LOL_H
+#define N48_LOL_H
+#include <string.h>
+#include <unistd.h>
+enum { N48LOL_ORDER = 1 };
+static inline int n48lol_app(const char *name) { return name && !strcmp(name, "LeagueofLegends"); }
+static inline int n48lol_read(const char *name, int (*has)(const char *path)) {
+    if (!n48lol_app(name)) return 0;
+    return (has("/private/tmp/n48m-nololorder") ? 0 : N48LOL_ORDER);
+}
+static inline int n48lol_has(const char *path) { return access(path, F_OK) == 0; }
+#endif
