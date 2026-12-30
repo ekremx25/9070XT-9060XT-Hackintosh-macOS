@@ -33,6 +33,7 @@ void control(IOService &, amdgpu::BringupContext &, const uint8_t *,size_t,uint6
 namespace n48dcn {
 uint32_t vcnStaticDpToken();
 bool vcnMainAlone();   // 0.1.191: a foreign DisplayPort main display, alone, on its held clock floor
+bool mainRateBusy();   // (navi48_main_rate.inc) a foreign main display's rate change is running
 bool vcnStaticDpClocks(bool capture);
 n48vcnrt::Code vcnrtDisplayAcquire();
 // VCN48-BEGIN

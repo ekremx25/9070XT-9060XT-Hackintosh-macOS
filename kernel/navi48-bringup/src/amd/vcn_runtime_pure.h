@@ -165,7 +165,10 @@ template<class E> Code execute(State&s,Op op,E&e,Report&r) {
  // Capture evidence even after an uncertain answer; never send cleanup/retry.
  if(up&&sentCode==Code::Ok)s.powered=true;
  c=e.snapshot(r.after,true);
- if(sentCode!=Code::Ok)return fail(sentCode,r.sent||!up||sentCode==Code::Mailbox);
+ // Owner, Device and Mailbox are refusals before the first SMU write.
+ // Transport can follow a soft-min clock message before `sent` is raised, so
+ // it stays uncertain even when the report has not counted that write yet.
+ if(sentCode!=Code::Ok)return fail(sentCode,r.sent!=0||sentCode==Code::Transport);
  if(c!=Code::Ok)return fail(c,true);
  if(displayReason(r.after)!=Code::Ok||r.after.lit!=r.before.lit)return fail(Code::Frames,true);
  if(!up&&!idleDivider(r.after))return fail(Code::Divider,true);

@@ -52,7 +52,7 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
  if(activeVcnPolicy().autoClocks && !vcnDpBorrowed() && !n48vcn50::mode2()){
   auto ask=[&](uint32_t m,uint32_t param,uint32_t&reply)->bool{
    if(expectedSerial==UINT64_MAX||smu_traffic_serial()!=expectedSerial||probe_now_us()>=deadline)return false;
-   smu_note_traffic();++expectedSerial;
+   sent=1;smu_note_traffic();++expectedSerial;
    WREG32(dev,rr,0);WREG32(dev,ar,param);WREG32(dev,mr,m);
    uint32_t a=0;
    for(unsigned i=0;i<500;++i){a=RREG32(dev,rr);if(a||probe_now_us()>=deadline)break;IOSleep(1);}

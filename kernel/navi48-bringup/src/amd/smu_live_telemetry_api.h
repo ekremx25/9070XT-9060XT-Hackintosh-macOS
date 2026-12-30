@@ -9,6 +9,7 @@ struct DeviceContext;
 void smu_live_telemetry(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
 void dal_n44_sensors(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
 void smu_n44_sensors_locked(const DeviceContext&,const n48captureboot::ReadTicket&,Navi48LiveTelemetry&);
+void n44_sensor_log(const char*,uint32_t,uint32_t);
 // 0.1.199 (n48_tune_live_pure.h, kernel_smu_tune_live.inc): one change of the undervolt / power limit / fan curve while the system runs.
 // smu_tune_live_attempt = the whole step (reads NVRAM, writes the run marker, picks the path); dal_dp_tune_live / dal_tune_live = the two owners;
 // smu_tune_live_locked = the messages, under the owner and the mailbox lock.

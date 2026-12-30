@@ -33,6 +33,36 @@ inline bool validProfile(const Binding &b) {
         return b.firmware == 0x664700 && b.n44TableSerial != UINT64_MAX && !b.capabilityEpoch;
     return b.firmware == 0x685000 && b.capabilityEpoch && b.capabilityEpoch != UINT64_MAX;
 }
+inline const char *statusName(uint32_t status) {
+    switch (status) {
+    case N48LiveNotReady: return "not-ready";
+    case N48LiveDisabled: return "disabled";
+    case N48LiveBusy: return "busy";
+    case N48LiveRateLimited: return "rate-limited";
+    case N48LiveBaseline: return "baseline";
+    case N48LiveFresh: return "fresh";
+    case N48LiveStopped: return "stopped";
+    case N48LiveObserved: return "observed";
+    default: return "unknown";
+    }
+}
+inline const char *reasonName(uint32_t reason) {
+    switch (reason) {
+    case N48LiveNone: return "none";
+    case N48LiveProfile: return "profile";
+    case N48LiveOwner: return "owner";
+    case N48LiveTime: return "time";
+    case N48LiveSerial: return "serial";
+    case N48LivePrepare: return "prepare";
+    case N48LiveTransport: return "transport";
+    case N48LiveCopy: return "copy";
+    case N48LiveLength: return "length";
+    case N48LiveValues: return "values";
+    case N48LiveCounter: return "counter";
+    case N48LiveLock: return "lock";
+    default: return "unknown";
+    }
+}
 // Navi 44 can leave individual sensors unpopulated. Check the layout using
 // the hot spot and graphics fields. Filter optional values at publication.
 inline bool plausibleN44(const n48board::Values &v) {

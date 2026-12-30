@@ -3,9 +3,104 @@
 #include "vcn_runtime_pure.h"
 #include "vcn_admission.h"
 #include <cstdio>
+#include <initializer_list>
 using namespace n48vcnrt;
 static unsigned long checks, fails;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+struct SendEnv {
+    Code result = Code::Ok;
+    uint32_t sent = 0;
+    unsigned acquires = 0, releases = 0, sends = 0, snapshots = 0;
+    Snapshot state{};
+    SendEnv() {
+        state.activity = 4; state.mainMilliHz = 60000;
+        state.dfsF = 25; state.dfsD = 25; state.pll = 0x2du; state.lit = 1;
+    }
+    uint64_t now() { return 1000; }
+    Code acquire() { ++acquires; return Code::Ok; }
+    void release() { ++releases; }
+    Code snapshot(Snapshot &s, bool) { ++snapshots; s = state; return Code::Ok; }
+    Code send(bool, uint32_t &response, uint32_t &sentOut) {
+        ++sends; response = result == Code::Ok ? 1u : 0u; sentOut = sent; return result;
+    }
+};
+
+static void sendRefusalsDoNotQuarantine() {
+    // Owner, Device and Mailbox are refused before any SMU write. A down/refusal
+    // that sent nothing must leave the VCN powered and usable, with no retry.
+    for (Op op : {Op::Down, Op::IdleDown}) {
+        State s{}; s.enabled = true; s.powered = true; s.reserved = true; s.lastUs = 5000;
+        SendEnv e; e.result = Code::Owner;
+        Report r{};
+        CHECK(execute(s, op, e, r) == Code::Owner);
+        CHECK(!s.quarantined && s.powered && s.reserved);
+        CHECK(e.sends == 1 && e.releases == 0);
+    }
+    {
+        State s{}; s.enabled = true; s.reserved = true;
+        SendEnv e; e.result = Code::Mailbox;
+        Report r{};
+        CHECK(execute(s, Op::Up, e, r) == Code::Mailbox);
+        CHECK(!s.quarantined && !s.powered && !s.reserved);
+        CHECK(e.sends == 1 && e.releases == 1);
+    }
+    {
+        State s{}; s.enabled = true; s.powered = true; s.reserved = true;
+        SendEnv e; e.result = Code::Device;
+        Report r{};
+        CHECK(execute(s, Op::Down, e, r) == Code::Device);
+        CHECK(!s.quarantined && s.powered && s.reserved);
+        CHECK(e.sends == 1 && e.releases == 0);
+    }
+}
+
+static void transportIsAlwaysUncertain() {
+    // Transport can follow a soft-minimum message before `sent` is raised, so
+    // both directions must quarantine even when the report says sent=0.
+    {
+        State s{}; s.enabled = true; s.reserved = true;
+        SendEnv e; e.result = Code::Transport; e.sent = 0;
+        Report r{};
+        CHECK(execute(s, Op::Up, e, r) == Code::Transport);
+        CHECK(s.quarantined && !s.powered && s.reserved && e.releases == 0);
+        CHECK(e.sends == 1);
+        CHECK(execute(s, Op::Up, e, r) == Code::Quarantined);
+        CHECK(e.sends == 1);
+    }
+    {
+        State s{}; s.enabled = true; s.powered = true; s.reserved = true;
+        SendEnv e; e.result = Code::Transport; e.sent = 0;
+        Report r{};
+        CHECK(execute(s, Op::Down, e, r) == Code::Transport);
+        CHECK(s.quarantined && s.powered && s.reserved && e.releases == 0);
+        CHECK(e.sends == 1);
+    }
+    {
+        State s{}; s.enabled = true; s.reserved = true;
+        SendEnv e; e.result = Code::Transport; e.sent = 1;
+        Report r{};
+        CHECK(execute(s, Op::Up, e, r) == Code::Transport);
+        CHECK(s.quarantined && !s.powered && e.sends == 1);
+    }
+    {
+        State s{}; s.enabled = true; s.powered = true; s.reserved = true;
+        SendEnv e; e.result = Code::Transport; e.sent = 1;
+        Report r{};
+        CHECK(execute(s, Op::Down, e, r) == Code::Transport);
+        CHECK(s.quarantined && s.powered && e.sends == 1);
+    }
+}
+
+static void successfulDownStillReleases() {
+    State s{}; s.enabled = true; s.powered = true; s.reserved = true; s.lastUs = 5000;
+    SendEnv e; e.sent = 1;
+    Report r{};
+    CHECK(execute(s, Op::Down, e, r) == Code::Ok);
+    CHECK(!s.quarantined && !s.powered && !s.reserved);
+    CHECK(e.sends == 1 && e.releases == 1);
+}
+
 int main() {
     static_assert(kIdleUs == 120000000ull, "the VCN stays powered two minutes after its last use");
     static_assert(kIdleLateUs == 1000000ull, "a refused idle power-down is tolerated for one second, as before 0.0.975");
@@ -43,6 +138,9 @@ int main() {
           if (o.powered && t - o.lastUs > 10000000ull) { o.powered = false; oldDowns++; }
       }
       CHECK(downs == 0); CHECK(oldDowns == 20); }
+    sendRefusalsDoNotQuarantine();
+    transportIsAlwaysUncertain();
+    successfulDownStillReleases();
     if (fails) { std::printf("vcn_idle_test: %lu of %lu checks FAILED\n", fails, checks); return 1; }
     std::printf("vcn_idle_test: %lu checks ok\n", checks); return 0;
 }

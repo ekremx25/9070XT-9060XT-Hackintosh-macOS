@@ -61,6 +61,7 @@ TESTS=(
   "tests/s3_floors_test.cpp|"
   "tests/kcprofile_test.cpp|"
   "tests/n44_sensors_test.cpp|"
+  "tests/n44_sensor_guard_test.cpp|"
   "tests/park_test.cpp|"
   "tests/prt_test.cpp|"
   "tests/ptbatch_test.cpp|"
@@ -142,7 +143,7 @@ TESTS=(
 STALE=()
 
 # Tests that read driver sources only when they are given the source folder as their argument.
-WANT_SRC=" tests/g3/main_depth_test.cpp tests/mainhdmi/mainhdmi_test.cpp tests/hp2/hdmib_route_test.cpp tests/ports/foreign_hdmi_test.cpp tests/ports/irregular_hdmi_test.cpp tests/vcn_late_answer_test.cpp "
+WANT_SRC=" tests/g3/main_depth_test.cpp tests/mainhdmi/mainhdmi_test.cpp tests/hp2/hdmib_route_test.cpp tests/ports/foreign_hdmi_test.cpp tests/ports/irregular_hdmi_test.cpp tests/vcn_late_answer_test.cpp tests/n44_sensor_guard_test.cpp "
 # Not built here: compute_test.cpp (needs kernel headers), av1/av1_test.cpp and
 # av1/wire_test.cpp (need Mesa's AV1 sources), g1/pipe_param_test.cpp (compares
 # against an old header kept outside the tree), vcn_test.cpp (needs the VCN 5.0

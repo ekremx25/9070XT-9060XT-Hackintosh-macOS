@@ -193,15 +193,51 @@ static bool owner_cas(uint32_t from, uint32_t to) { return __atomic_compare_exch
 // DAL. Otherwise claim idle DAL just for the duration of the TABLE5 copy.
 void dal_n44_sensors(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket,
                      Navi48LiveTelemetry &out) {
+    if (n48dcn::mainRateBusy()) {
+        out.status = N48LiveBusy;
+        out.reason = N48LiveOwner;
+        n44_sensor_log("dal: main-rate-busy", out.status, out.reason);
+        return;
+    }
     SmuTrySeq sequence;
-    if (!sequence.held || smu_dp_policy_owned() || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE)) return;
+    if (!sequence.held) {
+        n44_sensor_log("dal: smu-lock", out.status, out.reason);
+        return;
+    }
+    if (smu_dp_policy_owned()) {
+        n44_sensor_log("dal: dp-policy", out.status, out.reason);
+        return;
+    }
+    if (__atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE)) {
+        n44_sensor_log("dal: resume-ladder", out.status, out.reason);
+        return;
+    }
     const bool video = n48vcnrt::powerReserved();
-    if (video ? !vcnrtOwnerHeld() : !owner_cas(kOwnerIdle, kOwnerDal)) return;
+    if (video) {
+        if (!vcnrtOwnerHeld()) {
+            n44_sensor_log("dal: vcn-owner", out.status, out.reason);
+            return;
+        }
+    } else if (!owner_cas(kOwnerIdle, kOwnerDal)) {
+        n44_sensor_log("dal: dal-owner", out.status, out.reason);
+        return;
+    }
     struct Release {
         bool acquired;
         ~Release() { if (acquired) owner_cas(kOwnerDal, kOwnerIdle); }
     } release{!video};
-    if (n48dcn::modeTrialBusy() || gDal.latch.stopped || smu_dp_policy_owned()) return;
+    if (n48dcn::modeTrialBusy()) {
+        n44_sensor_log("dal: mode-trial", out.status, out.reason);
+        return;
+    }
+    if (gDal.latch.stopped) {
+        n44_sensor_log("dal: dal-latched", out.status, out.reason);
+        return;
+    }
+    if (smu_dp_policy_owned()) {
+        n44_sensor_log("dal: dp-policy-late", out.status, out.reason);
+        return;
+    }
     smu_n44_sensors_locked(dev, ticket, out);
 }
 
