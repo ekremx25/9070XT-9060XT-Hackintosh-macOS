@@ -12,6 +12,7 @@
 #ifndef N48_CENSUS_H
 #define N48_CENSUS_H
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -51,6 +52,20 @@ static unsigned n48cen_scan(Class c, const char *clsName, const char *protoName)
     }
     [n48cen_lines addObject:[line copy]];
     return (unsigned)miss.count;
+}
+// Metal 323: the methods the class only has from a superclass OUTSIDE this bundle. Apple's abstract encoder classes implement some of them as stubs
+// that raise "unrecognized selector" (issue #52), which the scan above counts as implemented. Only for N48M_CENSUS=1: a dladdr per method.
+static NSString *n48cen_inherited(Class c, const char *clsName, const char *protoName) {
+    Protocol *p = objc_getProtocol(protoName); Dl_info own, at;
+    if (!p || !dladdr((const void *)&n48cen_inherited, &own)) return nil;
+    NSMutableSet *seen = [NSMutableSet set]; NSMutableArray<NSDictionary *> *all = [NSMutableArray array];
+    n48cen_collect(p, seen, all);
+    NSMutableOrderedSet<NSString *> *r = [NSMutableOrderedSet orderedSet];
+    for (NSDictionary *d in all) {
+        Method m = class_getInstanceMethod(c, NSSelectorFromString(d[@"sel"]));
+        if (m && dladdr((const void *)method_getImplementation(m), &at) && at.dli_fbase != own.dli_fbase) [r addObject:d[@"sel"]];
+    }
+    return [NSString stringWithFormat:@"census: %s has %lu %s methods from outside the bundle: %@", clsName, (unsigned long)r.count, protoName, [r.array componentsJoinedByString:@" "]];
 }
 // Run the scan for the classes the bundle defines. `pairs`: { class, "ClassName", "MTLProtocol" } triples, NULL class terminates.
 typedef struct { Class cls; const char *name; const char *proto; } n48cen_pair;

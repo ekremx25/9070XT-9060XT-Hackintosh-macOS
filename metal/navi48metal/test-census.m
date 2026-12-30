@@ -77,6 +77,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     n48cen_pair pairs[] = { { [FakeCls class], "FakeCls", "FakeProto" }, { Nil, NULL, NULL } };
     n48cen_lines = nil; n48cen_missing_set = nil;
     CHECK("run: walks the pair list to the terminator", n48cen_run(pairs) == 4 && n48cen_lines.count >= 1);
+    CHECK("inherited: a superclass in the same image is not reported as outside", [n48cen_inherited([FakeCls class], "FakeCls", "FakeProto") containsString:@"has 0 FakeProto methods"]);
+    CHECK("inherited: a method that only a system class implements is reported", [n48cen_inherited([NSMutableArray class], "NSMutableArray", "NSCopying") containsString:@"copyWithZone:"]);
     // a long list is continued on further lines, never truncated
     { NSMutableString *p = [NSMutableString string]; (void)p; }
 
@@ -100,6 +102,8 @@ int main(int argc, char **argv) { @autoreleasepool {
         NSRange dec = [iab rangeOfString:@"return nil;"], cal = [iab rangeOfString:@"n48_census_log();"];
         CHECK("pin: only a process that was NOT declined logs the census (the call comes after the decline's return)", dec.location != NSNotFound && cal.location != NSNotFound && dec.location < cal.location);
         CHECK("pin: the vetted list is exactly ONE selector, setFragmentVisibleFunctionTable:atBufferIndex:", count(src, @"- (void)setFragmentVisibleFunctionTable:(id)t atBufferIndex:(NSUInteger)i {") == 1 && count(src, @"VisibleFunctionTable") >= 1 && count(src, @"- (void)setVertexVisibleFunctionTable") == 0 && count(src, @"- (void)setVisibleFunctionTable") == 0);
+        CHECK("pin: the blit encoder answers the four layout hints itself (#52)", count(src, @"- (void)optimizeContentsForGPUAccess:(id)t {") == 1 && count(src, @"- (void)optimizeContentsForGPUAccess:(id)t slice:") == 1 &&
+              count(src, @"- (void)optimizeContentsForCPUAccess:(id)t {") == 1 && count(src, @"- (void)optimizeContentsForCPUAccess:(id)t slice:") == 1);
         CHECK("pin: the vetted selector is a no-op with a stated reason, logged once", [src containsString:@"N48_ONCE(\"setFragmentVisibleFunctionTable:atBufferIndex: ignored (vetted no-op: pipelines that call through a function table are refused at creation)\")"]);
         // The rule now: no Metal object answers an unknown selector. The only forwarding handlers are on the two pipeline reflection objects (plain data objects that stand in
         // for Apple's reflection classes): each returns nil for a getter it does not know and logs the selector. One definition and one call of super per class, nothing else.

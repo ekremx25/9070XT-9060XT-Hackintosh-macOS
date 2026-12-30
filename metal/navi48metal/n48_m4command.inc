@@ -666,16 +666,16 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
     } selector:_cmd];
 }
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture {
-    (void)texture; N48_M4_COMMAND_REFUSE(@"M81 selector has no validated Metal 4 state/descriptor adapter; legacy feature availability alone is insufficient");
+    N48_M4_GUARD((void)0); (void)texture;   // Metal 323: a layout hint, as on the blit encoder; the texels stay as they are
 }
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
-    (void)texture; (void)slice; (void)level; N48_M4_COMMAND_REFUSE(@"M81 selector has no validated Metal 4 state/descriptor adapter; legacy feature availability alone is insufficient");
+    N48_M4_GUARD((void)0); (void)texture; (void)slice; (void)level;
 }
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture {
-    (void)texture; N48_M4_COMMAND_REFUSE(@"M81 selector has no validated Metal 4 state/descriptor adapter; legacy feature availability alone is insufficient");
+    N48_M4_GUARD((void)0); (void)texture;   // Metal 323: a layout hint, as on the blit encoder; the texels stay as they are
 }
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
-    (void)texture; (void)slice; (void)level; N48_M4_COMMAND_REFUSE(@"M81 selector has no validated Metal 4 state/descriptor adapter; legacy feature availability alone is insufficient");
+    N48_M4_GUARD((void)0); (void)texture; (void)slice; (void)level;
 }
 - (void)resetCommandsInBuffer:(id<MTLIndirectCommandBuffer>)buffer withRange:(NSRange)range {
     N48_M4_GUARD((void)0);NSString *reason=nil;

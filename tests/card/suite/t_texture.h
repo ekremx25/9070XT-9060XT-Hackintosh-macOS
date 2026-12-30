@@ -188,6 +188,29 @@ static void t_copy_texture(const char *T) {
     }
     PASS("");
 }
+// The four layout hints of the blit encoder (issue #52: Unity 6 ended in the first of them): no exception, the command buffer completes, and
+// every level and slice keeps its texels, before and after a copy in the same encoder.
+static void t_blit_optimize_contents(const char *T) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:8 height:8 mipmapped:YES];
+    d.textureType = MTLTextureType2DArray; d.arrayLength = 2; d.usage = MTLTextureUsageShaderRead; d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> src = TEXD(d), dst = TEXD(d); NEED(src && dst && src.mipmapLevelCount == 4, "no textures");
+    uint8_t px[2][4][256];
+    for (int s = 0; s < 2; s++) for (int l = 0; l < 4; l++) {
+        const NSUInteger w = 8u >> l;
+        for (int i = 0; i < 256; i++) px[s][l][i] = (uint8_t)(i * 7 + s * 90 + l * 31 + 5);
+        NEED(UP(src, l, s, px[s][l], w, w, w * 4, w * w * 4, T), "upload");
+    }
+    id<MTLCommandBuffer> cb = [Q commandBuffer]; id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+    [bl optimizeContentsForGPUAccess:src]; [bl optimizeContentsForCPUAccess:src slice:1 level:2];
+    [bl copyFromTexture:src toTexture:dst];
+    [bl optimizeContentsForGPUAccess:dst slice:1 level:1]; [bl optimizeContentsForCPUAccess:dst]; [bl optimizeContentsForGPUAccess:dst];
+    [bl endEncoding]; CHECK(COMMIT(cb, T));
+    for (int k = 0; k < 2; k++) for (int s = 0; s < 2; s++) for (int l = 0; l < 4; l++) {
+        const NSUInteger w = 8u >> l; NSData *g = READ(k ? dst : src, l, s, 4, T);
+        if (g.length < w * w * 4 || memcmp(g.bytes, px[s][l], w * w * 4)) FAIL("%s slice %d level %d changed", k ? "copy" : "source", s, l);
+    }
+    PASS("");
+}
 // BC1: 8 bytes per 4x4 block; colour0 == colour1 with zero indices is one solid colour
 static void BC1(uint8_t *p, NSUInteger blocks, uint16_t c565) { for (NSUInteger i = 0; i < blocks; i++) { p[i * 8] = p[i * 8 + 2] = (uint8_t)(c565 & 255); p[i * 8 + 1] = p[i * 8 + 3] = (uint8_t)(c565 >> 8); memset(p + i * 8 + 4, 0, 4); } }
 static id<MTLTexture> BCTEX(NSUInteger size, BOOL mips) {
@@ -317,5 +340,5 @@ static void t_depth_array_cube(const char *T) {
     }
     CHECK(ok); PASS("");
 }
-#define TEXTURE_TESTS X(formats_create) X(sample_filter_mips) X(address_modes) X(cube_array_3d) X(depth_sampling) X(replace_get_bytes) X(copy_texture) X(bc_upload) X(bc_copy_levels) X(bc_copy_rounded_small_levels) \
+#define TEXTURE_TESTS X(formats_create) X(sample_filter_mips) X(address_modes) X(cube_array_3d) X(depth_sampling) X(replace_get_bytes) X(copy_texture) X(blit_optimize_contents) X(bc_upload) X(bc_copy_levels) X(bc_copy_rounded_small_levels) \
     X(generate_mipmaps) X(srgb_and_views) X(format_roundtrip) X(msaa_texture_read) X(depth_array_cube)

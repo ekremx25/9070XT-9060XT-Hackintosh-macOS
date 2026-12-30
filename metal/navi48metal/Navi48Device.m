@@ -334,7 +334,8 @@ typedef id (*n48ae_super_args_fn)(struct objc_super *, SEL, id, MTLStructType * 
             { [N48CommandQueue class], "N48CommandQueue", "MTLCommandQueue" }, { [N48SamplerState class], "N48SamplerState", "MTLSamplerState" }, { [N48DepthStencilState class], "N48DepthStencilState", "MTLDepthStencilState" },
             { [N48Fence class], "N48Fence", "MTLFence" }, { [N48Heap class], "N48Heap", "MTLHeap" }, { Nil, NULL, NULL } };
         unsigned total = n48cen_run(pairs);
-        if (getenv("N48M_CENSUS")) { for (NSString *l in n48cen_lines) fprintf(stderr, "%s\n", l.UTF8String); fprintf(stderr, "census: %u selector(s) missing in all\n", total); }
+        if (getenv("N48M_CENSUS")) { for (NSString *l in n48cen_lines) fprintf(stderr, "%s\n", l.UTF8String); fprintf(stderr, "census: %u selector(s) missing in all\n", total);
+            for (const n48cen_pair *q = pairs; q->cls; q++) fprintf(stderr, "%s\n", n48cen_inherited(q->cls, q->name, q->proto).UTF8String ?: "census: ?"); }
     }
 }
 // build 18: the census lines saved by +load, logged once by a process that got a device.

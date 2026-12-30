@@ -2,6 +2,11 @@
 
 [← Back to the README](../README.md)
 
+## 1.0.2
+
+- **Unity 6 games ended at launch (#52, reported by ZaydelJmz; changed in Metal 323, not run in a game yet).** The driver did not answer
+  `optimizeContentsForGPUAccess:`, a call that only asks for another memory layout. Seen with Plants vs. Zombies Replanted and Taiko no Tatsujin Pop Tap Beat.
+
 ## 1.0.1
 
 - **Not run on an RX 9060 XT yet:** the new doorbell layout (#37). If the desktop hangs or the driver does not start after the update,

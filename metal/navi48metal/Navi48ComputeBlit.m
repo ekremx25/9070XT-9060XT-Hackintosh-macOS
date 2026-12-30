@@ -1102,6 +1102,13 @@ N48_DNR(N48BlitEncoder)
 }
 - (void)updateFence:(id)f { (void)f; N48_ONCE("blit updateFence: ordered by submission order; ignored"); }
 - (void)waitForFence:(id)f { (void)f; N48_ONCE("blit waitForFence: ordered by submission order; ignored"); }
+// Metal 323 (issue #52): Unity 6 games ended at launch in -optimizeContentsForGPUAccess:. These four only ask for another memory layout; the texels
+// must stay as they are, and our images already keep one layout that the GPU reads at full speed (CPU access goes through copies), so there is
+// nothing to do. The census did not list them: Apple's _MTLCommandEncoder has all four, as stubs that raise "unrecognized selector".
+- (void)optimizeContentsForGPUAccess:(id)t { (void)t; N48_ONCE("Metal 323: blit optimizeContentsForGPUAccess: a layout hint; nothing to do"); }
+- (void)optimizeContentsForGPUAccess:(id)t slice:(NSUInteger)s level:(NSUInteger)l { (void)t; (void)s; (void)l; N48_ONCE("Metal 323: blit optimizeContentsForGPUAccess:slice:level: a layout hint; nothing to do"); }
+- (void)optimizeContentsForCPUAccess:(id)t { (void)t; N48_ONCE("Metal 323: blit optimizeContentsForCPUAccess: a layout hint; nothing to do"); }
+- (void)optimizeContentsForCPUAccess:(id)t slice:(NSUInteger)s level:(NSUInteger)l { (void)t; (void)s; (void)l; N48_ONCE("Metal 323: blit optimizeContentsForCPUAccess:slice:level: a layout hint; nothing to do"); }
 N48_ENCODER_NOOPS
 // m11h9: a box-filtered chain, level L-1 -> L with vkCmdBlitImage (linear filter when RADV can filter the format, else nearest) inside one GENERAL-layout image (source and
 // destination are different levels, so the regions never overlap); each blit is ordered after the previous by a full memory barrier.
