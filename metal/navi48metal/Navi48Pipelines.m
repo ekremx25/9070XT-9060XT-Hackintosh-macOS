@@ -18,6 +18,10 @@ static struct {
     int rqInit; n48x_rq rq;
     int sandboxedDone, sandboxed;
 } N48XL = { .mu = PTHREAD_MUTEX_INITIALIZER, .verLockFd = -1 };
+#include "n48_lolmem.h"
+BOOL n48lol_plain(id fn, BOOL set) { if (!n48lol_on(N48LOL_MEM)) return NO; if (set) n48lolmem_set_plain(fn); return n48lolmem_plain(fn); }
+static NSString *n48lol_sha(id fn) { return n48lol_on(N48LOL_MEM) ? n48lolmem_sha(fn) : nil; }
+static void n48lol_note(id fn, NSString *sha, NSData *bc) { if (n48lol_on(N48LOL_MEM)) n48lolmem_note(fn, sha, n48_needs_rsc(bc)); }
 static NSMutableSet<NSString *> *n48x_logged, *n48x_touched, *n48x_timedout;   // guarded by N48XL.mu
 static BOOL n48x_test_inproc(void) { const char *e = getenv("N48M_TEST_INPROC"); return n48_allow() && e && !strcmp(e, "1"); }
 static void n48x_gate_read(void) {
@@ -508,12 +512,15 @@ NSArray *n48air_fn_bindings(id fn) {
     int o = atomic_load(&off);
     if (!o) { struct stat sb; o = stat("/Library/GPUBundles/Navi48Metal.noairrefl", &sb) == 0 ? 2 : 1; atomic_store(&off, o);
               N48LOG("Metal 177 reflection from AIR metadata (stripped libraries): %s", o == 1 ? "ON" : "off (kill file)"); }
-    if (o != 1 || !fn || n48glrefl_is_gl(fn)) return nil;
+    if (o != 1 || !fn) return nil;
+    static NSMutableDictionary *tab; id hit = nil;
+    NSString *known = n48lol_sha(fn);   // n48_lolmem.h: answered before for this function: its AIR is not needed
+    if (known) { @synchronized ([N48LinkCtx class]) { hit = tab[known]; } if (hit) return hit == (id)[NSNull null] ? nil : hit; }
+    if (n48glrefl_is_gl(fn)) return nil;
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     if (!bc.length) { N48_ONCE("Metal 177: a stripped function without bitcode; no reflection"); return nil; }
     NSString *sha = n48_sha256hex(bc);
-    static NSMutableDictionary *tab; id hit;
     @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
     if (hit) return hit == (id)[NSNull null] ? nil : hit;
     pthread_mutex_lock(&N48XL.mu);
@@ -819,6 +826,7 @@ static dispatch_source_t n48hs_timer;
 
 NSString *n48_fn_sha(id fn) {   // sha256(bitcodeData) of a function, nil when it has none; build 18 (P3): the linked key when the function is a linked stage of the pipeline being created
     N48LinkCtx *lk_ = n48_lk_for(fn); if (lk_) return lk_->lsha;
+    NSString *known = n48lol_sha(fn); if (known) return known;
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     return bc.length ? n48_rsc_key(n48_sha256hex(bc), bc) : nil;
@@ -999,13 +1007,16 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
     BOOL rtHandled=NO; NSData *rtSpv=n48_rt_spv(fn,role,err,fname,meta,&rtHandled); if(rtHandled)return rtSpv; // M72
     if (n48_m3_status() == N48M3_ENABLED) { NSData *m = n48_mesh_spv(fn, fname, meta); if (m) return m; }
     SEL sel = NSSelectorFromString(@"bitcodeData");
-    NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    NSString *known = n48lol_sha(fn);   // n48_lolmem.h: a remembered key means there was usable bitcode
+    NSData *bc = (!known && fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     if (fname) *fname = (fn && [fn respondsToSelector:@selector(name)]) ? [fn name] : @"?";
-    if (!bc.length) {
+    if (!known && !bc.length) {
         N48_ONCE("function '%s' (class %s) has no bitcodeData: a Core Image / stitched library function (or a binary archive function) the translator cannot see; no pipeline is built for it", (fn && [fn respondsToSelector:@selector(name)]) ? [[fn name] UTF8String] : "?", fn ? class_getName(object_getClass(fn)) : "nil");
         if (err) *err = n48_err(40, [NSString stringWithFormat:@"%s function has no bitcodeData", role]); return nil; }
     if (n48_force_fallback()) { if (err) *err = n48_err(41, [NSString stringWithFormat:@"N48M_FORCE_FALLBACK: %s treated as a spvcache miss", role]); return nil; }
-    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);
+    NSString *sha = known ? known : n48_rsc_key(n48_sha256hex(bc), bc);
+    const BOOL keep = n48lol_on(N48LOL_MEM) != 0;
+    if (keep) { if (!known) n48lol_note(fn, sha, bc); atomic_fetch_add(known ? &n48lol_keyHits : &n48lol_keyMiss, 1); }
     NSString *path = nil; NSData *spv = nil; NSDictionary *hitMeta = nil; NSString *hitDir = nil; BOOL hitFromUser = NO;
     NSString *userDir = n48x_active() ? n48x_user_dir() : nil;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage looks under the linked key first, then under the entry's own sha (an entry that needs none of its dependencies translates alone)
@@ -1013,6 +1024,9 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
         for (NSString *dir in n48_spv_dirs()) {   // H2: bundle read-only spvcache first, then user cache (unified atomic pair), then side directory
             path = [dir stringByAppendingPathComponent:[cs stringByAppendingString:@".spv"]];
             if (userDir && [dir isEqualToString:userDir]) {
+                n48lolmem_id idNow; const BOOL look = keep && !n48x_dir_is_mem(dir) && n48lolmem_look(dir.fileSystemRepresentation, cs.UTF8String, &idNow);
+                N48LolMod *kept = look ? n48lolmem_get(dir, cs, &idNow) : nil;
+                if (kept) { atomic_fetch_add(&n48lol_modHits, 1); spv = kept->spv; hitMeta = kept->meta; hitDir = dir; hitFromUser = YES; break; }
                 n48x_cache_pair_t pair; char why[200] = "";
                 const int rrc = n48x_user_cache_read_pair(dir.fileSystemRepresentation, cs.UTF8String, &pair, why, sizeof why);
                 if (rrc == N48X_READ_OK) {
@@ -1021,6 +1035,7 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
                     n48x_cache_pair_free(&pair);
                     NSDictionary *parsedMeta = n48_meta_parse(mData, cs);
                     if (parsedMeta && n48_spv_cache_ok(sData, path, cs)) {
+                        if (look) { atomic_fetch_add(&n48lol_modMiss, 1); n48lolmem_put(dir, cs, &idNow, sData, parsedMeta); }
                         spv = sData; hitMeta = parsedMeta; hitDir = dir; hitFromUser = YES; break;
                     }
                 } else if (rrc == N48X_READ_CORRUPT) {
@@ -1172,12 +1187,14 @@ static NSArray *n48m149_parse(NSData *js) {
 }
 static NSArray *n48m149_vary(id fn) {
     NSString *dir = n48x_user_dir(); if (!dir || !fn) return nil;
+    static NSMutableDictionary *tab; id hit = nil;
+    NSString *known = n48lol_sha(fn);   // n48_lolmem.h: as above
+    if (known) { @synchronized ([N48LinkCtx class]) { hit = tab[known]; } if (hit) return hit == (id)[NSNull null] ? nil : hit; }
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     if (!bc.length) return nil;
     NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // A get_num_samples function is read per pipeline sample count (its own key)
     const uint32_t rsc233 = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
-    static NSMutableDictionary *tab; id hit;
     @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
     if (hit) return hit == (id)[NSNull null] ? nil : hit;
     const BOOL mem = n48x_dir_is_mem(dir);

@@ -1021,10 +1021,11 @@ VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fe
     return dp;
 }
 // ---- n48_lol.h ----
+_Atomic uint64_t n48lol_keyHits, n48lol_keyMiss, n48lol_modHits, n48lol_modMiss;
 int n48lol_on(int what) {
     static dispatch_once_t once; static int v;
     dispatch_once(&once, ^{ v = n48_is_ws() ? 0 : n48lol_read(getprogname(), n48lol_has);
-        if (n48lol_app(getprogname())) N48LOG("League of Legends: written order %s (/private/tmp/n48m-nololorder disable)", v & N48LOL_ORDER ? "ON" : "OFF"); });
+        if (n48lol_app(getprogname())) N48LOG("League of Legends: written order %s, shader memory %s (/private/tmp/n48m-nololorder, /private/tmp/n48m-nololmem disable)", v & N48LOL_ORDER ? "ON" : "OFF", v & N48LOL_MEM ? "ON" : "OFF"); });
     return v & what;
 }
 // ---- n48_setcache.h ----
@@ -1154,6 +1155,9 @@ static void n48_drawopt_report(unsigned tick) {
                    (unsigned long long)atomic_load(&N48KS.found), (unsigned long long)atomic_load(&N48KS.built), (unsigned long long)atomic_load(&N48KS.other),
                    (unsigned long long)atomic_load(&N48KS.turns), (unsigned long long)atomic_load(&N48KS.poolsMade), (unsigned long long)atomic_load(&N48KS.poolsHeld),
                    atomic_load(&N48KS.dead) ? ", STOPPED after a timed-out command buffer" : "", getprogname(), (int)getpid());
+        if (n48lol_on(N48LOL_MEM))
+            N48LOG("T1 shader memory: keys remembered %llu / computed %llu, modules from memory %llu / read %llu [%s pid %d, cumulative]", (unsigned long long)atomic_load(&n48lol_keyHits), (unsigned long long)atomic_load(&n48lol_keyMiss),
+                   (unsigned long long)atomic_load(&n48lol_modHits), (unsigned long long)atomic_load(&n48lol_modMiss), getprogname(), (int)getpid());
         N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
                (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
                (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());
