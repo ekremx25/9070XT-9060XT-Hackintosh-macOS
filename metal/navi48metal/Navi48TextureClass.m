@@ -188,7 +188,8 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
         // BC7 all-zero bits select a reserved mode. Mode 6, zero endpoints/indices is a valid transparent black block.
         if (_pf==MTLPixelFormatBC7_RGBAUnorm || _pf==MTLPixelFormatBC7_RGBAUnorm_sRGB)
             for (uint64_t i=0;i<bp.tight_size;i+=16) ((uint8_t *)[zero contents])[i]=0x40;
-        if (!n48_oneshot(err, ^(VkCommandBuffer cmd) {
+        // Not waited for, like an upload (Metal 151): it is on the queue before everything submitted later; zero and the texture live until it is done.
+        if (!n48_oneshot_x(err, @[ zero, self ], n48os_async(), ^(VkCommandBuffer cmd) {
             n48_tex_to(cmd,self,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             for (uint32_t level=0;level<self->_levels;level++) for (uint32_t layer=0;layer<[self n48Layers];layer++) {
                 VkBufferImageCopy bic={ .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,level,layer,1},
