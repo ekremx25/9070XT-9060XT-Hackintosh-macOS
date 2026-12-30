@@ -18,5 +18,6 @@ int main(int argc, char **argv) {
     CHECK(strstr(s, "const BOOL look = keep && !n48x_dir_is_mem(dir) && n48lolmem_look("));
     CHECK(strstr(s, "static void n48_pc_atexit(void) { n48lol_pipes_end(); n48_pc_save("));   // no compile runs into RADV's exit handlers
     CHECK(strstr(s, "retrying without them"));                                        // never at the cost of the device
+    CHECK(strstr(s, "n48s_moving_slots_lol : n48s_moving_slots)(rv, rf,"));
     free(s); puts("test-lol: PASS"); return 0;
 }

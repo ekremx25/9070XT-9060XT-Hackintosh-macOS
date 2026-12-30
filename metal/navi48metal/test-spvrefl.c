@@ -75,6 +75,46 @@ static uint32_t gl_range(uint32_t slots, uint32_t limit) {
    return rc ? UINT32_MAX : R->glRange[19];
 }
 
+// n48s_bounded on gl_block (elements 0 and 15 of an array of 4-byte words, 64 bytes): `how` changes one thing
+static uint32_t bounded(int how, uint32_t limit) {
+   char why[256]; N48sMod m; gl_block();
+   if (how == 1) I(68, 2, 20, 8, 0);          // OpArrayLength
+   if (how == 2) I(83, 7, 21, 8);             // a copy of the pointer
+   if (how == 3) I(65, 9, 22, 8, 3, 12);      // an index that was loaded
+   if (how == 4) I(65, 9, 23, 8, 3);          // the whole array
+   int rc = n48s_parse(W, NW, &m, why, sizeof why) || n48s_reflect(&m, 0, R);
+   if (!rc) n48s_bounded(&m, W, NW, 0, limit, R);
+   n48s_free(&m); return rc ? UINT32_MAX : R->open31;
+}
+static uint32_t bounded_fixed(uint32_t len, uint32_t limit, int spec) {   // { vec4 a[len]; } read with a variable index
+   char why[256]; N48sMod m; begin(32);
+   I(15, 0, 1, MAIN, 0, 8); I(71, 6, 2); I(72, 6, 0, 35, 0); I(71, 5, 6, 16); I(71, 8, 34, 0); I(71, 8, 33, 11);
+   I(21, 2, 32, 0); I(43, 2, 3, 0); if (spec) I(50, 2, 4, len); else I(43, 2, 4, len);
+   I(22, 13, 32); I(23, 14, 13, 4); I(28, 5, 14, 4); I(30, 6, 5); I(32, 7, 12, 6); I(59, 7, 8, 12); I(32, 9, 12, 14); I(54, 2, 1, 0, 16); I(65, 9, 10, 8, 3, 12);
+   int rc = n48s_parse(W, NW, &m, why, sizeof why) || n48s_reflect(&m, 0, R);
+   if (!rc) n48s_bounded(&m, W, NW, 0, limit, R);
+   n48s_free(&m); return rc ? UINT32_MAX : R->open31;
+}
+static uint32_t bounded_nested(uint32_t len, int noOffset) {   // { { vec4 a[len]; } s; } read with a variable index
+   char why[256]; N48sMod m; begin(32);
+   I(15, 0, 1, MAIN, 0, 8); I(71, 6, 2); I(72, 6, 0, 35, 16); if (!noOffset) I(72, 15, 0, 35, 0); I(71, 5, 6, 16); I(71, 8, 34, 0); I(71, 8, 33, 11);
+   I(21, 2, 32, 0); I(43, 2, 3, 0); I(43, 2, 4, len); I(22, 13, 32); I(23, 14, 13, 4); I(28, 5, 14, 4); I(30, 15, 5); I(30, 6, 15); I(32, 7, 12, 6); I(59, 7, 8, 12);
+   I(32, 9, 12, 14); I(54, 2, 1, 0, 16); I(65, 9, 10, 8, 3, 3, 12);
+   int rc = n48s_parse(W, NW, &m, why, sizeof why) || n48s_reflect(&m, 0, R);
+   if (!rc) n48s_bounded(&m, W, NW, 0, 65536, R);
+   n48s_free(&m); return rc ? UINT32_MAX : R->open31;
+}
+static void bounds(void) {
+   CHECK(bounded_nested(4095, 0) == 0 && bounded_nested(4096, 0) == 1u << 11 && bounded_nested(4, 1) == 1u << 11, "a nested structure counts with its offset");
+   const uint32_t b19 = 1u << 19, b11 = 1u << 11;
+   CHECK(bounded(0, 64) == 0 && bounded(0, 63) == b19, "constant indices: the last byte read decides");
+   for (int h = 1; h <= 4; h++) CHECK(bounded(h, 65536) == b19, "use %d leaves the slot open", h);
+   CHECK(bounded_fixed(4096, 65536, 0) == 0 && bounded_fixed(4097, 65536, 0) == b11 && bounded_fixed(4, 65536, 1) == b11, "a fixed block is judged by its size");
+   static N48sRefl v, f; memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
+   v.bind[0][26] = v.bind[0][4] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; v.open31 = 1u << 26 | 1u << 4;
+   CHECK(n48s_moving_slots_lol(&v, &f, 8) == 0 && n48s_moving_slots(&v, &f, 8) == 1, "an open slot does not move for League of Legends; X-Plane is unchanged");
+}
+
 // Small compute entry with the translator's dispatch block. A group barrier
 // or an unrecognised layout must prevent rounding up the grid.
 static void check_index_guard(void) {
@@ -117,9 +157,15 @@ static void slots(void) {
    memset(v.glRange, 0, sizeof v.glRange);
    CHECK(n48s_moving_slots(&v, &f, 8) == 3, "three slots qualify");
    for (uint32_t b = 0; b < 8; b++) CHECK(!v.glRange[b] == !(b == 3 || b == 4) && !f.glRange[b] == (b != 2), "slot %u", b);
+   // League of Legends' own order: fragment 17 first, then vertex 11 and 8
+   memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
+   for (uint32_t b = 0; b < 31; b++) { v.bind[0][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; f.bind[1][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; }
+   CHECK(n48s_moving_slots_lol(&v, &f, 3) == 3 && f.glRange[17] && v.glRange[11] && v.glRange[8] && !f.glRange[13] && !v.glRange[4], "League of Legends: the first three");
+   CHECK(n48s_moving_slots_lol(&v, &f, 8) == 8 && f.glRange[13] && v.glRange[2] && f.glRange[1] && v.glRange[0] && v.glRange[4] && !f.glRange[5], "League of Legends: eight");
 }
 int main(void) {
    slots();
+   { R = calloc(1, sizeof *R); if (!R) return 2; bounds(); free(R); }
    check_index_guard();
    char why[256]; R = calloc(1, sizeof *R); if (!R) return 2;
    // 1. valid modules: the answers

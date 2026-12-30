@@ -1051,9 +1051,11 @@ VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen) {   // An unwr
 void n48ks_keep(const n48sc_key *k, uint64_t gen, VkDescriptorSet s) { pthread_mutex_lock(&N48KS.mu); n48sc_keep(&N48KS.c, k, gen, (uint64_t)(uintptr_t)s); pthread_mutex_unlock(&N48KS.mu); }
 void n48ks_latch(void) {   // Once per process, after the memory pool and the draw caches: it needs both
     static int done; if (done) return; done = 1;
-    if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
+    const BOOL lol = n48lol_app(getprogname());
+    if (n48_is_ws() || (!lol && !n48sc_app(getprogname())) || !N48DO.on) return;
+    N48KS.lol = lol;
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
-    N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
+    N48DO.plainDraw = !lol && access("/private/tmp/n48m-noplaindraw", F_OK) != 0;   // Measured in X-Plane only
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };

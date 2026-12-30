@@ -228,9 +228,10 @@ N48_SHARED void n48_fb_evict_tex(uint64_t uid);
 N48_SHARED void n48_fb_drain(void);
 N48_SHARED void n48_fence_timeout(uint64_t s);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
-// n48_setcache.h: descriptor sets kept across command buffers. X-Plane only (n48sc_app); /private/tmp/n48m-nosetcache at device creation switches it off.
+// n48_setcache.h: descriptor sets kept across command buffers. X-Plane (n48sc_app) and League of Legends (n48_lol.h); /private/tmp/n48m-nosetcache at device creation switches it off.
 struct N48KS_s {
     BOOL on;             // Fixed at device creation: the pipelines are made with moving buffer slots
+    BOOL lol;            // League of Legends: its own moving slots (n48_lol.h)
     _Atomic int dead;    // A command buffer timed out, so no pool of the cache may be handed out again: the cache stays off
     pthread_mutex_t mu; n48sc c;
     _Atomic uint64_t found, built, other, turns, poolsMade, poolsHeld;

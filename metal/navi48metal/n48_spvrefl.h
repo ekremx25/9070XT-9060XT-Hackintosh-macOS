@@ -186,6 +186,7 @@ typedef struct { int used; VkDescriptorType type; uint32_t count; int ms; int wr
 typedef struct {
    N48sBind bind[N48S_MAXSET][N48S_MAXBIND]; int maxset;
    uint32_t glRange[31];  /* byte range of a dynamic GL storage descriptor, zero for static */
+   uint32_t open31;       /* n48s_bounded: bindings below 31 with a read that is not provably inside the first `limit` bytes */
    uint32_t pc_size;
    VkVertexInputAttributeDescription va[32]; VkVertexInputBindingDescription vb[32]; int nva;
    int nout; int frag_depth; uint32_t outmask;   /* outmask: bit n set = the fragment stage writes output Location n (11e-2: an unwritten attachment keeps its contents, Metal semantics) */
@@ -370,6 +371,68 @@ static inline void n48s_gl_ranges(N48sMod *m, const uint32_t *w, size_t nw, int 
    }
 }
 
+/* Does n48s_tsize know the whole size of this type? Not with a runtime array, an array length that is no plain constant, or a member without an Offset. */
+static int n48s_sized(N48sMod *m, uint32_t t, int depth)
+{
+   if (depth > 16 || !m->budget) return 0;
+   m->budget--;
+   N48sId *x = n48s_at(m, t);
+   switch (x->op) {
+   case 21: case 22: return x->width != 0;
+   case 23: case 24: return n48s_sized(m, x->elem, depth + 1);
+   case 28: return x->stride && n48s_at(m, x->n)->op == 43 && n48s_sized(m, x->elem, depth + 1);
+   case 30:
+      if (!x->n || !x->mem || !x->moff || x->n > N48S_MAXMEM) return 0;
+      for (uint32_t k = 0; k < x->n; k++) if (x->moff[k] == 0xffffffffu || !n48s_sized(m, x->mem[k], depth + 1)) return 0;
+      return 1;
+   }
+   return 0;
+}
+/* Which storage buffers of a set may be bound with a fixed range of `limit` bytes? open31 gets a bit for every binding below 31 that may read past it:
+ * a block without a runtime array is judged by its size; one that ends in a runtime array only by reads with constant indices. Anything else that
+ * takes the variable (a variable index, OpArrayLength, a copy of the pointer) leaves it open. Called after parse + reflect on the same words. */
+static inline void n48s_bounded(N48sMod *m, const uint32_t *w, size_t nw, int set, uint32_t limit, N48sRefl *r)
+{
+   r->open31 = 0x7fffffffu;
+   uint8_t *slot = calloc((size_t)m->bound + 1, 1);   /* binding + 1 of a block that ends in a runtime array */
+   if (!slot) return;
+   uint32_t open = 0;
+   for (uint32_t id = 1; id <= m->bound; id++) {
+      N48sId *v = &m->id[id];
+      if (v->op != 59 || (v->sc != 12 && v->sc != 2) || v->bind < 0 || v->bind >= 31 || (v->set < 0 ? 0 : v->set) != set) continue;
+      const uint32_t bit = 1u << v->bind, t = n48s_at(m, v->elem)->elem; N48sId *x = n48s_at(m, t);
+      int rt = 0, bad = x->op != 30 || !x->n || !x->mem || x->n > N48S_MAXMEM || !x->moff; m->budget = N48S_BUDGET;
+      for (uint32_t k = 0; !bad && k < x->n; k++) {
+         if (x->moff[k] == 0xffffffffu) bad = 1;
+         else if (n48s_at(m, x->mem[k])->op == 29 && k == x->n - 1 && n48s_at(m, x->mem[k])->stride) rt = 1;
+         else bad = !n48s_sized(m, x->mem[k], 0);
+      }
+      const uint32_t sz = bad ? 0 : n48s_tsize(m, t, 0);   /* the fixed members only */
+      if (bad || !m->budget || sz > limit || (!rt && !sz)) open |= bit;
+      else if (rt) slot[id] = (uint8_t)(v->bind + 1);
+   }
+   int function = 0;
+   for (size_t p = 5; p < nw; ) {
+      const uint32_t wc = w[p] >> 16, op = w[p] & 0xffff; const uint32_t *a = w + p + 1;
+      if (!wc || wc > nw - p) { open = 0x7fffffffu; break; }
+      p += wc;
+      if (op == 54) function = 1;
+      if (!function) continue;
+      for (uint32_t j = 0; j < wc - 1; j++) {
+         const uint32_t id = a[j];
+         if (id > m->bound || !slot[id] || (op == 12 && j == 3)) continue;   /* OpExtInst: the instruction number is a literal */
+         const uint32_t bit = 1u << (slot[id] - 1); N48sId *x = n48s_at(m, n48s_at(m, m->id[id].elem)->elem);
+         if ((op != 65 && op != 66) || j != 2 || wc < 5) { open |= bit; continue; }   /* also a literal with the variable's number: only costs the slot */
+         N48sId *mb = n48s_at(m, a[3]);
+         if (!n48s_gl_constant(m, mb) || mb->cval >= x->n) { open |= bit; continue; }
+         if (mb->cval != x->n - 1) continue;   /* a fixed member */
+         N48sId *arr = n48s_at(m, x->mem[x->n - 1]), *ix = wc >= 6 ? n48s_at(m, a[4]) : NULL;
+         if (!ix || !n48s_gl_constant(m, ix) || (uint64_t)x->moff[x->n - 1] + ((uint64_t)ix->cval + 1) * arr->stride > limit) open |= bit;
+      }
+   }
+   free(slot); r->open31 = open;
+}
+
 static void n48s_free(N48sMod *m)
 {
    free(m->junk.mem); free(m->junk.moff); free(m->junk.mstride); n48s_unknown(&m->junk);   /* a parse that stopped half way */
@@ -381,14 +444,27 @@ static void n48s_free(N48sMod *m)
 /* n48_setcache.h: the buffer slots X-Plane moves from draw to draw (measured: 99.6 % of its changed offsets), most moved first, become dynamic
  * descriptors that hold the whole buffer. rv = vertex stage (set 0), rf = fragment stage (set 1); both share `left`, the device's limit. */
 #define N48S_WHOLE UINT32_MAX   /* glRange: the whole buffer */
-static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t left)
+typedef struct { uint8_t f, b; } N48sSlot;
+static inline uint32_t n48s_moving_slots_of(const N48sSlot *sl, size_t nsl, N48sRefl *rv, N48sRefl *rf, uint32_t left, int bounded)
 {
-   static const struct { uint8_t f, b; } sl[] = { { 0, 4 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 4 }, { 1, 3 } };
    uint32_t n = 0;
-   for (size_t i = 0; i < sizeof sl / sizeof sl[0] && n < left; i++) {
+   for (size_t i = 0; i < nsl && n < left; i++) {
       N48sRefl *r = sl[i].f ? rf : rv; const N48sBind *a = &r->bind[sl[i].f][sl[i].b];
       if (!a->used || a->count != 1 || a->type != 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */) continue;
+      if (bounded && (r->open31 >> sl[i].b & 1u)) continue;
       r->glRange[sl[i].b] = N48S_WHOLE; n++;
    }
    return n;
+}
+static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t left)
+{
+   static const N48sSlot sl[] = { { 0, 4 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 4 }, { 1, 3 } };
+   return n48s_moving_slots_of(sl, sizeof sl / sizeof sl[0], rv, rf, left, 0);
+}
+/* League of Legends: its constant blocks in 2438 pipelines (27 Dec 2026), none of which has more than 8 of them. Only blocks n48s_bounded closed. */
+static inline uint32_t n48s_moving_slots_lol(N48sRefl *rv, N48sRefl *rf, uint32_t left)
+{
+   static const N48sSlot sl[] = { { 1, 17 }, { 0, 11 }, { 0, 8 }, { 1, 13 }, { 0, 2 }, { 1, 1 }, { 0, 0 }, { 0, 4 }, { 1, 5 }, { 1, 3 }, { 0, 3 },
+      { 0, 26 }, { 0, 25 }, { 0, 27 }, { 0, 24 }, { 0, 28 }, { 0, 5 }, { 0, 7 }, { 1, 2 }, { 1, 10 }, { 1, 30 } };
+   return n48s_moving_slots_of(sl, sizeof sl / sizeof sl[0], rv, rf, left, 1);
 }
