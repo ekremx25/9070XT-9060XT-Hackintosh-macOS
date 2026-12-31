@@ -4,16 +4,16 @@
 
 ## 1.0.2
 
-- **Unity 6 games ended at launch (#52, reported by ZaydelJmz; changed in Metal 323, not run in a game yet).** The driver did not answer
+- **Unity 6 games ended at launch (#52, reported by ZaydelJmz; changed in Metal 323).** The driver did not answer
   `optimizeContentsForGPUAccess:`, a call that only asks for another memory layout. Seen with Plants vs. Zombies Replanted and Taiko no Tatsujin Pop Tap Beat.
   Metal 324 also answers the calls that set a buffer with an attribute stride and `barrierAfterQueueStages:beforeStages:`, which ended a program the
   same way. Pipelines that need a dynamic vertex stride are still refused.
 - **Unity 6 games hung before their first picture (seen on one RX 9070 XT with Metal 324; changed in Metal 325).** The game's graphics
   thread waited for a command buffer while the driver's submission thread waited for that object's public lock before it could send it. The driver
-  now uses a lock of its own. The game itself has not been run on Metal 325 yet.
-- **Shadow of the Tomb Raider: a level drawn far too bright, almost white (seen on one RX 9070 XT in 1.0.2; changed in Metal 328, not checked in the game
-  yet).** The game counts how bright the picture is into a buffer that it also uses as two textures. The driver copied the emptied texture back over the
-  finished count, so the game never adapted the exposure and kept the one of its menu.
+  now uses a lock of its own. Plants vs. Zombies Replanted then started and reached a level on that card, and Taiko no Tatsujin Pop Tap Beat starts as well.
+- **Shadow of the Tomb Raider: a level drawn far too bright, almost white (seen on one RX 9070 XT in 1.0.2; fixed in Metal 328, checked in the
+  game on that card).** The game counts how bright the picture is into a buffer that it also uses as two textures. The driver copied the emptied texture back over the
+  finished count, so the game never adapted the exposure and kept the one of its menu. The card test `linear_textures_and_buffer` passes with the old driver too: it does not reproduce this fault.
 - **A texture over a private buffer is still refused** (`newTextureWithDescriptor:offset:bytesPerRow:`), except in Shadow of the Tomb Raider. Buffers the CPU can see are fine.
 - **An unsigned game opened from its disk image was refused by the driver and crashed at launch** (Plants vs. Zombies Replanted, twice on one
   RX 9070 XT; the reason is not found yet). The copy in Applications was accepted: drag the game there, wait half a minute, then open it.
