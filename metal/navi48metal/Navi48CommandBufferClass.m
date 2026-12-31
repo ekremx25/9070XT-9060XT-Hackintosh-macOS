@@ -17,7 +17,7 @@ static BOOL n48pd_late(void) {
     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-earlypresent", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 152: drawables are presented when their command buffer has completed (/private/tmp/n48m-earlypresent turns it off)"); }
     return v == 1;
 }
-- (void)n48PdAdd:(id)d kind:(int)k time:(CFTimeInterval)t { [self n48Ser243]; @synchronized (self) { if (!_pdr) _pdr = [NSMutableArray array]; [_pdr addObject:@[ d, @(k), @(t) ]]; } }
+- (void)n48PdAdd:(id)d kind:(int)k time:(CFTimeInterval)t { [self n48Ser243]; { N48_CBL; if (!_pdr) _pdr = [NSMutableArray array]; [_pdr addObject:@[ d, @(k), @(t) ]]; } }
 - (void)presentDrawable:(id)d { if (!d || !n48pd_late()) { [super presentDrawable:d]; return; } [self n48PdAdd:d kind:0 time:0]; }
 - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d atTime:t]; return; } [self n48PdAdd:d kind:1 time:t]; }
 - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d afterMinimumDuration:t]; return; } [self n48PdAdd:d kind:2 time:t]; }
@@ -25,15 +25,15 @@ static BOOL n48pd_late(void) {
 // that is never presented would never come back to its layer.
 - (uint32_t)n48RwLeft { return _rwUsedUs >= 10000u ? 0u : 10000u - _rwUsedUs; }
 - (void)n48RwCharge:(uint32_t)us { _rwUsedUs += us; }
-- (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
+- (void)n48PwClear { int n; IOSurfaceRef l[6]; { N48_CBL; n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
-- (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+- (void)n48BkIn { BOOL add = NO; { N48_CBL; if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
 - (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
 - (void)n48PdFire {
-    { BOOL was; uint64_t fr; @synchronized (self) { was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
-    { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
+    { BOOL was; uint64_t fr; { N48_CBL; was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
+    { dispatch_semaphore_t sw; { N48_CBL; sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
     [self n48PwClear];   // The GPU is finished with (or never got) this buffer's writes
-    NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+    NSArray *a; { N48_CBL; a = _pdr; _pdr = nil; }
     for (NSArray *e in a) {
         id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
         @try {
@@ -191,7 +191,7 @@ BOOL n48_is_gl_client(void) {
     return s == 1;
 }
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
-- (void)n48Ser243 { if (!_pser && N48P.on) { @synchronized (self) { if (!_pser) _pser = n48_fence_open(); } } }   // First use
+- (void)n48Ser243 { if (!_pser && N48P.on) { { N48_CBL; if (!_pser) _pser = n48_fence_open(); } } }   // First use
 - (void)commit {
     [self n48Ser243];
     _tcommit = n48_now();
@@ -207,7 +207,7 @@ BOOL n48_is_gl_client(void) {
         for (N48Texture *t in _iow) {
             IOSurfaceRef s = [t n48UCSurface]; if (!s) continue;
             BOOL have = NO, add = NO;
-            @synchronized (self) { for (int i = 0; i < _nPw; i++) if (_pwS[i] == s) have = YES; if (!have && _nPw < 6) { _pwS[_nPw++] = (IOSurfaceRef)CFRetain(s); add = YES; } }
+            { N48_CBL; for (int i = 0; i < _nPw; i++) if (_pwS[i] == s) have = YES; if (!have && _nPw < 6) { _pwS[_nPw++] = (IOSurfaceRef)CFRetain(s); add = YES; } }
             if (add) n48pw_add(s, 1);
         }
     }
@@ -231,7 +231,7 @@ BOOL n48_is_gl_client(void) {
         if (fast) atomic_fetch_add_explicit(&N48DO.busyBuffers, fast, memory_order_relaxed);
     }
     uint64_t frame = 0;
-    if (_evEnd) { frame = n48bk_frame(_evEnd); _evEnd = 0; @synchronized (self) { _evFrame = frame; } }   // before the base implementation: the GPU may have finished it when that returns
+    if (_evEnd) { frame = n48bk_frame(_evEnd); _evEnd = 0; { N48_CBL; _evFrame = frame; } }   // before the base implementation: the GPU may have finished it when that returns
     [super commit];
     if (frame) n48bk_even(frame);
     if (n48bk_on() && (!n48_is_gl_client() || n48bk_xcap)) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
@@ -268,7 +268,7 @@ static BOOL n48_gl_present_caller(void) {
     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nosubmitwait", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 160: -commitAndWaitUntilSubmitted of a command buffer that wrote an IOSurface waits for the GPU (/private/tmp/n48m-nosubmitwait turns it off)"); }
     dispatch_semaphore_t sw = nil;
     if (v == 1 && _iow.count && ![self n48Error]) {
-        if (n48_gl_present_caller()) { @synchronized (self) { if (!_pdr.count) { sw = dispatch_semaphore_create(0); _swSem = sw; } } }
+        if (n48_gl_present_caller()) { { N48_CBL; if (!_pdr.count) { sw = dispatch_semaphore_create(0); _swSem = sw; } } }
         else { static _Atomic uint64_t skip; const uint64_t k = atomic_fetch_add(&skip, 1) + 1; if (k <= 3 || k % 20000 == 0) N48LOG("Metal 178b: no wait for flush #%llu (not the present flush)", (unsigned long long)k); }
     }
     [super commitAndWaitUntilSubmitted];
@@ -311,7 +311,7 @@ static BOOL n48_gl_present_caller(void) {
         if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : wk ? "WebKit GPU process" : "switch file present");
     }
     if (v != 1 || !_iow.count) return NO;
-    BOOL r; @synchronized (self) { r = _pdr.count == 0; }
+    BOOL r; { N48_CBL; r = _pdr.count == 0; }
     return r;
 }
 - (void)n48CBSubmit:(uint64_t)tq {
@@ -550,7 +550,7 @@ N48_DNR(N48CommandBuffer)
 // May this command buffer wait in a batch? Only when nothing outside this process's GPU order depends on WHEN it is submitted.
 - (BOOL)n48Batchable {
     if (_encErr || _schedH || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;   // _schedH (MoltenVK presents its drawable from a scheduled handler)
-    BOOL r; @synchronized (self) { r = _pdr.count == 0; }
+    BOOL r; { N48_CBL; r = _pdr.count == 0; }
     return r;
 }
 - (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Whoever waits for "scheduled" is told at once (never batched)

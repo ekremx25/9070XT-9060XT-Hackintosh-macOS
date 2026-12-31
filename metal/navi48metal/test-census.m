@@ -106,6 +106,7 @@ int main(int argc, char **argv) { @autoreleasepool {
               count(src, @"- (void)optimizeContentsForCPUAccess:(id)t {") == 1 && count(src, @"- (void)optimizeContentsForCPUAccess:(id)t slice:") == 1);
         CHECK("pin: the encoders answer the attributeStride forms and the queue barrier themselves", count(src, @"- (void)setVertexBuffer:(id)b offset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if") == 1 &&
               count(src, @"- (void)setBuffer:(id)b offset:(NSUInteger)o attributeStride:(NSUInteger)st atIndex:(NSUInteger)i { if") == 1 && count(src, @"- (void)barrierAfterQueueStages:(NSUInteger)a beforeStages:(NSUInteger)b {") == 3);
+        CHECK("pin: a command buffer never locks itself with @synchronized (the application may hold that lock while it waits)", count(src, @"{ N48_CBL;") == 12 && count(src, @"@synchronized (self) { r = _pdr.count == 0; }") == 0);
         CHECK("pin: the vetted selector is a no-op with a stated reason, logged once", [src containsString:@"N48_ONCE(\"setFragmentVisibleFunctionTable:atBufferIndex: ignored (vetted no-op: pipelines that call through a function table are refused at creation)\")"]);
         // The rule now: no Metal object answers an unknown selector. The only forwarding handlers are on the two pipeline reflection objects (plain data objects that stand in
         // for Apple's reflection classes): each returns nil for a getter it does not know and logs the selector. One definition and one call of super per class, nothing else.

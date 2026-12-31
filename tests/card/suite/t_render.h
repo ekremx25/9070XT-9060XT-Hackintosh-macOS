@@ -429,6 +429,26 @@ static void t_base_vertex_instance(const char *T) {
 }
 // Metal links a vertex output to a fragment input by its NAME ([[user(x)]]), not by its position in the struct: a fragment function may read
 // a subset of the outputs, in any order (engines that convert HLSL do this all the time: every pixel shader lists only the TEXCOORDs it uses).
+// A program that holds a command buffer's own lock (@synchronized) from -commit until it has completed, as Unity 6 does (issue #52). The work runs
+// on another thread, so a driver that takes the same lock costs this test ten seconds, not the whole run.
+static void t_commit_inside_synchronized(const char *T) {
+    id<MTLBuffer> a = [D newBufferWithLength:4096 options:MTLResourceStorageModeShared], b = [D newBufferWithLength:4096 options:MTLResourceStorageModeShared]; NEED(a && b, "no buffers");
+    memset(a.contents, 0x5a, 4096);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0); __block int rounds = 0;
+    id<MTLCommandQueue> q = Q;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        for (int i = 0; i < 8; i++) {
+            id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+            [bl copyFromBuffer:a sourceOffset:0 toBuffer:b destinationOffset:i * 512 size:512]; [bl endEncoding];
+            @synchronized (cb) { [cb commit]; [cb waitUntilCompleted]; }
+            if (cb.status == MTLCommandBufferStatusCompleted) rounds++;
+        }
+        dispatch_semaphore_signal(done);
+    });
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC))) FAIL("no answer in 10 seconds: the driver waits for the lock the program holds");
+    if (rounds != 8 || memcmp(a.contents, b.contents, 4096)) FAIL("%d of 8 command buffers completed, or the copy is wrong", rounds);
+    PASS("");
+}
 static void t_attribute_stride_static(const char *T) {
     // Buffers set through the forms with an attribute stride (macOS 14), with MTLAttributeStrideStatic: vertex and compute, all four forms, and a
     // queue barrier (macOS 26) in each kind of encoder. A quarter of the target is drawn per form.
@@ -722,4 +742,4 @@ static void t_big_command_buffers(const char *T) {
 }
 #define RENDER_TESTS X(clear) X(solid_and_uv) X(bgra_target) X(viewport_scissor) X(depth_test) X(depth_clip_clamp) X(stencil) X(blend) X(mrt_independent_blend) X(dual_source_blend) \
     X(msaa_resolve) X(msaa_fresh) X(alpha_to_coverage) X(instancing) X(indexed_and_indirect) X(points_lines_restart) X(cull_winding_fill) X(fragment_features) X(clip_distance) X(layered_rendering) X(a8_target) X(rt3d_plane) X(layered_3d) \
-    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(attribute_stride_static) X(depth_bias) X(position_invariance) X(position_fma_pair) X(big_command_buffers)
+    X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(attribute_stride_static) X(commit_inside_synchronized) X(depth_bias) X(position_invariance) X(position_fma_pair) X(big_command_buffers)

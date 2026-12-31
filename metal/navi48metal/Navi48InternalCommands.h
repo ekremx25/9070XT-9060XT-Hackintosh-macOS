@@ -34,8 +34,16 @@ N48_SHARED uint64_t n48cr_reset(pthread_mutex_t *poolLock, VkCommandBuffer c);  
 - (BOOL)n48ResetHeld:(int)what;                      // 0 a held one that needs no more room, 1 one that does, 2 room for one that is ready; NO: there is none
 @end
 
+// Metal 325 (issue #52): a command buffer's own state has its own lock, never @synchronized (self). A program may hold that public lock itself:
+// in Plants vs. Zombies Replanted (Unity 6) one thread waited for a command buffer, the driver's submission thread waited for that buffer's public
+// lock in -n48Batchable, and the buffer never left: the game hung before its first picture. N48_CBL locks until the end of the
+// enclosing block. No section calls out to other objects or takes this lock again.
+static inline os_unfair_lock *n48cbl_lock_(os_unfair_lock *l) { os_unfair_lock_lock(l); return l; }
+static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l); }
+#define N48_CBL os_unfair_lock *n48cbl_held_ __attribute__((cleanup(n48cbl_unlock_), unused)) = n48cbl_lock_(&self->_mu325)
 @interface N48CommandBuffer : _MTLCommandBuffer {
 @public   // read directly by the draw path (N48FX_DIRECT)
+    os_unfair_lock _mu325;   // N48_CBL
     id _ctrPool; struct { const void *enc; uint32_t n; BOOL slow; struct { __strong id b; NSUInteger i[2]; } e[4]; } _ctrEnd;   // N48FX_STAMP: the query pool, and the samples an encoder takes when it ends
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
