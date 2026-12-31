@@ -5,7 +5,7 @@ These tests need a Mac with the driver installed and an RX 9070 / 9070 XT or RX 
 
 ## `suite/`: the Metal test suite
 
-91 small tests of the Metal features games and applications use: render state, depth / stencil, blending, MSAA, draws, texture
+92 small tests of the Metal features games and applications use: render state, depth / stencil, blending, MSAA, draws, texture
 formats, uploads, copies, sampling, compute, Metal Performance Shaders and the Metal 3 / Metal 4 features (mesh shaders,
 argument buffers, ray tracing, sparse resources, tensors). Each test renders or computes something small (64x64) on the card,
 reads it back and compares it with the value Metal defines.

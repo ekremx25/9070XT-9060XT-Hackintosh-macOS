@@ -11,6 +11,10 @@
 - **Unity 6 games hung before their first picture (seen on one RX 9070 XT with Metal 324; changed in Metal 325).** The game's graphics
   thread waited for a command buffer while the driver's submission thread waited for that object's public lock before it could send it. The driver
   now uses a lock of its own. The game itself has not been run on Metal 325 yet.
+- **Shadow of the Tomb Raider: a level drawn far too bright, almost white (seen on one RX 9070 XT in 1.0.2; changed in Metal 328, not checked in the game
+  yet).** The game counts how bright the picture is into a buffer that it also uses as two textures. The driver copied the emptied texture back over the
+  finished count, so the game never adapted the exposure and kept the one of its menu.
+- **A texture over a private buffer is still refused** (`newTextureWithDescriptor:offset:bytesPerRow:`), except in Shadow of the Tomb Raider. Buffers the CPU can see are fine.
 - **An unsigned game opened from its disk image was refused by the driver and crashed at launch** (Plants vs. Zombies Replanted, twice on one
   RX 9070 XT; the reason is not found yet). The copy in Applications was accepted: drag the game there, wait half a minute, then open it.
 

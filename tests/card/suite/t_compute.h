@@ -35,6 +35,34 @@ static void t_compute_buffers(const char *T) {
     if (((const uint32_t *)bt.contents)[4] != 0) FAIL("indirect dispatch ran more groups than the buffer says");
     PASS("");
 }
+// One buffer with two linear textures over it, all used in one encoder: cleared through the first texture, counted into as a buffer, read through the
+// second one. Shadow of the Tomb Raider measures the brightness of a level this way. A row of 512 bytes is wider than the picture needs: the driver then
+// keeps each texture's pixels in an image of its own and copies them, as it does for the game's private buffers.
+static void t_linear_textures_and_buffer(const char *T) {
+    id<MTLLibrary> l = LIB(@"kernel void kclr(uint2 g [[thread_position_in_grid]], texture2d<uint, access::write> t [[texture(0)]]) { t.write(uint4(0), g); }\n"
+        "kernel void kcnt(uint2 g [[thread_position_in_grid]], device atomic_uint *b [[buffer(0)]], constant uint &w [[buffer(1)]]) { atomic_fetch_add_explicit(&b[g.y * w + g.x], g.x + g.y * 3u + 1u, memory_order_relaxed); }\n"
+        "kernel void krd(uint2 g [[thread_position_in_grid]], texture2d<uint> t [[texture(0)]], device uint *o [[buffer(0)]]) { o[g.y * 64 + g.x] = t.read(g).r; }\n", T);
+    id<MTLComputePipelineState> pc = CP(l, @"kclr", T), pn = CP(l, @"kcnt", T), pr = CP(l, @"krd", T); NEED(pc && pn && pr, "no compute pipeline");
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Uint width:64 height:64 mipmapped:NO];
+    td.storageMode = MTLStorageModeShared;
+    for (uint32_t row = 256; row <= 512; row += 256) {
+        const uint32_t w = row / 4;
+        id<MTLBuffer> b = [D newBufferWithLength:row * 64 options:MTLResourceStorageModeShared], o = [D newBufferWithLength:16384 options:MTLResourceStorageModeShared]; NEED(b && o, "no buffers");
+        td.usage = MTLTextureUsageShaderWrite; id<MTLTexture> tw = [b newTextureWithDescriptor:td offset:0 bytesPerRow:row];
+        td.usage = MTLTextureUsageShaderRead; id<MTLTexture> tr = [b newTextureWithDescriptor:td offset:0 bytesPerRow:row]; NEED(tw && tr, "no linear textures, row of %u bytes", row);
+        for (int round = 0; round < 2; round++) {
+            memset(o.contents, 0xcd, 16384);
+            CHECK(COMPUTE(^(id<MTLComputeCommandEncoder> e) {
+                const MTLSize g = MTLSizeMake(8, 8, 1);
+                [e setComputePipelineState:pc]; [e setTexture:tw atIndex:0]; [e dispatchThreadgroups:g threadsPerThreadgroup:g];
+                [e setComputePipelineState:pn]; [e setBuffer:b offset:0 atIndex:0]; [e setBytes:&w length:4 atIndex:1]; [e dispatchThreadgroups:g threadsPerThreadgroup:g];
+                [e setComputePipelineState:pr]; [e setTexture:tr atIndex:0]; [e setBuffer:o offset:0 atIndex:0]; [e dispatchThreadgroups:g threadsPerThreadgroup:g]; }, T));
+            const uint32_t *v = (const uint32_t *)o.contents;
+            for (uint32_t y = 0; y < 64; y++) for (uint32_t x = 0; x < 64; x++) if (v[y * 64 + x] != x + y * 3u + 1u) FAIL("row of %u bytes, round %d: element %u,%u is %u, expected %u", row, round, x, y, v[y * 64 + x], x + y * 3u + 1u);
+        }
+    }
+    PASS("");
+}
 static void t_compute_textures(const char *T) {
     id<MTLLibrary> l = LIB(@"kernel void kw(uint2 g [[thread_position_in_grid]], texture2d<float, access::write> o [[texture(0)]], texture2d<float, access::write> f [[texture(1)]], texture2d<float, access::write> h [[texture(2)]]) {\n"
         "    if (g.x >= o.get_width() || g.y >= o.get_height()) return; o.write(float4(g.x / 255.0, g.y / 255.0, 0.5, 1.0), g); f.write(float4(g.x + g.y * 100.0), g); h.write(float4(0.5, -2.0, float(g.x), 1.0), g); }\n"
@@ -335,4 +363,4 @@ static void t_fresh_buffer_zero(const char *T) {
     if (bad) FAIL("a new buffer is not empty (%s)", first);
     PASS("");
 }
-#define COMPUTE_TESTS X(compute_buffers) X(compute_textures) X(compute_control_flow) X(kernel_stage_in) X(kernel_stage_in_gpu) X(kernel_stage_in_slots) X(fresh_texture_zero) X(fresh_3d_attachment) X(float_bit_masks) X(fresh_buffer_zero)
+#define COMPUTE_TESTS X(compute_buffers) X(linear_textures_and_buffer) X(compute_textures) X(compute_control_flow) X(kernel_stage_in) X(kernel_stage_in_gpu) X(kernel_stage_in_slots) X(fresh_texture_zero) X(fresh_3d_attachment) X(float_bit_masks) X(fresh_buffer_zero)

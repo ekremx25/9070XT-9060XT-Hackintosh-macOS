@@ -63,6 +63,9 @@ static inline n48ia_act n48ia_touch(n48ia *a, uint32_t sid, uint64_t off, uintpt
     }
     return d;
 }
+// `obj` was copied back outside n48ia_touch (a buffer under a linear texture is about to be used) or left the write-back list for another reason: it is no
+// longer dirty. Without this the next toucher had the same image copied back a SECOND time, over whatever a kernel had written into the buffer meanwhile.
+static inline void n48ia_clean(n48ia *a, uintptr_t obj) { for (size_t i = 0; i < a->n; i++) if (a->r[i].writer == obj) a->r[i].dirty = 0; }
 // Writers still dirty at the end of the command buffer (what the end-of-command-buffer write-back must copy). Test helper.
 static inline size_t n48ia_dirty(const n48ia *a, uintptr_t *out, size_t cap) {
     size_t k = 0;

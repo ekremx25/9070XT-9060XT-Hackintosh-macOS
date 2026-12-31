@@ -44,6 +44,19 @@ static void finish(world *w) { for (int i = 0; i < w->niow; i++) { int o = w->io
 static unsigned rng = 12345;
 static unsigned rnd(void) { rng = rng * 1103515245u + 12345u; return (rng >> 16) & 0x7fff; }
 
+// The buffer under linear textures (all path (b), one range): a kernel writes the buffer itself. -n48LinBufUse: copies the writers back first and marks every
+// texture already used in the command buffer; a marked texture uploads again at its next touch (stale213).
+static int bstale[NO_];
+static void buf_write(world *w, n48ia *a, int fixed) {
+    for (int o = 0; o < NO_; o += 2) for (int i = 0; i < w->niow; i++) if (w->iow[i] == o * NR) { w->H[0] = w->img[o][0]; iow_remove(w, o * NR); w->flushes++; if (fixed) n48ia_clean(a, (uintptr_t)(o + 1)); break; }
+    if (w->H[0] != w->ideal[0]) w->readBad++;   // the kernel counts into the buffer: it needs the newest contents
+    w->H[0] = w->ideal[0] = ++w->seq; for (int o = 0; o < NO_; o++) bstale[o] = 1;
+}
+static void tex_step(world *w, n48ia *a, int obj, int need, int write) {
+    if (bstale[obj]) { bstale[obj] = 0; for (size_t i = 0; i < a->n; i++) for (size_t k = 0; k < a->r[i].n; k++) if (a->r[i].o[k].obj == (uintptr_t)(obj + 1)) a->r[i].o[k].valid = 0; }
+    step(w, a, obj, 0, need, write, 1);
+}
+
 static int count(const char *h, const char *needle) { int k = 0; for (const char *p = h; (p = strstr(p, needle)); p += strlen(needle)) k++; return k; }
 
 int main(int argc, char **argv) {
@@ -97,6 +110,23 @@ int main(int argc, char **argv) {
     step(&w, &a, 1, 0, 1, 1, 1); step(&w, &a, 0, 0, 1, 0, 1);    // linear read-modify-write, then a b reader
     CHECK("linear writer then b reader: no flush needed, the reader uploads the new bytes", w.readBad == 0 && w.flushes == 0 && w.uploads >= 1, "bad %d flush %d up %d", w.readBad, w.flushes, w.uploads);
     n48ia_destroy(&a);
+    for (int fixed = 0; fixed < 2; fixed++) {   // Shadow of the Tomb Raider's histogram: cleared through texture 0, counted in the buffer, read through texture 2
+        n48ia_init(&a); memset(&w, 0, sizeof w); memset(bstale, 0, sizeof bstale);
+        tex_step(&w, &a, 0, 1, 1); buf_write(&w, &a, fixed); tex_step(&w, &a, 2, 1, 0); finish(&w);
+        if (fixed) CHECK("buffer written between two linear textures over it: the second texture and the buffer hold what the kernel wrote", w.readBad == 0 && w.H[0] == w.ideal[0] && w.flushes == 1, "bad %d H %d ideal %d flushes %d", w.readBad, w.H[0], w.ideal[0], w.flushes);
+        else CHECK("... and without n48ia_clean the harness sees the old image copied back over it", w.readBad == 1 && w.H[0] != w.ideal[0] && w.flushes == 2, "bad %d H %d ideal %d flushes %d", w.readBad, w.H[0], w.ideal[0], w.flushes);
+        n48ia_destroy(&a);
+    }
+    {
+        int bad = 0;
+        for (int run = 0; run < 20000; run++) {
+            n48ia_init(&a); memset(&w, 0, sizeof w); memset(bstale, 0, sizeof bstale);
+            for (int k = 0, len = 2 + (int)(rnd() % 12); k < len; k++) { const unsigned q = rnd() % 5; if (q == 0) buf_write(&w, &a, 1); else tex_step(&w, &a, (int)(rnd() % 3) * 2 % NO_, 1, q > 2); }
+            finish(&w); if (w.readBad || w.H[0] != w.ideal[0]) bad++;
+            n48ia_destroy(&a);
+        }
+        CHECK("20000 random mixes of buffer writes and linear texture reads / writes: every reader sees the newest contents", bad == 0, "%d wrong", bad);
+    }
     {   // the old behaviour (what WindowServer keeps) really fails the Preview scenario: the harness can see the bug
         n48ia_init(&a); memset(&w, 0, sizeof w);
         step(&w, &a, 0, 0, 0, 1, 0); step(&w, &a, 2, 0, 1, 0, 0);
@@ -168,6 +198,7 @@ int main(int argc, char **argv) {
             free(body);
         }
         CHECK("source: -n48IOUnwrite: exists", strstr(m, "- (void)n48IOUnwrite:(N48Texture *)t") != NULL, "defined");
+        CHECK("source: a texture taken out of the write-back list is not dirty for the aliasing rules", strstr(m, "[_iow removeObjectIdenticalTo:t]; n48ia_clean(&_ia, (uintptr_t)(__bridge void *)t); }") != NULL, "n48ia_clean in n48IOUnwrite:");
         CHECK("source: n48_ios_touch checks !d.written and n48HeadBarrierDone before skipping linear barrier", strstr(m, "!d.written && !stale213 && [cb n48HeadBarrierDone]") != NULL, "linopt safety guard");
         CHECK("source: n48LateSchedule covers com.apple.WebKit.GPU", strstr(m, "com.apple.WebKit.GPU") != NULL, "WebKit GPU process late schedule");
         CHECK("source: getBytes on IOSurface drains GPU work before memcpy", strstr(m, "getBytes: IOSurface GPU sync failed") != NULL, "getBytes IOSurface sync");

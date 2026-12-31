@@ -129,7 +129,10 @@ static BOOL n48pd_late(void) {
     if (i < 0) { *y0 = 0; *y1 = (int32_t)e->h; return YES; }
     *y0 = _shR[i].y0; *y1 = _shR[i].y1; return *y1 > *y0;
 }
-- (void)n48IOUnwrite:(N48Texture *)t { [_iow removeObjectIdenticalTo:t]; }
+// Out of the write-back list = not dirty for the aliasing rules either (n48ia_clean). Shadow of the Tomb Raider clears its brightness histogram through a
+// linear texture, counts into the buffer under it and reads it through a second linear texture: the first texture was copied back before the count, as it
+// must be, and once more before the read. The game read an empty histogram, kept the exposure of its menu and drew bright levels white.
+- (void)n48IOUnwrite:(N48Texture *)t { [_iow removeObjectIdenticalTo:t]; n48ia_clean(&_ia, (uintptr_t)(__bridge void *)t); }
 // Before a twin buffer is synchronized to the CPU, the linear textures over it that this command buffer wrote are copied back to
 // the buffer's video-memory copy NOW (their end-of-command-buffer write-back would come after the synchronize).
 - (void)n48TwinFlush:(N48Buffer *)b {
