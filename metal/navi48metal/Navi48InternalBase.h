@@ -100,6 +100,7 @@
 #include "n48_samedraw.h"  // Which steps of a draw can be left out because nothing they read has changed (host test: test-samedraw.c)
 #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)
 #include "n48_fbcache.h"   // Lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache (host test: test-fbcache.c)
+#include "n48_sidebyside.h" // Which of those waits a concurrent encoder needs (host test: test-sidebyside.c)
 #include "n48_computehazard.h" // Write-hazard tracking between the dispatches of a compute encoder (host test: test-computehazard.c)
 #include "n48_limits.h"   // (C4b) the working set and buffer limit an application is told (host test: test-limits.c)
 #include "n48_lol.h"      // What the driver does for League of Legends only (host test: test-lol.c)

@@ -246,7 +246,8 @@ N48_SHARED void n48ks_latch(void);
 enum { N48FX_SAME = 1u,     // steps whose slots are unchanged are left out (n48_samedraw.h). Off: /private/tmp/n48m-nosamedraw
        N48FX_DIRECT = 2u,   // buffers, textures and samplers are read without a message and a reference for each. Off: /private/tmp/n48m-nodirect
        N48FX_STAMP = 4u,    // a time stamp makes no objects (n48_counter_impl.inc). Off: /private/tmp/n48m-nostampfast
-       N48FX_LEAN = 8u };   // an object is asked what it is once in a command buffer (n48_heldset.h). Off: /private/tmp/n48m-nolean
+       N48FX_LEAN = 8u,     // an object is asked what it is once in a command buffer (n48_heldset.h). Off: /private/tmp/n48m-nolean
+       N48FX_SIDE = 16u };  // dispatches of a concurrent encoder run side by side (n48_sidebyside.h). Off: /private/tmp/n48m-noconcurrent
 N48_SHARED extern unsigned n48fx_on;
 N48_SHARED VkDescriptorPool n48_set_pool(VkResult *r);   // A pool of the one shape every command buffer and the cache use (they share the free list)
 enum { N48KS_DRAWS, N48KS_KERNELS };

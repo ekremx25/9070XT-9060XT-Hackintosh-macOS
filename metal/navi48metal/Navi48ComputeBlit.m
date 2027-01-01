@@ -298,6 +298,7 @@ static BOOL n48cs_contents(const N48KernInfo *ki, const N48StageState *st, __uns
     return self;
 }
 N48_DNR(N48ComputeEncoder)
+- (void)n48Kind:(NSUInteger)type { n48sb_begin(&_sb, type == MTLDispatchTypeConcurrent, (_fx & N48FX_SIDE) != 0); }
 // ---- Metal 293: write-hazard-tracked compute barriers (n48_computehazard.h) ----
 - (NSDictionary *)n48ComputeHazardStats {
     return @{
@@ -311,7 +312,7 @@ N48_DNR(N48ComputeEncoder)
 - (void)n48CHFlush {
     if (_batchN) [self n48FlushIndices];
     if (!n48ch_flush_needed(&_ch)) return;
-    n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++;
+    n48_full_barrier([_cb vk]); n48ch_reset(&_ch); n48sb_flushed(&_sb); _ch.fullBarriers++;
 }
 // Non-zero = this dispatch takes the old path (n48_full_barrier before and after it).
 - (unsigned)n48CHFallback {
@@ -352,7 +353,8 @@ N48_DNR(N48ComputeEncoder)
 }
 // A tracked dispatch, right before its vkCmdDispatch*: the compute barrier when it has a hazard with the work since the last barrier.
 - (void)n48CHPre:(const n48ch_scan *)sc cmd:(VkCommandBuffer)cmd {
-    if (!n48ch_pre_dispatch(&_ch, &sc->acc)) return;
+    const BOOL hazard = n48ch_pre_dispatch(&_ch, &sc->acc) != 0;
+    if (n48sb_dispatch(&_sb, hazard) != N48SB_COMPUTE) { if (hazard) _ch.computeBarriers--; return; }   // none, or a concurrent encoder: the application says where
     if (_batchN) [self n48FlushIndices]; // finish preceding writes BEFORE the dependency
     const n48ch_masks m = n48ch_barrier_masks(sc->acc.indirect);
     const VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = m.srcAccess, .dstAccessMask = m.dstAccess };
@@ -362,12 +364,12 @@ N48_DNR(N48ComputeEncoder)
 // queued write-backs (never for a tracked dispatch today: misaligned bindings take the old path), which then get the old barrier first.
 - (void)n48CHPost:(BOOL)tracked cmd:(VkCommandBuffer)cmd {
     if (tracked && ![_cb n48WB210Count]) return;
-    n48_full_barrier(cmd); [_cb n48WB210Flush]; n48ch_reset(&_ch); _ch.fullBarriers++;
+    n48_full_barrier(cmd); [_cb n48WB210Flush]; n48ch_reset(&_ch); n48sb_flushed(&_sb); _ch.fullBarriers++;
 }
 - (NSString *)label { return _lbl; }
 - (void)setLabel:(NSString *)l { _lbl = [l copy]; }
 - (NSUInteger)getType { return 2; }
-- (NSUInteger)dispatchType { return 0; }
+- (NSUInteger)dispatchType { return _sb.on ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial; }   // as before when it is off
 - (void)setComputePipelineState:(id)p {
     if (_batchN && _pso != p) [self n48FlushIndices];
     if (_indexBound && _pso == p && _tg195User == p && !_tg195Any && !_cl219 && !_sin) return;
@@ -460,8 +462,16 @@ BOOL n48tg195_off(void) {
         _pso = p; [_cb n48Retain:p];
     }
 }
-- (void)memoryBarrierWithScope:(NSUInteger)s { (void)s; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
-- (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; (void)n; if (_batchN) [self n48FlushIndices]; n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
+- (void)n48Asked:(uint32_t)what {   // the application's barrier (n48_sidebyside.h)
+    if (_batchN) [self n48FlushIndices];
+    const n48sb_wait w = n48sb_ask(&_sb); if (w == N48SB_NOTHING) return;
+    if (w == N48SB_FULL) { n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; return; }
+    const n48ch_masks m = n48ch_barrier_masks(true);   // also for a dispatch that reads its size from a buffer
+    const VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = m.srcAccess, .dstAccessMask = m.dstAccess | VK_ACCESS_UNIFORM_READ_BIT };
+    vkCmdPipelineBarrier([_cb vk], m.srcStage, m.dstStage, 0, 1, &mb, 0, NULL, 0, NULL); n48ch_after_compute_barrier(&_ch, true);
+}
+- (void)memoryBarrierWithScope:(NSUInteger)s { [self n48Asked:(uint32_t)s]; }
+- (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; [self n48Asked:(uint32_t)n << 8]; }
 // Metal 324: the forms with an attribute stride (macOS 14). Apple's _MTLCommandEncoder answers them with "unrecognized selector", like issue #52's
 // call. The stride only counts for a pipeline whose layout asks for a dynamic stride, and such a pipeline is refused when it is made; for every
 // other pipeline the call is the ordinary one with MTLAttributeStrideStatic.
@@ -1013,7 +1023,7 @@ static void n48r303_log_locked(uint64_t now) {
     const N48KernInfo *ki = n48cs_pick(_pso, &_st, (N48Buffer *)buffer, fallback, &sc_);
     if (!ki) { n48ch_scan_dispatch(_pso, &_st, (N48Buffer *)buffer, &sc_); sc_.fallback |= fallback; }
     const BOOL tracked = sc_.fallback == 0;
-    if (!tracked) { n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++; }
+    if (!tracked) { n48_full_barrier([_cb vk]); n48ch_reset(&_ch); n48sb_flushed(&_sb); _ch.fullBarriers++; }
     if (n48_m3_status() == N48M3_ENABLED && ([_pso n48Heap] || _m3Uses.count)) {
         n48_full_barrier([_cb vk]);
         const BOOL prep = _m3Dirty; _m3Dirty = NO;   // reviewer: once per change of the declarations, not once per dispatch
@@ -1499,6 +1509,6 @@ void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_regi
 }
 - (id)blitCommandEncoderWithDescriptor:(id)d { id e=[self blitCommandEncoder]; n48ctr_begin(e,self,d,2); return e; }
 - (id)computeCommandEncoder { N48LOGR("cb computeCommandEncoder"); [self n48Ser243]; return [[N48ComputeEncoder alloc] initWithCommandBuffer:self compute:0]; }
-- (id)computeCommandEncoderWithDescriptor:(id)d { id e=[self computeCommandEncoder]; n48ctr_begin(e,self,d,1); return e; }
-- (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { (void)t; return [self computeCommandEncoder]; }
+- (id)computeCommandEncoderWithDescriptor:(id)d { N48ComputeEncoder *e=[self computeCommandEncoder]; if ([d respondsToSelector:@selector(dispatchType)]) [e n48Kind:[(MTLComputePassDescriptor *)d dispatchType]]; n48ctr_begin(e,self,d,1); return e; }
+- (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { N48ComputeEncoder *e = [self computeCommandEncoder]; [e n48Kind:t]; return e; }
 @end

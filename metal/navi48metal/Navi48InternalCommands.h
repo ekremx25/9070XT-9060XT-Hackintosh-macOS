@@ -376,8 +376,10 @@ N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, voi
     uint64_t _indexBatched, _indexSaved, _prepScans;
     BOOL _glBindings;
     unsigned _fx;   // N48FX_*, for this encoder
+    n48sb_state _sb;   // n48_sidebyside.h
     n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+- (void)n48Kind:(NSUInteger)type;   // MTLDispatchType, right after the encoder was made
 - (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
 - (void)n48FlushIndices;
 @end
