@@ -24,20 +24,21 @@
 
 ## 📦 下载
 
-**v1.0.2** · 高负载游戏更快、每台显示器都可输出声音、录制更稳定、X-Plane 12、《英雄联盟》以及 75 Hz 下的 RX 9060 XT。
+**v1.0.3** · Unity 6 游戏可以启动，X-Plane 12 更快，《古墓丽影：暗影》亮度正常，并修复 RX 9060 XT 通过 HDMI 连接第二台显示器的问题。
 
 | 文件 | 用途 |
 |---|---|
-| 📥 [RDNA4-macOS-1.0.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.2/RDNA4-macOS-1.0.2.dmg) | **驱动程序**首次安装或更新 |
-| 🔐 [SHA256SUMS-1.0.2.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.2/SHA256SUMS-1.0.2.txt) | 打开前校验驱动 DMG |
-| 🎛️ [RDNA4-Control-1.18.8.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.2/RDNA4-Control-1.18.8.dmg) | 可选 · GPU 监控与调节 |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.2/Adobe-AMD-Fix-1.2.dmg) | 可选 · Ryzen 系统上的 Adobe 应用 |
+| 📥 [RDNA4-macOS-1.0.3.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.3/RDNA4-macOS-1.0.3.dmg) | **驱动程序**首次安装或更新 |
+| 🔐 [SHA256SUMS-1.0.3.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.3/SHA256SUMS-1.0.3.txt) | 打开前校验驱动 DMG |
+| 🎛️ [RDNA4-Control-1.18.8.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.3/RDNA4-Control-1.18.8.dmg) | 可选 · GPU 监控与调节 |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.3/Adobe-AMD-Fix-1.2.dmg) | 可选 · Ryzen 系统上的 Adobe 应用 |
 
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0.2)
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0.3)
 
 <details>
 <summary>版本亮点与各型号显卡的更新</summary>
 
+- **1.0.3 新增内容** — 《植物大战僵尸：重植版》等 Unity 6 游戏可以启动（#52）。《古墓丽影：暗影》不再把某个关卡画得几乎全白。X-Plane 12 更快：poorlymac 使用包含相同改动的测试版本，在 YSSY 停机位测得从 49.7 fps 提升到 64.3 fps。通过 HDMI 连接第二台显示器的 RX 9060 XT 启动时应该不会再停止。已在一张 RX 9070 XT 上运行，此构建尚未在 RX 9060 XT 上运行。[完整列表](CHANGELOG.md#103)
 - **1.0.2 新增内容** — 《古墓丽影：暗影》会绘制此前缺失的地面，我们测到的最慢位置从 18 fps 提升到 106 fps。X-Plane 12 和《英雄联盟》卡顿更少，RX 9060 XT 在 75 Hz 下传感器和视频引擎保持工作，每台显示器都可作为独立的声音输出，OBS 在游戏运行时落后更少。已在一张 RX 9070 XT 上运行，尚未在 RX 9060 XT 上运行。[完整列表](CHANGELOG.md#102)
 - **1.0.1 新增内容** — 桌面空闲时图形核心能够休息：一张 RX 9070 XT 的功耗从 108–122 W 降至 47–50 W（#37）。唤醒时先设置显示时钟，再点亮显示器；此前主 4K 显示器曾有一次保持黑屏。《古墓丽影：暗影》不再出现黑色斑块，X-Plane 12 可被识别且光照正确，Apple 照片使用显卡绘制，Mac 繁忙时启动检查更不容易失败。前两项目前仅在 RX 9070 XT 上运行过。[完整列表](CHANGELOG.md#101)
 - **RDNA4 Control 的 Overclocking 页面** — 可设置显卡的功耗上限（百分比或瓦特）、最高 GPU 频率、最高显存频率（RX 9070 系列）以及更低的电压，并在同一页面查看频率、电压、功耗和温度。驱动不接受超出显卡自身限制的数值。功耗上限立即生效；电压、频率和显存在重启后生效。如果 Mac 死机或被强制关机，显卡下次启动时会使用出厂值。
@@ -47,7 +48,7 @@
 - **浏览器中的 3D 页面（12 月 26 日修复，Metal 312）** — 带光照场景并使用一张阴影贴图的 WebGL 游戏此前显示为黑色，并拖慢整个桌面。已在同一版本号下修复：如果下载文件包含此修复，RDNA4 Install 会显示 Metal 312。
 - **RDNA4 Control 1.18.5** — 全新窗口、可自选读数的菜单栏面板、Zero RPM 开关，除英语外还有土耳其语、日语和中文。风扇设置在重启后生效。
 - **已知问题** — 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。电压过低或频率过高会使 Mac 死机；我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。开启 HDR 时屏幕可能短暂变黑。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-1.0.2.txt` 校验下载文件，打开 `RDNA4-macOS-1.0.2.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.8.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-1.0.3.txt` 校验下载文件，打开 `RDNA4-macOS-1.0.3.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.8.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
 
 **0.10.10 全部新内容见[更新日志](CHANGELOG.md#01010)。** 0.10.9（每次绘制工作量大幅减少的 OpenGL、XFX 显卡的 HDMI）和 0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）带来的改进见[更新日志](CHANGELOG.md)。
 

@@ -3,6 +3,17 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 1.0.3
+
+Install it over 1.0.2 with RDNA4 Install > Update and restart. Your settings stay. RDNA4 Control 1.18.8, Navi48Audio 0.3.0 and Adobe AMD Fix 1.2 are unchanged.
+
+- **Unity 6 games (#52, reported by ZaydelJmz)** — Plants vs. Zombies Replanted and Taiko no Tatsujin Pop Tap Beat ended at launch or stood still before their first picture. They start now.
+- **Shadow of the Tomb Raider** — A level is no longer drawn far too bright, almost white.
+- **X-Plane 12 (by poorlymac, #54, #56, #57)** — More frames a second: part of the driver's work runs on a second processor core, and instrument screens are drawn in video memory. On his RX 9060 XT he measured 49.7 to 64.3 fps parked at YSSY and 42.8 to 62.6 over Sydney, with test versions of the same changes. The runway edges in the head-up display should no longer flicker. If X-Plane runs faster than your monitor, turn on Use Vsync in its graphics settings.
+- **Indexed draws (by poorlymac, #55)** — A draw that takes its size from a buffer no longer leaves the next draw with the wrong index buffer.
+- **RX 9060 XT with a second monitor on HDMI** — On one of the card's two HDMI ports the driver stopped at start (`failed:foreign-disp2b-plane`), without Metal and hardware video. A check took the main picture for larger than it is. It should start now; please send an RDNA4 Report if it does not.
+- **Tested** — One RX 9070 XT: 92 of 92 card tests, also under the name X-Plane with its speed-ups on, and normal gaming. X-Plane itself and an RX 9060 XT have not run this exact build. Every game can start slower once, because its shaders are prepared again.
+
 ## 1.0.2
 
 Install it over 1.0.1 with RDNA4 Install > Update and restart. Your settings stay. RDNA4 Control is 1.18.8, Adobe AMD Fix 1.2 is unchanged.

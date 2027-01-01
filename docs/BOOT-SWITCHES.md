@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-244 names: 22 settings, 30 named in the notes, 192 for development.
+244 names: 22 settings, 31 named in the notes, 191 for development.
 
 ## Settings (22): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -42,7 +42,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` | tools/depth10 |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Named in the notes (30): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
+## Named in the notes (31): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -74,10 +74,11 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-vrrhdr` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_vrr.inc` |  |
 | `navi48-wsprio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer |
 | `navi48-wsreserve` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
+| `navi48bringup` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer, installer/defaults |
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (192): no user document
+## Development (191): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -244,7 +245,6 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-zero-rpm` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` |  |
 | `navi48-zero-rpm-off` | boot-arg |  | `kernel/navi48-bringup/src/amd/kernel_smu_tune_live.inc`, `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` | installer/defaults |
 | `navi48-zero-rpm-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` |  |
-| `navi48bringup` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer, installer/defaults |
 | `rdna4-8bpc` | boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-card-facts` | boot-arg |  | `framebuffer/rdna4fb/src/cardfacts_publish.inc` | installer/defaults |
 | `rdna4-cmap` | boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |

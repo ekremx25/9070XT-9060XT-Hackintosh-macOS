@@ -2,7 +2,18 @@
 
 [← Back to the README](../README.md)
 
-## 1.0.2
+## 1.0.3
+
+- **Not run yet:** this exact build with X-Plane 12 (#54 to #57 by poorlymac, who flew test versions of the same changes) and on an RX 9060 XT. If X-Plane
+  misbehaves, `touch /private/tmp/n48m-nosecondcore` and a new start of X-Plane turn its second thread off until the Mac restarts.
+- **Browsers and other signed applications draw in software when OpenCore's boot-args hold `amfi_get_out_of_my_way=1`** (seen with Microsoft Edge, Vesktop and
+  LinearMouse on one RX 9060 XT, 1 January 2027; "REFUSED: the name is on the allow-list" in the report). With that argument the driver most likely can not tell who signed an
+  application. This driver does not need it: remove only that argument, keep `navi48bringup=1`, and restart.
+- **A texture over a private buffer is still refused** (`newTextureWithDescriptor:offset:bytesPerRow:`), except in Shadow of the Tomb Raider. Buffers the CPU can see are fine.
+- **An unsigned game opened from its disk image was refused by the driver and crashed at launch** (Plants vs. Zombies Replanted, twice on one
+  RX 9070 XT; the reason is not found yet). The copy in Applications was accepted: drag the game there, wait half a minute, then open it.
+
+## 1.0.2 (all changed in 1.0.3)
 
 - **Unity 6 games ended at launch (#52, reported by ZaydelJmz; changed in Metal 323).** The driver did not answer
   `optimizeContentsForGPUAccess:`, a call that only asks for another memory layout. Seen with Plants vs. Zombies Replanted and Taiko no Tatsujin Pop Tap Beat.
@@ -16,9 +27,6 @@
   finished count, so the game never adapted the exposure and kept the one of its menu. The card test `linear_textures_and_buffer` passes with the old driver too: it does not reproduce this fault.
 - **X-Plane 12: the runway edges in the head-up display flicker (seen on one RX 9060 XT in 1.0.2; changed in Metal 329, by poorlymac, #54).** Two equal
   sums were added in different orders. He saw it steady with an earlier form of this change; the released form has not been run with X-Plane yet. The order changes for most other applications too.
-- **A texture over a private buffer is still refused** (`newTextureWithDescriptor:offset:bytesPerRow:`), except in Shadow of the Tomb Raider. Buffers the CPU can see are fine.
-- **An unsigned game opened from its disk image was refused by the driver and crashed at launch** (Plants vs. Zombies Replanted, twice on one
-  RX 9070 XT; the reason is not found yet). The copy in Applications was accepted: drag the game there, wait half a minute, then open it.
 
 ## 1.0.1
 
