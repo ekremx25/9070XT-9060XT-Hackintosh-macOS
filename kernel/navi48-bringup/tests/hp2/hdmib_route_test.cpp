@@ -190,6 +190,19 @@ int main(int argc, char **argv) {
         n48dr_plan a, b; n48dr_plan_ddc_ex(1u, 1u, &a, 1); n48dr_plan_ddc(2u, 1u, &b);
         CHECK(std::memcmp(&a, &b, sizeof a) == 0);      // the same bus transactions as line 2: only the line differs
     }
+    {   // the overlap rule with the HDMI rows' large buffers; the numbers are an RX 9060 XT report's (1 Jan 2027: the native boot stopped at disp2b-plane)
+        const uint64_t dp0 = 0x8000000000ull, a = 0x8002040000ull, b2 = 0x8004370000ull, big = 0x2330000ull, small = N48D2_BUF_BYTES;
+        const uint64_t dp = n48d2_dp_surface_bytes(1919u, 1080u << 16 | 1920u);
+        CHECK(dp == 8323072ull);
+        CHECK(!n48d2_surface_overlaps_n(dp0, a, dp, big) && !n48d2_surface_overlaps_n(dp0, b2, dp, big));      // 0.1.227 said "overlaps" for the first
+        CHECK(n48d2_surface_overlaps_n(dp0, a, 0u, big));                                                       // not judged yet: as large as ours
+        CHECK(n48d2_surface_overlaps_n(dp0, a, N48D2_DP_FALLBACK_BYTES, big));                                 // implausible reads: 64 MiB
+        CHECK(n48d2_surface_overlaps_n(dp0, a, n48d2_dp_surface_bytes(3839u, 2400u << 16 | 3840u), big));      // a DP surface that really reaches the buffer
+        CHECK(n48d2_surface_overlaps_n(a + big - 0x10000ull, a, dp, big) && !n48d2_surface_overlaps_n(a + big, a, dp, big));      // above the buffer: inside it or not
+        CHECK(n48d2_surface_overlaps_n(a - dp + 0x10000ull, a, dp, big) && !n48d2_surface_overlaps_n(a - dp, a, dp, big));        // below: exactly the DP's own size
+        CHECK(!n48d2_surface_overlaps_n(dp0, a, dp, small) && !n48d2_surface_overlaps_n(dp0, 0u, dp, big));
+        CHECK(n48d2_surface_overlaps_n(a - small + 0x10000ull, a, 1u, big));                                    // never less than a 1080p frame
+    }
     std::printf("%s: %d checks, %d failed\n", bad ? "FAILED" : "hdmib_route_test: all passed", checks, bad);
     return bad ? 1 : 0;
 }

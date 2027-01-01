@@ -192,6 +192,9 @@ older workaround.
   at every refresh rate; drawn smaller and scaled up by the card, the monitor's signal does not change). Tested on a 1080p
   DisplayPort monitor. On the RX 9070 XT's HDMI second output the monitor's own smaller EDID resolutions (1600 x 900, 1440 x 900,
   1280 x 1024, 1024 x 768, 800 x 600) are listed as real modes; not yet tried on screen. Off: `sudo nvram navi48-dp2nodown=1`.
+- RX 9060 XT, DisplayPort monitor plus a second one on the HDMI connector of PHY B: with Resizable BAR at 1 GiB or more the driver did not start
+  (`failed:foreign-disp2b-plane`: no Metal; reported with 1.0.2, 1 January 2027). A check took the main picture for as large as the HDMI monitor's
+  buffers and saw an overlap that was not there. Changed in kernel 0.1.228, not run on that card yet. Until then: use the card's other HDMI port.
 - RX 9060 XT HDMI monitor refresh rates (rc6u, trial, untested on a card): `sudo nvram navi48-n44hdmirates=1`, restart; the HDMI
   monitor should then list its own rates. Remove with `sudo nvram -d navi48-n44hdmirates`. Results via RDNA4 Report, please.
 - Only an HDMI monitor, no DisplayPort monitor (rc6v; confirmed by a user on a Sapphire RX 9060 XT, with one and with two HDMI

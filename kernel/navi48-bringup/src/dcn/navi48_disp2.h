@@ -1173,11 +1173,13 @@ static inline int n48d2_surface_overlaps(uint64_t other, uint64_t buf, uint64_t 
     if (buf == 0u) return 0;
     return o < buf ? (buf - o) < dp : (o - buf) < (uint64_t)N48D2_BUF_BYTES;
 }
-// The same for a buffer of `ours` bytes (the monitor A's is 8,323,072, the monitor B's 14,745,600): the DP surface starting ABOVE the buffer overlaps it only inside OUR size; the floor of the DP size is OUR size too.
+// The same for a buffer of `ours` bytes (the monitor A's is 8,323,072, the monitor B's 14,745,600): the DP surface starting ABOVE the buffer overlaps it only inside OUR size. A DP size that was judged is taken as it
+// is (n48d2_dp_surface_bytes: measured, at least 8,323,072, 64 MiB when the reads are implausible); only a size not judged yet (0) is taken as large as OURS. Up to 0.1.227 OUR size was the floor of a judged one too: with the
+// 3840x2400 buffers of the HDMI rows (36,896,768 bytes, 0.1.118) a 1080p DP surface at VRAM 0 then "reached" a buffer at 0x2040000 and the native boot stopped at disp2b-plane (RX 9060 XT, HDMI monitor on PHY B).
 static inline int n48d2_surface_overlaps_n(uint64_t other, uint64_t buf, uint64_t dp_bytes, uint64_t ours)
 {
     const uint64_t o = other & ~0xFFFFull;
-    const uint64_t dp = dp_bytes < ours ? ours : dp_bytes;
+    const uint64_t dp = dp_bytes == 0u ? ours : dp_bytes < (uint64_t)N48D2_BUF_BYTES ? (uint64_t)N48D2_BUF_BYTES : dp_bytes;
     if (buf == 0u) return 0;
     return o < buf ? (buf - o) < dp : (o - buf) < ours;
 }
