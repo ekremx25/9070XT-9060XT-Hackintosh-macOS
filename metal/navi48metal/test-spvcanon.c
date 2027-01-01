@@ -1,4 +1,5 @@
 // Host test of n48_spvcanon.h: the arithmetic of a vertex position in the functions of one mesh.
+// A sum that lacks a component must be added in the same order as the same sum with all of them (left_out).
 // Two functions with the very same sum, whose buffers have different binding numbers (as in Shadow of the Tomb Raider):
 //   mode 0 (every other application) may order the two sums differently, because its order comes from a hash with the binding number in it;
 //   mode 2 (that game) keeps the order as written, takes fused multiply-adds and dot products apart and adds NoContraction to the arithmetic
@@ -82,8 +83,41 @@ static void spellings(void) {
     CHECK(t[0][0] && !strcmp(t[0], t[1]), "fma and separate products: the same operations in the same order"); CHECK(t[2][0] && !strcmp(t[2], t[3]), "a dot product and its sum: the same operations in the same order");
     if (strcmp(t[0], t[1]) || strcmp(t[2], t[3])) printf("  %s\n  %s\n  %s\n  %s\n", t[0], t[1], t[2], t[3]);
 }
+// position = P - Q, P = (x.xxxx * A + x.yyyy * B) + x.zzzz * C, Q the same with a component left out (a shuffle's 0xffffffff), as the Metal compiler
+// writes it when only the others are needed. Both must add up in the same order: X-Plane's line program asks whether two such sums are equal.
+enum { XI = BOUND, V3, PIN3, LX, UN, SP0, SP1, SP2, SQ0, SQ1, SQ2, MP0, MP1, MP2, MQ0, MQ1, MQ2, PA, PB, QA, QB, DIFF, BOUND3 };
+static mod lanes(const uint32_t bind[3], int out) {
+    mod m = { { 0x07230203u, 0x00010400u, 0, BOUND3, 0 }, 5 };
+    OP(&m, 17, 1); OP(&m, 14, 0, 1); OP(&m, 15, 0, MAIN, 0x6e69616du, 0, POS, XI); OP(&m, 71, POS, 11, 0); OP(&m, 71, XI, 30, 0);
+    for (uint32_t i = 0; i < 3; i++) { OP(&m, 71, A + i, 34, 0); OP(&m, 71, A + i, 33, bind[i]); }
+    OP(&m, 19, VOID); OP(&m, 33, FN, VOID); OP(&m, 22, F32, 32); OP(&m, 23, V3, F32, 3); OP(&m, 23, V4, F32, 4); OP(&m, 32, POUT, 3, V4); OP(&m, 32, PUNI, 2, V4); OP(&m, 32, PIN3, 1, V3); OP(&m, 1, V3, UN);
+    OP(&m, 59, POUT, POS, 3); OP(&m, 59, PIN3, XI, 1); for (uint32_t i = 0; i < 3; i++) OP(&m, 59, PUNI, A + i, 2);
+    OP(&m, 54, VOID, MAIN, 0, FN); OP(&m, 248, LAB); OP(&m, 61, V3, LX, XI);
+    for (uint32_t i = 0; i < 3; i++) { uint32_t q[4] = { i, i, i, i }; if (out >= 0) q[out] = 0xffffffffu;
+        OP(&m, 61, V4, LA + i, A + i); OP(&m, 79, V4, SP0 + i, LX, UN, i, i, i, i); OP(&m, 79, V4, SQ0 + i, LX, UN, q[0], q[1], q[2], q[3]);
+        OP(&m, 133, V4, MP0 + i, SP0 + i, LA + i); OP(&m, 133, V4, MQ0 + i, LA + i, SQ0 + i); }
+    OP(&m, 129, V4, PA, MP0, MP1); OP(&m, 129, V4, PB, PA, MP2); OP(&m, 129, V4, QA, MQ0, MQ1); OP(&m, 129, V4, QB, QA, MQ2); OP(&m, 131, V4, DIFF, PB, QB);
+    OP(&m, 62, POS, DIFF); m.w[m.n++] = (1u << 16) | 253u; m.w[m.n++] = (1u << 16) | 56u;
+    return m;
+}
+static unsigned products(const uint32_t *w, size_t n, uint32_t id, uint32_t base, unsigned *o, unsigned k) {   // the products a sum adds, 0..2, in its order
+    if (id >= base && id < base + 3u) { o[k++] = id - base; return k; }
+    for (size_t i = 5; i < n; i += w[i] >> 16) if ((w[i] & 65535u) == 129u && w[i + 2] == id) { k = products(w, n, w[i + 3], base, o, k); return products(w, n, w[i + 4], base, o, k); }
+    return k;
+}
+static void left_out(void) {
+    unsigned moved = 0;
+    for (uint32_t b = 0; b < 60; b++) for (int out = -1; out < 4; out++) {
+        if (!out) continue;   // without the first component the two sums are told apart by different ones: not promised
+        const uint32_t bind[3] = { b % 5u, 5u + b % 7u, 12u + b % 11u }; const mod m = lanes(bind, out); size_t nw = 0; unsigned cnt[2], p[8] = { 0 }, q[8] = { 0 };
+        uint32_t *o = n48_spv_canon_position_mode(m.w, m.n, &nw, cnt, NULL, 0); CHECK(o && cnt[0] == 4, "mode 0 orders both sums"); if (!o) continue;
+        CHECK(products(o, nw, PB, MP0, p, 0) == 3 && products(o, nw, QB, MQ0, q, 0) == 3, "both still add their three products");
+        CHECK(!memcmp(p, q, 3 * sizeof *p), "a sum without one of its components is added in the same order as the whole one"); moved += p[0] != 0 || p[1] != 1; free(o);
+    }
+    CHECK(moved > 0, "the order is the pass's own, not the one written");
+}
 int main(void) {
-    spellings();
+    spellings(); left_out();
     static const uint32_t binds[][4] = { { 5, 7, 9, 6 }, { 5, 7, 10, 6 }, { 6, 8, 10, 5 }, { 9, 5, 7, 6 }, { 1, 2, 3, 4 }, { 12, 3, 8, 0 } };
     const unsigned N = sizeof binds / sizeof binds[0]; unsigned first[8] = { 0 }, differ = 0;
     for (unsigned i = 0; i < N; i++) {
