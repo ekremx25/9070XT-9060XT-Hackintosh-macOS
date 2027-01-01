@@ -49,7 +49,7 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
-    uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
+    uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs (n48_heldset.h)
     uintptr_t _glRecent[32]; BOOL _glRefs; // non-owning; exact hits are already in _refs
     NSMutableArray *_refs; BOOL _heapNoted; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
@@ -61,6 +61,7 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
     NSMutableArray *_pdr;   // Drawables to present when the GPU has finished this command buffer (applications)
     NSMutableArray *_canon;   // Textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
     n48cr_cb _room; _Atomic uint32_t _work[2]; BOOL _late;   // n48_cbroom.h: what _vk has room for, what this use may have taken, and whether it still has to be reset
+    __unsafe_unretained N48Texture *_panOwn; NSMutableArray *_panDrew; uint32_t _panGen[16];   // n48_panels.h: the next touch of this texture is ours; surfaces this buffer drew on the card, and their change numbers
     uint32_t _evEnd; uint64_t _evFrame;   // n48_even.h: this buffer ends a frame, in a window of so many pixels; the number of that frame from -commit until the GPU has finished it
     BOOL _bkIn;   // This buffer is counted in the process's GPU backlog (from its submission to its end)
     dispatch_semaphore_t _swSem;   // -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
@@ -92,6 +93,8 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
 - (BOOL)n48M77CPUIndirect;
 - (void)n48PdFire;
 - (void)n48BkIn; - (void)n48FrameEnd:(uint32_t)area;
+- (void)n48PanOwn:(N48Texture *)r; - (BOOL)n48PanIsOwn:(N48Texture *)r;
+- (void)n48PanDrew:(N48Texture *)r gen:(uint32_t)gen; - (void)n48PanPages:(N48Texture *)r; - (void)n48PanEnd;
 - (void)n48Work:(uint64_t)bytes words:(uint64_t)words;   // n48cr_on only: a render encoder has ended, a dispatch, a copy. The most RADV can take for it (n48_cbroom.h)
 #define N48CR_COPIES(cb, n) do { if (n48cr_on) [(cb) n48Work:512u * (uint64_t)(n) words:900u + 400u * (uint64_t)(n)]; } while (0)   // n: slices, RADV copies them one by one
 - (BOOL)n48GiveVk:(VkCommandBuffer)c;
@@ -154,6 +157,8 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
 - (void)setFence:(VkFence)f;
 - (void)n48Retain:(id)o;
 N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o);   // -n48Retain:, without references of its own
+// The command buffer holds `o` and `o` is of this kind (N48HS_*). NO = nil or something else: nothing was done. Only the first bind of an object in a command buffer asks the object.
+N48_SHARED BOOL n48cb_learn(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o, unsigned kind);
 - (BOOL)n48ResolveEmbedded:(const N48PB *)pb count:(uint32_t)n state:(N48StageState *)st;
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
@@ -165,6 +170,7 @@ N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_un
 - (void)n48WB210Flush;
 - (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
+static inline BOOL n48cb_known(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o, unsigned kind) { return n48hs_known(cb->_rset, cb->_rcap, (uintptr_t)(__bridge void *)o, kind) || n48cb_learn(cb, o, kind); }
 #define N48B_MAX 32
 #define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
 @interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut, gpuDone; }
@@ -180,6 +186,15 @@ N48_SHARED BOOL n48_linopt_on(void);
 N48_SHARED BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void));
 N48_SHARED void n48_ios_usek(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write, uint32_t kind);
 N48_SHARED void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write);
+// ---- X-Plane's instrument panels (n48_panels.h), defined in Navi48CommandBuffer.m
+@interface N48Panel : NSObject { @public os_unfair_lock mu; n48pan_state s; uint32_t sid, w, h; N48Texture *card, *view[4]; __weak N48Texture *root; BOOL tried; } @end
+N48_SHARED extern _Atomic int n48pan_any;
+N48_SHARED N48Panel *n48pan_attach(IOSurfaceRef s, N48Texture *fits);
+N48_SHARED void n48pan_gone(N48Panel *p, IOSurfaceRef s, VkImage pages, VkImageLayout layout);
+N48_SHARED N48Texture *n48pan_use(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write);
+N48_SHARED BOOL n48pan_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void));
+N48_SHARED void n48pan_cpu_use(N48Texture *t, BOOL write);
+N48_SHARED void n48pan_end_cb(N48CommandBuffer *cb, N48Texture *r, uint32_t gen);
 
 // Metal 54 BEGIN catchup: the display catch-up (n48_catchup.h). A presentable frame that found no free scanout slot was dropped and, when
 // it was the last frame drawn, never shown: the screen kept an older frame (window ghosting on the 4K display, 12 Nov 2026). The newest
@@ -372,8 +387,11 @@ N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, voi
     VkDescriptorBufferInfo _batchInfo[9]; // one common input followed by eight outputs
     uint64_t _indexBatched, _indexSaved, _prepScans;
     BOOL _glBindings;
+    unsigned _fx;   // N48FX_*, for this encoder
+    n48sb_state _sb;   // n48_sidebyside.h
     n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+- (void)n48Kind:(NSUInteger)type;   // MTLDispatchType, right after the encoder was made
 - (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
 - (void)n48FlushIndices;
 @end

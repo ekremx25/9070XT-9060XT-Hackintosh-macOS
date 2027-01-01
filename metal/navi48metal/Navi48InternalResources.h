@@ -140,6 +140,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 
 @class N48CommandBuffer;
 @class N48Texture;
+@class N48Panel;
 // N48Texture: VkImage (optimal, DEVICE_LOCAL), always TRANSFER_SRC|DST (10c).
 // ---------------------------------------------------------------------------------------------------------------
 @interface N48Texture : _MTLResource {
@@ -150,6 +151,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
     // 11h.6 IOSurface backing: the surface's pages are imported (VK_EXT_external_memory_host) as _imem. Path (a) _iosLinear: the VkImage is LINEAR and bound
     // to _imem itself. Path (b): the VkImage is optimal/device-local and _ibuf (a VkBuffer over _imem) is copied to/from it around each command buffer.
     uint8_t _shWhy;   // Why an IOSurface texture has NO shadow (n48sh_why_name), logged when the GPU writes it
+    N48Panel *_pan, *_panKeep;   // n48_panels.h: the card's copy of this surface's picture; held only, by a texture that does not fit
     struct n48sh_e *_shadow;   // The linear image lives in the surface's shared VRAM shadow (NULL = on the surface's pages / path (b)); _ibuf is then the copy buffer over the pages
     IOSurfaceRef _ios; NSUInteger _iosPlane; BOOL _iosLinear; VkDeviceMemory _imem; VkBuffer _ibuf; uint8_t *_ibase; size_t _ialloc, _ibpr; NSUInteger _ioff;   // P2: _ioff = the plane's byte offset inside the imported allocation (0 for plane 0 / single-plane)
     // gap census: texture views (newTextureViewWithPixelFormat:...) share the ROOT texture's VkImage; _root is the image owner (nil for a root texture).

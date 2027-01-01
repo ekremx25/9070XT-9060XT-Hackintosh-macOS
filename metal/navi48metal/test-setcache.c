@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     refuse = 0; n48sc_turn(&c, give, NULL); n48sc_turn(&c, give, NULL); CHECK(given == pools); CHECK(!c.g[0].npools && !c.g[1].npools);
     for (uint32_t i = 0; i < given && i < 4096 && given <= 4096; i++) for (uint32_t j = i + 1; j < given; j++) CHECK(seen[i] != seen[j]);
     // how the bundle uses it: the fence serial is opened before a set is looked up, and a timed-out command buffer stops the cache before its serial is closed
-    char *src = n48_bundle_source(argc > 1 ? argv[1] : "."); CHECK(src); const char *ser = strstr(src, "[_cb n48Ser243];   // The fence serial first"), *find = strstr(src, "s = n48ks_find(&key);");
+    char *src = n48_bundle_source(argc > 1 ? argv[1] : "."); CHECK(src); const char *ser = strstr(src, "[_cb n48Ser243];   // The fence serial first"), *find = strstr(src, "s = n48ks_find(N48KS_DRAWS, &key);");
     CHECK(ser && find && ser < find); CHECK(strstr(src, "atomic_store(&N48KS.dead, 1); n48p_timeout_close(&N48P.p, s);")); free(src);
     printf("test-setcache: PASS (%llu finds, %llu in the previous generation, %llu built again, %llu generations, %llu pools)\n", (unsigned long long)hits, (unsigned long long)olds, (unsigned long long)refused, (unsigned long long)gen, (unsigned long long)pools);
     return 0;

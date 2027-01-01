@@ -143,6 +143,7 @@ typedef struct {
     VkFormat dsVk; unsigned samples; VkPipelineLayout layout; VkDescriptorSetLayout dsl[2];
     uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
     BOOL hasStencil; n48sd_use use[2];   // n48_samedraw.h: the slots each stage reads
+    uint32_t bytes;   // n48DrawBytes
 } N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
     N48PsoInfo _info;
@@ -165,6 +166,7 @@ typedef struct {
     char _vnm[64], _fnm[64];   // native #12 P1: vertex / fragment function names (CoreDisplay's final pass = fragment "GPUPass")
     n48pc_t _pc; MTLPixelFormat _dpf, _spf; VkFormat _dsVk; unsigned _dsAsp;   // bundle 10: fixed config (samples, dynamic states, depth bias), the depth / stencil attachment formats, the attachment's VkFormat (UNDEFINED = none) and aspects
     MTLRenderPipelineDescriptor *_hsDesc; _Atomic(uintptr_t) _realp;   // hot-swap: creation descriptor (fallback only); the published real object (+1, written once)
+    struct { uint64_t key; _Atomic(VkPipeline) p; } _vc[8];   // N48FX_LEAN: the first variants, written once under _lock, the pipeline last
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)err;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d noFallback:(BOOL)nofb error:(NSError **)err;
@@ -223,6 +225,16 @@ typedef struct {
 N48_SHARED id n48eb_lookup(uint64_t handle, uint32_t kind, id device);
 // ---- defined in Navi48PipelineStates.m
 N48_SHARED id n48eb_object(const N48StageState *st, const N48PB *p, uint32_t element);
+// ---- shorter ways (N48FX_DIRECT, N48FX_LEAN, n48cs_*; X-Plane only) ----
+// The messages these replace: -vkBuffer, -length, -n48KeyId, -uniqueIdentifier, -vkView, -vkSampler, -n48PlainSampleLayout:, n48_m3_sample_layout.
+static inline VkBuffer n48fx_vkb(__unsafe_unretained N48Buffer *b) { return b->_impG || b->_hpHeap ? [b vkBuffer] : b->_vkbuf; }   // An import or a heap has work to do at every use
+static inline uint64_t n48fx_bid(__unsafe_unretained N48Buffer *b) { if (b->_impG) return 0; const uint64_t u = __atomic_load_n(&b->_uid, __ATOMIC_ACQUIRE); return u ? u : [b uniqueIdentifier]; }
+static inline uint64_t n48fx_tid(__unsafe_unretained N48Texture *t) { const uint64_t u = __atomic_load_n(&t->_uid, __ATOMIC_ACQUIRE); return u ? u : [t uniqueIdentifier]; }
+static inline VkImageLayout n48fx_lay(__unsafe_unretained N48Texture *t) { const unsigned l = __atomic_load_n(&t->_smpLay, __ATOMIC_RELAXED); return l ? (VkImageLayout)l : n48_m3_sample_layout(t); }
+static inline BOOL n48fx_apart(__unsafe_unretained N48Texture *t) { return t->_ios || t->_hostBuf || t->_disp || t->_hpHeap; }
+// The offsets for a set whose moving slots hold theirs themselves.
+static const uint32_t n48ks_zero[31] __attribute__((unused));
+static inline uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (uint32_t i = 0; i < n; i++) c += pb[i].moving; return c; }
 N48_SHARED N48Buffer *n48_dummy_buffer(id dev);
 N48_SHARED N48Buffer *n48_zero284(id dev);
 N48_SHARED uint64_t n48_m3_heap_publish(id obj, uint64_t handle, int sampler);
@@ -241,7 +253,17 @@ typedef struct {
 // ---------------------------------------------------------------------------------------------------------------
 // N48ComputePipelineState (11e R2): SPIR-V + meta sidecar from spvcache; ThreadsDynamic modules take the local size as spec ids 0..2.
 // ---------------------------------------------------------------------------------------------------------------
+#define N48CS_IMAGES 32u   // textures and samplers of one kernel at most, for the short way
+// What a dispatch needs of a kernel, fixed when the kernel is made.
+typedef struct {
+    BOOL plain;   // n48cs_scan can list everything this kernel reads
+    const N48PB *pb; uint32_t n; uint32_t hazard;   // bit b: the barriers take [[buffer(b)]] as written (n48BufWritable)
+    uint64_t stage; VkDescriptorSetLayout dsl;
+} N48KernInfo;
 @interface N48ComputePipelineState : NSObject {
+@public N48KernInfo _ki;
+@protected
+    struct { uint64_t key; _Atomic(VkPipeline) p; } _lv[4];   // the first variants, written once under _lock, the pipeline last
     id _dev; NSString *_lbl; VkShaderModule _sm; VkPipelineLayout _pl; VkDescriptorSetLayout _dsl; N48PB *_pb; uint32_t _npb; uint32_t _pcSize;
     // Metal 52 BEGIN cpso_ivar: step E. The kernel reads the resource heap.
     BOOL _m3Heap;

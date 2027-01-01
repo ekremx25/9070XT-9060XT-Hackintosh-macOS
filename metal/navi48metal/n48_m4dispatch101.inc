@@ -100,7 +100,7 @@ static id n48_m101_converter(id device,NSError **error) {
     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
     // Metal 52 END dispatch_heap
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
-    if (s) vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,0,NULL);
+    if (s) vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,n48ks_zeros([_pso pb], [_pso npb]), n48ks_zero);
     if([_pso mode]==1 && [_pso pcSize]) {
         uint32_t words[12]={0x80000000u|nom[0],0x80000000u|nom[1],0x80000000u|nom[2],0,0,0,0,0,0,0x80000000u,0x80000000u,0x80000000u};
         vkCmdPushConstants(cmd,[_pso layout],VK_SHADER_STAGE_COMPUTE_BIT,[_pso pcOffset],sizeof words,words);
@@ -157,7 +157,7 @@ static id n48_m101_converter(id device,NSError **error) {
     for(NSUInteger i=0;i<count;i++) {
         VkPipeline pipeline=[_pso n48M101Pipeline:locals+3*i error:&error];if(!pipeline){[_cb n48Fail:error.localizedDescription ?: @"M101 variant failed"];return;}
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
-        if(s)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,0,NULL);
+        if(s)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,n48ks_zeros([_pso pb], [_pso npb]), n48ks_zero);
         if([_pso pcSize]){uint64_t address=[records n48M3Address]+i*64+16;vkCmdPushConstants(cmd,[_pso layout],VK_SHADER_STAGE_COMPUTE_BIT,[_pso pcOffset],8,&address);}
         n48_DispatchIndirect(cmd,[records vkBuffer],i*64);
     }

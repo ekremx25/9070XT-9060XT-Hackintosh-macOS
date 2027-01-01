@@ -28,6 +28,22 @@ static BOOL n48pd_late(void) {
 - (void)n48PwClear { int n; IOSurfaceRef l[6]; { N48_CBL; n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
 - (void)n48BkIn { BOOL add = NO; { N48_CBL; if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+// ---- n48_panels.h ----
+- (void)n48PanOwn:(N48Texture *)r { _panOwn = r; }
+- (BOOL)n48PanIsOwn:(N48Texture *)r { const BOOL y = _panOwn == r; _panOwn = nil; return y; }
+- (void)n48PanDrew:(N48Texture *)r gen:(uint32_t)gen {
+    if (!_panDrew) _panDrew = [NSMutableArray array];
+    NSUInteger i = [_panDrew indexOfObjectIdenticalTo:r]; if (i == NSNotFound) { i = _panDrew.count; [_panDrew addObject:r]; }
+    if (i < 16) _panGen[i] = gen;   // beyond: number 0, its pages count as behind after the write-back too
+}
+- (void)n48PanPages:(N48Texture *)r {   // this buffer uses the surface's pages from here on: nothing to bring back any more
+    N48Panel *p = r->_pan; NSUInteger n = _panDrew.count;
+    while (n--) if (((N48Texture *)_panDrew[n])->_pan == p) { [_panDrew removeObjectAtIndex:n]; if (n < 16) memmove(&_panGen[n], &_panGen[n + 1], (15 - n) * sizeof _panGen[0]); _panGen[15] = 0; }
+}
+- (void)n48PanEnd {   // in -commit, on the application's thread: -n48Finish: may run while the next buffer is being encoded
+    NSArray *a = _panDrew; _panDrew = nil; if (_encErr) return;
+    for (NSUInteger i = 0; i < a.count; i++) n48pan_end_cb(self, a[i], i < 16 ? _panGen[i] : 0);
+}
 - (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
 - (void)n48PdFire {
     { BOOL was; uint64_t fr; { N48_CBL; was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
@@ -196,6 +212,7 @@ BOOL n48_is_gl_client(void) {
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
 - (void)n48Ser243 { if (!_pser && N48P.on) { { N48_CBL; if (!_pser) _pser = n48_fence_open(); } } }   // First use
 - (void)commit {
+    if (_panDrew) [self n48PanEnd];   // n48_panels.h
     [self n48Ser243];
     _tcommit = n48_now();
     if (n48cbl_on()) {
@@ -226,7 +243,18 @@ BOOL n48_is_gl_client(void) {
         // Use exact class identity for these; keep subclass and texture handling.
         Class exact = _glRefs && N48DO.glPreprocess ? [N48Buffer class] : Nil;
         uint64_t fast = 0;
-        for (id o in _refs) {
+        const BOOL known = (n48fx_on & N48FX_LEAN) && _rset && _rn == _refs.count;   // every object of _refs is in _rset, and only those
+        if (known) for (uint32_t i = 0; i < _rcap; i++) {
+            if (i + 12 < _rcap && N48HS_KIND(_rset[i + 12]) == N48HS_BUFFER) { __unsafe_unretained N48Buffer *b = (__bridge id)(void *)N48HS_OBJ(_rset[i + 12]); __builtin_prefetch(&b->_busySer230, 1); }
+            const uintptr_t e = _rset[i]; if (!e) continue;
+            __unsafe_unretained id o = (__bridge id)(void *)N48HS_OBJ(e); const unsigned kind = N48HS_KIND(e);
+            if (kind == N48HS_BUFFER) { __unsafe_unretained N48Buffer *b = o; n48_busy_until(&b->_busySer230, _pser); }
+            else if (kind == N48HS_TEXTURE) { __unsafe_unretained N48Texture *t = o, *up = t->_vparent ? t->_vparent : t->_root; n48_busy_until(&t->_busySer230, _pser); if (up) n48_busy_until(&up->_busySer230, _pser); }
+            else if (kind) continue;   // a sampler or a state object
+            else if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
+            else if ([o isKindOfClass:[N48Texture class]]) { [(N48Texture *)o n48MarkBusy230:_pser]; id pt = [(N48Texture *)o parentTexture]; if ([pt isKindOfClass:[N48Texture class]]) [(N48Texture *)pt n48MarkBusy230:_pser]; }
+        }
+        else for (id o in _refs) {
             if (exact && object_getClass(o) == exact) { [(N48Buffer *)o n48MarkBusy230:_pser]; fast++; }
             else if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
             else if ([o isKindOfClass:[N48Texture class]]) { [(N48Texture *)o n48MarkBusy230:_pser]; id pt = [(N48Texture *)o parentTexture]; if ([pt isKindOfClass:[N48Texture class]]) [(N48Texture *)pt n48MarkBusy230:_pser]; }
@@ -573,6 +601,7 @@ static void n48b_wait_mark(N48CommandBuffer *cb) {
 // Off: /private/tmp/n48m-noretaindedupe (latched per process).
 static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&st); if (!v) { v = access("/private/tmp/n48m-noretaindedupe", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); } return v == 1; }
 - (BOOL)n48RSetAdd:(uintptr_t)k {   // YES = newly added
+    if (k & 15) return YES;   // not an address of an ordinary object: always kept again
     // A cache collision is only a miss. The owning array never loses entries
     // while encoding, including when the larger table could not be allocated.
     if (_glRefs) {
@@ -586,11 +615,11 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         uint32_t nc = _rcap ? _rcap * 2 : 256;
         if (_glRefs && _rcap == 256) nc = 8192;
         uintptr_t *nt = calloc(nc, sizeof *nt); if (!nt) return YES;
-        for (uint32_t i = 0; i < _rcap; i++) if (_rset[i]) { uint32_t h = (uint32_t)((_rset[i] >> 4) * 2654435761u) & (nc - 1); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = _rset[i]; }
+        for (uint32_t i = 0; i < _rcap; i++) if (_rset[i]) { uint32_t h = n48hs_at(_rset[i], nc); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = _rset[i]; }
         free(_rset); _rset = nt; _rcap = nc;
     }
-    uint32_t h = (uint32_t)((k >> 4) * 2654435761u) & (_rcap - 1);
-    while (_rset[h]) { if (_rset[h] == k) return NO; h = (h + 1) & (_rcap - 1); }
+    uint32_t h = n48hs_at(k, _rcap);
+    while (_rset[h]) { if (N48HS_OBJ(_rset[h]) == k) return NO; h = (h + 1) & (_rcap - 1); }
     _rset[h] = k; _rn++; return YES;
 }
 - (void)n48Retain:(id)o {
@@ -604,10 +633,19 @@ void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id
     if (!o) return;
     if (!cb->_pser) [cb n48Ser243];
     const uintptr_t k = (uintptr_t)(__bridge void *)o;
-    if (cb->_rcap) for (uint32_t h = (uint32_t)((k >> 4) * 2654435761u) & (cb->_rcap - 1); cb->_rset[h]; h = (h + 1) & (cb->_rcap - 1)) if (cb->_rset[h] == k) return;   // in _refs already
+    if (n48hs_find(cb->_rset, cb->_rcap, k) < cb->_rcap) return;   // in _refs already
     if (n48_rdedupe_on() && ![cb n48RSetAdd:k]) return;
     [cb->_refs addObject:o];
     if (!cb->_heapNoted && n48_heap_note_reference(cb, o) && N48DO.plainDraw) cb->_heapNoted = YES;
+}
+BOOL n48cb_learn(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o, unsigned kind) {
+    const uintptr_t k = (uintptr_t)(__bridge void *)o; if (!o || (k & 15)) return NO;
+    Class c = kind == N48HS_BUFFER ? [N48Buffer class] : kind == N48HS_TEXTURE ? [N48Texture class] : kind == N48HS_SAMPLER ? [N48SamplerState class] : kind == N48HS_PIPELINE ? [N48RenderPipelineState class]
+            : kind == N48HS_DEPTH ? [N48DepthStencilState class] : Nil;
+    if (!c || ![o isKindOfClass:c]) return NO;
+    n48cb_hold(cb, o);
+    const uint32_t h = n48hs_find(cb->_rset, cb->_rcap, k); if (h < cb->_rcap) cb->_rset[h] = k | kind;
+    return YES;
 }
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
@@ -678,6 +716,7 @@ void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id
     if (_ended) return _encErr == nil;
     _ended = YES;
     if (_encErr) { if (err) *err = _encErr; return NO; }   // never submit a command buffer whose encoding failed
+    if (_panDrew) [self n48PanEnd];   // not through -commit
     // A texture that can be SAMPLED is left in its sampled layout at the end of every command buffer that used it as
     // an attachment. The layout of an image is tracked once per texture, at ENCODING time, while the GPU runs the buffers in COMMIT order.
     // A renderer that encodes its passes on several threads (Rise of the Tomb Raider: two task-queue threads plus the submitting one) can
@@ -1036,7 +1075,7 @@ void n48_tq_drain(void) {
         NSError *e = nil; NSUInteger sz = need > 262144 ? need : 262144;
         N48Buffer *nb = [[N48Buffer alloc] initWithDevice:[_nq device] length:sz options:MTLResourceStorageModeShared | (N48P.on ? N48_OPT_NOZERO : 0) error:&e];   // P1: slab range / recycled, not a kernel BO per command buffer; every byte is written before use
         if (!nb) { [self n48Fail:[NSString stringWithFormat:@"upload ring: %@", e.localizedDescription]]; return NO; }
-        _ring = nb; _ringUsed = 0; [_refs addObject:nb];
+        _ring = nb; _ringUsed = 0; if (n48fx_on & N48FX_LEAN) n48cb_hold(self, nb); else [_refs addObject:nb];
     }
     memcpy((uint8_t *)[_ring contents] + _ringUsed, p, n);
     *slot = (N48BufSlot){_ring, _ringUsed}; _ringUsed += need;

@@ -236,7 +236,8 @@ struct N48KS_s {
     BOOL on;             // Fixed at device creation: the pipelines are made with moving buffer slots
     BOOL more, sizes;    // Fixed too: slots of the second list move as well (off: /private/tmp/n48m-noslots), and up to the end of their buffers (n48s_reach; off: /private/tmp/n48m-nosizes)
     _Atomic int dead;    // A command buffer timed out, so no pool of the cache may be handed out again: the cache stays off
-    pthread_mutex_t mu; n48sc c;
+    struct { pthread_mutex_t mu; n48sc c; } box[2];   // N48KS_DRAWS, N48KS_KERNELS: apart, so that neither pushes the other's sets out
+    BOOL kernels;        // Fixed too: the kernels are made with moving buffer slots (off: /private/tmp/n48m-nocompsets)
     _Atomic uint64_t found, built, other, turns, poolsMade, poolsHeld;
 };
 N48_SHARED extern struct N48KS_s N48KS;
@@ -244,12 +245,16 @@ N48_SHARED void n48ks_latch(void);
 // Shorter ways through a draw, for the applications of n48_setcache.h. Each is switched off by a file that is looked for once, at device creation.
 enum { N48FX_SAME = 1u,     // steps whose slots are unchanged are left out (n48_samedraw.h). Off: /private/tmp/n48m-nosamedraw
        N48FX_DIRECT = 2u,   // buffers, textures and samplers are read without a message and a reference for each. Off: /private/tmp/n48m-nodirect
-       N48FX_STAMP = 4u };  // a time stamp makes no objects (n48_counter_impl.inc). Off: /private/tmp/n48m-nostampfast
+       N48FX_STAMP = 4u,    // a time stamp makes no objects (n48_counter_impl.inc). Off: /private/tmp/n48m-nostampfast
+       N48FX_LEAN = 8u,     // an object is asked what it is once in a command buffer (n48_heldset.h). Off: /private/tmp/n48m-nolean
+       N48FX_SIDE = 16u,    // dispatches of a concurrent encoder run side by side (n48_sidebyside.h). Off: /private/tmp/n48m-noconcurrent
+       N48FX_PANELS = 32u };   // instrument panels are drawn in video memory (n48_panels.h). Off: /private/tmp/n48m-nopanels
 N48_SHARED extern unsigned n48fx_on;
 N48_SHARED VkDescriptorPool n48_set_pool(VkResult *r);   // A pool of the one shape every command buffer and the cache use (they share the free list)
-N48_SHARED VkDescriptorSet n48ks_find(const n48sc_key *k);
-N48_SHARED VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen);
-N48_SHARED void n48ks_keep(const n48sc_key *k, uint64_t gen, VkDescriptorSet s);
+enum { N48KS_DRAWS, N48KS_KERNELS };
+N48_SHARED VkDescriptorSet n48ks_find(int box, const n48sc_key *k);
+N48_SHARED VkDescriptorSet n48ks_new(int box, VkDescriptorSetLayout l, uint64_t *gen);
+N48_SHARED void n48ks_keep(int box, const n48sc_key *k, uint64_t gen, VkDescriptorSet s);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);
 
@@ -456,6 +461,7 @@ N48_SHARED void n48bk_even(uint64_t frame);
 // n48_cbroom.h
 N48_SHARED extern BOOL n48cr_on; N48_SHARED extern _Atomic int n48cr_waiting; N48_SHARED extern _Atomic uint64_t n48cr_since;   // waiting: held ones of all queues, since: the oldest
 N48_SHARED extern PFN_vkCmdUpdateBuffer n48cr_put;
+N48_SHARED extern BOOL n48cr_wide;   // every large one is held after the first that outgrew its room. On: /private/tmp/n48m-widehold
 N48_SHARED void n48cr_idle(void);   // at the end of a completion: resets held ones while the GPU has nothing of this process
 struct N48WW_s { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; };
 N48_SHARED extern struct N48WW_s N48WW;

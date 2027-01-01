@@ -49,7 +49,8 @@ static inline int n48sd_same_tex(const n48sd_chg *c, const n48sd_use *u) { retur
 
 // The textures of a stage after a visit that left every one of them in the layout it needs. live: where the layout is kept (n48_texmemo.h).
 // Every texture in a slot is held by the command buffer, so `live` can be read while the slot is unchanged.
-typedef struct { const void *pb; uint32_t n; n48sd_chg chg; struct { const unsigned *live; unsigned want; } t[N48SD_TEX]; } n48sd_texs;
+// epoch: 0, or a texture of the stage is placed in a heap: then only as long as n48_heap_epoch has this value (n48_heap_memory.inc).
+typedef struct { const void *pb; uint32_t n; n48sd_chg chg; uint64_t epoch; struct { const unsigned *live; unsigned want; } t[N48SD_TEX]; } n48sd_texs;
 static inline int n48sd_texs_ok(const n48sd_texs *m, const void *pb, const n48sd_use *u) {
     if (!pb || m->pb != pb || !n48sd_same_tex(&m->chg, u)) return 0;
     for (uint32_t i = 0; i < m->n; i++) if (*m->t[i].live != m->t[i].want) return 0;

@@ -204,6 +204,7 @@ N48_SHARED void n48b_flush(int why);
 N48_SHARED BOOL n48res230_on(void);
 N48_SHARED BOOL n48res230_done(uint64_t s);
 N48_SHARED void n48res230_wait(uint64_t s);
+static inline void n48_busy_until(uint64_t *ser, uint64_t s) { uint64_t o = __atomic_load_n(ser, __ATOMIC_RELAXED); while (s > o && !__atomic_compare_exchange_n(ser, &o, s, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {} }   // only ever up
 #define N48_HEAP_DEALLOC if (_hpHeap && !_hpAl) { _hpAl = YES; [_hpHeap n48Free:_hpId]; }
 #define N48_RESOURCE_SPI \
     - (id)heap { return _hpHeap; } \
@@ -219,8 +220,7 @@ N48_SHARED void n48res230_wait(uint64_t s);
     - (BOOL)isComplete { return n48res230_done(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
     - (BOOL)isWriteComplete { return n48res230_done(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
     - (void)waitUntilComplete { n48res230_wait(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
-    - (void)n48MarkBusy230:(uint64_t)s_ { uint64_t o_ = __atomic_load_n(&_busySer230, __ATOMIC_RELAXED); \
-        while (s_ > o_ && !__atomic_compare_exchange_n(&_busySer230, &o_, s_, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {} } \
+    - (void)n48MarkBusy230:(uint64_t)s_ { n48_busy_until(&_busySer230, s_); } \
     - (NSUInteger)protectionOptions { return _prot; } \
     - (int)responsibleProcess { return _respSet ? _respPid : (int)getpid(); } \
     - (void)setResponsibleProcess:(int)p { _respPid = p; _respSet = YES; } \

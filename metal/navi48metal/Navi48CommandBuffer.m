@@ -250,7 +250,7 @@ void n48cr_idle(void) {
     pthread_mutex_init(&_plk, NULL); _rcl = OS_UNFAIR_LOCK_INIT;
     if (n48cr_on && n48b_on()) {
         pthread_mutex_lock(&n48cr_qmu); int k = 0; while (k < n48cr_nq && n48cr_q[k]) k++;
-        if (k < 8 && (_cr = (n48cr *)calloc(1, sizeof *_cr))) { n48cr_q[k] = self; if (k == n48cr_nq) n48cr_nq++; }
+        if (k < 8 && (_cr = (n48cr *)calloc(1, sizeof *_cr))) { _cr->wide = n48cr_wide; n48cr_q[k] = self; if (k == n48cr_nq) n48cr_nq++; }
         pthread_mutex_unlock(&n48cr_qmu);
     }
     N48LOG("N48CommandQueue %p: pool %p", (__bridge void *)self, (void *)_pool);
@@ -271,8 +271,8 @@ N48_DNR(N48CommandQueue)
     return late != 0;
 }
 - (void)n48Missed:(const n48cr_cb *)c work:(const uint32_t *)work took:(uint64_t)ns {
-    static _Atomic unsigned times; os_unfair_lock_lock(&_rcl); n48cr_missed(_cr, work); const uint32_t more = _cr->more; const int over = _cr->over; os_unfair_lock_unlock(&_rcl); const unsigned k = atomic_fetch_add(&times, 1) + 1;
-    if (k <= 100) N48LOG("T1 keep: missed %u: a reset took %.1f ms with work queued | counted %u bytes %u words, room for %u bytes %u words | from now on %u sixteenths are added%s", k, (double)ns / 1e6, work[0], work[1], c->has[0], c->has[1], more, over ? ", and the largest are always held" : "");
+    static _Atomic unsigned times; os_unfair_lock_lock(&_rcl); n48cr_missed(_cr, work, n48_now()); const uint32_t more = _cr->more, from[2] = { _cr->over[0], _cr->over[1] }; os_unfair_lock_unlock(&_rcl); const unsigned k = atomic_fetch_add(&times, 1) + 1;
+    if (k <= 100) N48LOG("T1 keep: missed %u: a reset took %.1f ms with work queued | counted %u bytes %u words, room for %u bytes %u words | from now on %u sixteenths are added, and held from %u bytes or %u words (0: not at all)", k, (double)ns / 1e6, work[0], work[1], c->has[0], c->has[1], more, from[0], from[1]);
 }
 - (BOOL)n48GiveRoom:(n48cr_cb)c later:(BOOL)later {
     if (later) {
@@ -628,6 +628,7 @@ BOOL n48_linopt_on(void) {
 static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
 BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
     t = [t n48Base];
+    const BOOL pan = atomic_load_explicit(&n48pan_any, memory_order_relaxed) && n48pan_touch(cb, t, need, write, endPass);
     if (write && !n48_is_ws() && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // The first write of this command buffer to the surface
     if (!write && need && n48_is_ws() && n48rw_active() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // WindowServer reads a surface only when no write to it is pending
     struct n48sh_e *se_ = [t n48Shadow];
@@ -635,7 +636,7 @@ BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, v
     const BOOL first = [cb n48IOFirstTouch:t];
     if (first && need && !write && n48_is_ws() && [t n48IOSLinear]) n48so305_pages([t n48IOSRef], [t n48ShWhy]);
     const n48ia_act d = [cb n48IOAlias:t need:need write:write];
-    BOOL did = NO;
+    BOOL did = pan;
     const BOOL stale213 = !first && [cb n48LinStaleTake:t];   // The buffer under this linear texture was written since the image was copied
     if (d.flush && [cb n48SHFlush:d.flush endPass:endPass]) did = YES;   // A dirty shadow of this surface goes back to the pages first (every process, WindowServer too)
     if (!n48_ioalias_acts()) {
@@ -875,6 +876,7 @@ void n48if_drop(void *cb) {
     }
     pthread_mutex_unlock(&n48if_mu);
 }
+#include "n48_panels.inc"
 int n48ser243_on(void) {   // Decided once per process
     static _Atomic int st; int v = atomic_load(&st);
     if (!v) { v = access("/private/tmp/n48m-noser243", F_OK) == 0 ? 1 : 2; atomic_store(&st, v); }
