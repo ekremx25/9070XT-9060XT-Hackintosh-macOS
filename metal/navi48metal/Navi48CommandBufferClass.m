@@ -44,7 +44,7 @@ static BOOL n48pd_late(void) {
     NSArray *a = _panDrew; _panDrew = nil; if (_encErr) return;
     for (NSUInteger i = 0; i < a.count; i++) n48pan_end_cb(self, a[i], i < 16 ? _panGen[i] : 0);
 }
-- (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
+- (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; n48c2_frame(_nq); }
 - (void)n48PdFire {
     { BOOL was; uint64_t fr; { N48_CBL; was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
     { dispatch_semaphore_t sw; { N48_CBL; sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
@@ -212,6 +212,7 @@ BOOL n48_is_gl_client(void) {
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
 - (void)n48Ser243 { if (!_pser && N48P.on) { { N48_CBL; if (!_pser) _pser = n48_fence_open(); } } }   // First use
 - (void)commit {
+    n48c2_order(self);   // n48_secondcore.h
     if (_panDrew) [self n48PanEnd];   // n48_panels.h
     [self n48Ser243];
     _tcommit = n48_now();
@@ -266,6 +267,7 @@ BOOL n48_is_gl_client(void) {
     [super commit];
     if (frame) n48bk_even(frame);
     if (n48bk_on() && (!n48_is_gl_client() || n48bk_xcap)) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
+    n48c2_gone(self, NO);
 }
 // -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
 // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
@@ -448,6 +450,7 @@ static BOOL n48_gl_present_caller(void) {
 }
 - (void)dealloc {
     free(_rset); _rset = NULL;
+    n48c2_gone(self, YES);
     // Metal 51 BEGIN dealloc_lock: private M4 pool free cannot race deferred replay/finalization.
     NSRecursiveLock *m4PoolLock = n48_m4_pool_lock(_nq); [m4PoolLock lock];
     // Metal 51 END dealloc_lock

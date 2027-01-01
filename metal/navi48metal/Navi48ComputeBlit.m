@@ -293,7 +293,7 @@ static BOOL n48cs_contents(const N48KernInfo *ki, const N48StageState *st, __uns
     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,1); N48LOGR("N48ComputeEncoder %p", (__bridge void *)self);
     _glBindings = N48DO.glBindings && atomic_load_explicit(&n48gl_live, memory_order_relaxed);
     _ptq = n48pt_begin(_cb) + 1u;
-    _fx = object_getClass(_cb) == [N48CommandBuffer class] ? n48fx_on : 0;
+    _fx = n48c2_usual(_cb) ? n48fx_on : 0;
     n48ch_init(&_ch);   // every earlier encoder ended with n48_full_barrier: nothing is outstanding
     return self;
 }
@@ -1501,15 +1501,16 @@ void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_regi
 
 @implementation N48CommandBuffer (Encoders)
 - (id)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d {
-    N48LOGR("cb renderCommandEncoderWithDescriptor:"); [self n48Ser243];
+    n48c2_order(self); N48LOGR("cb renderCommandEncoderWithDescriptor:"); [self n48Ser243];
     return [[N48RenderEncoder alloc] initWithCommandBuffer:self descriptor:d];
 }
 - (id)blitCommandEncoder {
-    N48LOGR("cb blitCommandEncoder"); [self n48Ser243];
+    n48c2_order(self); N48LOGR("cb blitCommandEncoder"); [self n48Ser243];
     return [[N48BlitEncoder alloc] initWithCommandBuffer:self blit:0];
 }
 - (id)blitCommandEncoderWithDescriptor:(id)d { id e=[self blitCommandEncoder]; n48ctr_begin(e,self,d,2); return e; }
-- (id)computeCommandEncoder { N48LOGR("cb computeCommandEncoder"); [self n48Ser243]; return [[N48ComputeEncoder alloc] initWithCommandBuffer:self compute:0]; }
+- (id)computeCommandEncoder { n48c2_order(self); N48LOGR("cb computeCommandEncoder"); [self n48Ser243]; return [[N48ComputeEncoder alloc] initWithCommandBuffer:self compute:0]; }
 - (id)computeCommandEncoderWithDescriptor:(id)d { N48ComputeEncoder *e=[self computeCommandEncoder]; if ([d respondsToSelector:@selector(dispatchType)]) [e n48Kind:[(MTLComputePassDescriptor *)d dispatchType]]; n48ctr_begin(e,self,d,1); return e; }
 - (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { N48ComputeEncoder *e = [self computeCommandEncoder]; [e n48Kind:t]; return e; }
 @end
+#include "n48_secondcore.inc"

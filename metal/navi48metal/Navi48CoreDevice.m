@@ -1101,12 +1101,14 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     if ((n48fx_on & N48FX_DIRECT) && access("/private/tmp/n48m-nolean", F_OK) != 0) n48fx_on |= N48FX_LEAN;
     if (access("/private/tmp/n48m-noconcurrent", F_OK) != 0) n48fx_on |= N48FX_SIDE;
     if (access("/private/tmp/n48m-nopanels", F_OK) != 0) n48fx_on |= N48FX_PANELS;
+    if (access("/private/tmp/n48m-nosecondcore", F_OK) != 0) n48fx_on |= N48FX_CORE;
     N48LOG("T1 draws: unchanged steps are left out: %s (latched at device creation); /private/tmp/n48m-nosamedraw disables", n48fx_on & N48FX_SAME ? "ON" : "OFF");
     N48LOG("T1 draws: resources are read directly: %s (latched at device creation); /private/tmp/n48m-nodirect disables", n48fx_on & N48FX_DIRECT ? "ON" : "OFF");
     N48LOG("T1 draws: time stamps make no objects: %s (latched at device creation); /private/tmp/n48m-nostampfast disables", n48fx_on & N48FX_STAMP ? "ON" : "OFF");
     N48LOG("T1 draws: an object is asked what it is once in a command buffer: %s (latched at device creation); /private/tmp/n48m-nolean disables", n48fx_on & N48FX_LEAN ? "ON" : "OFF");
     N48LOG("T1 dispatches: those of a concurrent encoder run side by side: %s (latched at device creation); /private/tmp/n48m-noconcurrent disables", n48fx_on & N48FX_SIDE ? "ON" : "OFF");
     N48LOG("T1 panels: the application's own small IOSurfaces are drawn in video memory: %s (latched at device creation); /private/tmp/n48m-nopanels disables", n48fx_on & N48FX_PANELS ? "ON" : "OFF");
+    N48LOG("T1 second core: the calls of the thread that hands in the frames are carried out by a second thread: %s (latched at device creation); /private/tmp/n48m-nosecondcore disables", n48fx_on & N48FX_CORE ? "ON" : "OFF");
     N48LOG("T1 draws: more buffer slots move: %s (latched at device creation); /private/tmp/n48m-noslots disables", N48KS.more ? "ON" : "OFF");
     N48LOG("T1 draws: slots move up to the end of their buffers: %s (latched at device creation); /private/tmp/n48m-nosizes disables", N48KS.sizes ? "ON" : "OFF");
     N48KS.kernels = N48KS.on && access("/private/tmp/n48m-nocompsets", F_OK) != 0 && n48sc_init(&N48KS.box[N48KS_KERNELS].c);

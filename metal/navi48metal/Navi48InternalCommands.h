@@ -61,6 +61,7 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
     NSMutableArray *_pdr;   // Drawables to present when the GPU has finished this command buffer (applications)
     NSMutableArray *_canon;   // Textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
     n48cr_cb _room; _Atomic uint32_t _work[2]; BOOL _late;   // n48_cbroom.h: what _vk has room for, what this use may have taken, and whether it still has to be reset
+    struct n48c2_cb *_c2;   // n48_secondcore.inc: its calls are noted down, or the notes wait for it
     __unsafe_unretained N48Texture *_panOwn; NSMutableArray *_panDrew; uint32_t _panGen[16];   // n48_panels.h: the next touch of this texture is ours; surfaces this buffer drew on the card, and their change numbers
     uint32_t _evEnd; uint64_t _evFrame;   // n48_even.h: this buffer ends a frame, in a window of so many pixels; the number of that frame from -commit until the GPU has finished it
     BOOL _bkIn;   // This buffer is counted in the process's GPU backlog (from its submission to its end)
@@ -186,6 +187,14 @@ N48_SHARED BOOL n48_linopt_on(void);
 N48_SHARED BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void));
 N48_SHARED void n48_ios_usek(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write, uint32_t kind);
 N48_SHARED void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write);
+// ---- X-Plane's calls carried out by a second thread (n48_secondcore.h), defined in n48_secondcore.inc
+@interface N48LateEncoder : NSObject { @public id _real; __strong N48CommandBuffer *_cb; struct n48c2_cb *_c; NSString *_lbl; BOOL _ended; } @end   // what X-Plane gets; _real is made and used by the second thread
+N48_SHARED N48CommandBuffer *n48c2_make(N48CommandQueue *q, BOOL refs);
+N48_SHARED void n48c2_order(N48CommandBuffer *cb);
+N48_SHARED void n48c2_cpu(void);                                                    // this thread is about to give the card work of its own, or to read what the card wrote
+N48_SHARED void n48c2_frame(N48CommandQueue *q);
+N48_SHARED void n48c2_gone(__unsafe_unretained N48CommandBuffer *cb, BOOL dead);
+N48_SHARED BOOL n48c2_usual(__unsafe_unretained id cb);                             // of the two classes that have no steps of their own
 // ---- X-Plane's instrument panels (n48_panels.h), defined in Navi48CommandBuffer.m
 @interface N48Panel : NSObject { @public os_unfair_lock mu; n48pan_state s; uint32_t sid, w, h; N48Texture *card, *view[4]; __weak N48Texture *root; BOOL tried; } @end
 N48_SHARED extern _Atomic int n48pan_any;

@@ -303,15 +303,15 @@ N48_DNR(N48CommandQueue)
 - (void)setCompletionQueue:(id)q { _compQ = q; N48_ONCE("queue setCompletionQueue: recorded only (completion handlers run on the bundle's completion thread)"); }
 - (id)commandBuffer {
     N48LOGR("queue commandBuffer");
-    return [[N48CommandBuffer alloc] initWithQueue:self retainedReferences:YES];
+    return n48c2_make(self, YES);
 }
 - (id)commandBufferWithUnretainedReferences {
     N48LOGR("queue commandBufferWithUnretainedReferences");
-    return [[N48CommandBuffer alloc] initWithQueue:self retainedReferences:NO];
+    return n48c2_make(self, NO);
 }
 - (id)commandBufferWithDescriptor:(id)d {
     (void)d; N48LOGR("queue commandBufferWithDescriptor:");
-    return [[N48CommandBuffer alloc] initWithQueue:self retainedReferences:YES];
+    return n48c2_make(self, YES);
 }
 - (void)submitCommandBuffers:(id __unsafe_unretained const *)cbs count:(NSUInteger)n {
     N48LOGR("queue submitCommandBuffers:count:%lu", (unsigned long)n);
