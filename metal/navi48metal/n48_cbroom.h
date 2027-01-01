@@ -11,6 +11,11 @@
 // need <= has: it did not grow, and is reset at once. Else it is held, and at a moment when the GPU has nothing of this process it is reset and
 // room is made for half as much again as the largest use so far. The roomiest one is handed out first, so the ones in use have room.
 //
+// The count is generous, several times what a draw really takes, so a large frame counts as more than there can be room for although it fits.
+// Those are reset at once, until some are seen to have outgrown all the room there is: two within N48CR_AGAIN. From then on uses at least as
+// large as the smaller one of these are held, and only those. One alone, while an application loads something, says nothing about its usual
+// frames; holding every large one after it had a busy GPU emptied two or three times a second for good.
+//
 // While the application is ahead of the GPU there is no such moment. n48cr_cap makes one: when some have waited for N48CR_LATE, or there are
 // N48CR_MANY, the backlog limit of -commit goes down to nothing over N48CR_DOWN, a little a frame, and is back as soon as none is held.
 // The caller holds a lock around every call.
@@ -27,6 +32,7 @@
 #define N48CR_FLOOR  150000000ull
 #define N48CR_REST  3000000000ull // No moment came: the next try is not sooner than this
 #define N48CR_APART    6000000ull // Making room takes a millisecond or two with submissions held up: not more often than this
+#define N48CR_AGAIN 5000000000ull // A use that outgrew all the room there is counts when another one did so less than this ago
 #define N48CR_ROOMY 32            // So many are given room before they are needed, at moments when the GPU is idle anyway
 // RADV (Mesa f5cb8ee032a): 16 KiB of uploads, 80 KiB of commands to begin with, and a draw wants 4096 words free. [0] bytes of uploads, [1] words of commands
 #define N48CR_RESERVE 4096u
@@ -42,21 +48,25 @@ static inline uint32_t n48cr_upload(uint32_t n) { return n + (n % 64u ? n % 64u 
 #define N48CR_PASS 1500u         // words: a render pass or another encoder with its clears and barriers
 #define N48CR_PASSBYTES 1024u
 typedef struct { uint64_t cb; uint32_t has[2]; } n48cr_cb;
-typedef struct { n48cr_cb ready[N48CR_KEPT], held[N48CR_HELD]; int nr, nh; uint32_t most[2], more; int over; } n48cr;   // most: the largest use so far; more: sixteenths added to what is counted, after one has grown unnoticed all the same; over: one did that had all the room there is
+typedef struct { n48cr_cb ready[N48CR_KEPT], held[N48CR_HELD]; int nr, nh; uint32_t most[2], more, over[2], one[2]; uint64_t when[2]; int wide; } n48cr;   // most: the largest use so far; more: sixteenths added to what is counted, after one has grown unnoticed all the same; over: uses at least this large are held although they had all the room there is, 0: none; one, when: the last use that outgrew all of it; wide: hold every one that counts as larger, as before (n48m-widehold)
 static inline n48cr_cb n48cr_new(uint64_t cb) { return (n48cr_cb){ cb, { N48CR_BYTES0, N48CR_WORDS0 } }; }
 static inline int n48cr_fits(const n48cr_cb *c, const uint32_t need[2]) { return need[0] <= c->has[0] && need[1] <= c->has[1]; }
 static inline int n48cr_used(n48cr *r, const n48cr_cb *c, const uint32_t work[2]) {   // After a use. 1: it may have outgrown some of its memory
     static const uint32_t top[2] = { N48CR_BYTES1, N48CR_WORDS1 }; uint32_t need[2]; int over = 0;
     for (int i = 0; i < 2; i++) {
         const uint64_t w = (uint64_t)work[i] * (16u + r->more) / 16u; need[i] = w < top[i] ? (uint32_t)w : top[i];   // More than there can be room for: the count is generous, so it counts as fitting when it has all there is, until one is missed
-        if (w > top[i] && r->over) over = 1;
+        if (w > top[i] && (r->wide || (r->over[i] && work[i] >= r->over[i]))) over = 1;
         if (need[i] > r->most[i]) r->most[i] = need[i];
     }
     return over || !n48cr_fits(c, need);
 }
-static inline void n48cr_missed(n48cr *r, const uint32_t work[2]) {   // It had grown although it could not: count more from now on, at most three times as much. When it had all the room there is, hold every one that large
-    for (int i = 0; i < 2; i++) if ((uint64_t)work[i] * (16u + r->more) / 16u > (i ? N48CR_WORDS1 : N48CR_BYTES1)) { r->over = 1; return; }
-    if (r->more < 32u) r->more += 8u;
+static inline void n48cr_missed(n48cr *r, const uint32_t work[2], uint64_t now) {   // It had grown although it could not: count more from now on, at most three times as much. When it had all the room there is and is the second one, hold those as large as the smaller of the two
+    int all = 0;
+    for (int i = 0; i < 2; i++) if ((uint64_t)work[i] * (16u + r->more) / 16u > (i ? N48CR_WORDS1 : N48CR_BYTES1)) {
+        if (r->one[i] && now - r->when[i] < N48CR_AGAIN) { const uint32_t least = work[i] < r->one[i] ? work[i] : r->one[i]; if (!r->over[i] || least < r->over[i]) r->over[i] = least; }
+        r->one[i] = work[i]; r->when[i] = now; all = 1;
+    }
+    if (!all && r->more < 32u) r->more += 8u;
 }
 static inline void n48cr_goal(const n48cr *r, uint32_t goal[2]) {   // How much room is made
     const uint64_t b = ((uint64_t)r->most[0] * 3u / 2u + 65535u) / 65536u * 65536u, w = (uint64_t)r->most[1] * 3u / 2u;

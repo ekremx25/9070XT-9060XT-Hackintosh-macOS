@@ -456,6 +456,7 @@ N48_SHARED void n48bk_even(uint64_t frame);
 // n48_cbroom.h
 N48_SHARED extern BOOL n48cr_on; N48_SHARED extern _Atomic int n48cr_waiting; N48_SHARED extern _Atomic uint64_t n48cr_since;   // waiting: held ones of all queues, since: the oldest
 N48_SHARED extern PFN_vkCmdUpdateBuffer n48cr_put;
+N48_SHARED extern BOOL n48cr_wide;   // every large one is held after the first that outgrew its room. On: /private/tmp/n48m-widehold
 N48_SHARED void n48cr_idle(void);   // at the end of a completion: resets held ones while the GPU has nothing of this process
 struct N48WW_s { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; };
 N48_SHARED extern struct N48WW_s N48WW;

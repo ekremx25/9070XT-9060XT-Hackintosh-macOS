@@ -250,7 +250,7 @@ void n48cr_idle(void) {
     pthread_mutex_init(&_plk, NULL); _rcl = OS_UNFAIR_LOCK_INIT;
     if (n48cr_on && n48b_on()) {
         pthread_mutex_lock(&n48cr_qmu); int k = 0; while (k < n48cr_nq && n48cr_q[k]) k++;
-        if (k < 8 && (_cr = (n48cr *)calloc(1, sizeof *_cr))) { n48cr_q[k] = self; if (k == n48cr_nq) n48cr_nq++; }
+        if (k < 8 && (_cr = (n48cr *)calloc(1, sizeof *_cr))) { _cr->wide = n48cr_wide; n48cr_q[k] = self; if (k == n48cr_nq) n48cr_nq++; }
         pthread_mutex_unlock(&n48cr_qmu);
     }
     N48LOG("N48CommandQueue %p: pool %p", (__bridge void *)self, (void *)_pool);
@@ -271,8 +271,8 @@ N48_DNR(N48CommandQueue)
     return late != 0;
 }
 - (void)n48Missed:(const n48cr_cb *)c work:(const uint32_t *)work took:(uint64_t)ns {
-    static _Atomic unsigned times; os_unfair_lock_lock(&_rcl); n48cr_missed(_cr, work); const uint32_t more = _cr->more; const int over = _cr->over; os_unfair_lock_unlock(&_rcl); const unsigned k = atomic_fetch_add(&times, 1) + 1;
-    if (k <= 100) N48LOG("T1 keep: missed %u: a reset took %.1f ms with work queued | counted %u bytes %u words, room for %u bytes %u words | from now on %u sixteenths are added%s", k, (double)ns / 1e6, work[0], work[1], c->has[0], c->has[1], more, over ? ", and the largest are always held" : "");
+    static _Atomic unsigned times; os_unfair_lock_lock(&_rcl); n48cr_missed(_cr, work, n48_now()); const uint32_t more = _cr->more, from[2] = { _cr->over[0], _cr->over[1] }; os_unfair_lock_unlock(&_rcl); const unsigned k = atomic_fetch_add(&times, 1) + 1;
+    if (k <= 100) N48LOG("T1 keep: missed %u: a reset took %.1f ms with work queued | counted %u bytes %u words, room for %u bytes %u words | from now on %u sixteenths are added, and held from %u bytes or %u words (0: not at all)", k, (double)ns / 1e6, work[0], work[1], c->has[0], c->has[1], more, from[0], from[1]);
 }
 - (BOOL)n48GiveRoom:(n48cr_cb)c later:(BOOL)later {
     if (later) {
