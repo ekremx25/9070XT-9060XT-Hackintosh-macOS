@@ -481,6 +481,7 @@
                     }
                 }
             }
+            _info.bytes = [self n48DrawBytes];
             _info.plain = !_gl92 && !_fallback && !_fetch && !_m3Heap && !_b284 && !(_npbV && _pbV[0].embedded_head) && !(_npbF && _pbF[0].embedded_head) &&
                 n48_mesh_draw_allowed(nil, self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self);
             atomic_store_explicit(&_info.ready, 1, memory_order_release);
@@ -659,13 +660,20 @@
     [_lock unlock];
 }
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk {
-    NSNumber *k = @((uint64_t)topo | ((uint64_t)cull << 8) | ((uint64_t)front << 16) | ((uint64_t)dk << 24));
+    const uint64_t key = (uint64_t)topo | ((uint64_t)cull << 8) | ((uint64_t)front << 16) | ((uint64_t)dk << 24);
+    const BOOL lean = !_lolVS && (n48fx_on & N48FX_LEAN);   // a linked pipeline of n48_lolpipes.inc is replaced later
+    if (lean) for (int i = 0; i < 8; i++) { VkPipeline p = atomic_load_explicit(&_vc[i].p, memory_order_acquire); if (!p) break; if (_vc[i].key == key) return p; }
+    NSNumber *k = @(key);
     [_lock lock];
     NSValue *v = _variants[k];
     if (!v) {
         NSError *e = nil; VkPipeline p = [self n48Build:topo cull:cull front:front ds:dk error:&e];
         if (!p) N48LOG("pipeline variant (topology %d cull %d front %d) failed: %s", topo, cull, front, e.localizedDescription.UTF8String);
         else { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; N48LOG("pipeline variant topology %d cull %d front %d created", topo, cull, front); }
+    }
+    if (lean && v) for (int i = 0; i < 8; i++) {
+        if (!atomic_load_explicit(&_vc[i].p, memory_order_relaxed)) { _vc[i].key = key; atomic_store_explicit(&_vc[i].p, (VkPipeline)v.pointerValue, memory_order_release); break; }
+        if (_vc[i].key == key) break;
     }
     [_lock unlock];
     return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;

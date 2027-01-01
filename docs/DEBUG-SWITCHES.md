@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-247 names.
+248 names.
 
 | Name | Read by |
 |---|---|
@@ -119,6 +119,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nolatereset` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nolayered` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nolayerwrite` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nolean` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nolin213` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nolinalias215` | **metal/navi48metal**: `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/tmp/n48m-nolinopt` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |

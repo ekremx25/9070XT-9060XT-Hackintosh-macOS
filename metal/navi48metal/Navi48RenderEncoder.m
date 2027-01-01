@@ -387,6 +387,9 @@ N48_DNR(N48RenderEncoder)
 
 // ---- state ----
 - (void)setRenderPipelineState:(id)pso {
+    if ((_fx & N48FX_LEAN) && !_gl92Draw && n48cb_known(_cb, pso, N48HS_PIPELINE)) {   // X-Plane has OpenGL beside Metal: a pipeline of that side goes the long way, and so does the next one
+        if (!_gl92Live || ![pso n48GL92]) { if (_pso != pso) _pso = pso; return; }
+    }
     if (![pso isKindOfClass:[N48RenderPipelineState class]]) {
         N48LOG("setRenderPipelineState: not an N48RenderPipelineState");
         if (!n48_is_ws()) {   // (n48_psodiag.h) what was passed and by whom
@@ -431,6 +434,7 @@ N48_DNR(N48RenderEncoder)
 - (void)setStencilReferenceValue:(uint32_t)v { _sref[0] = _sref[1] = v; }
 - (void)setDepthStencilState:(id)s {   // bundle 10: recorded; read at every draw of a pipeline that has a depth/stencil attachment (a colour-only pipeline never looks at it)
     if (!s) { _dsi = n48_dsinfo_default(); return; }
+    if ((_fx & N48FX_LEAN) && n48cb_known(_cb, s, N48HS_DEPTH)) { _dsi = [(N48DepthStencilState *)s n48Info]; return; }
     if (![s isKindOfClass:[N48DepthStencilState class]]) { N48LOG("setDepthStencilState: not an N48DepthStencilState"); return; }
     _dsi = [(N48DepthStencilState *)s n48Info]; [_cb n48Retain:s];
 }
@@ -463,7 +467,31 @@ N48_ENCODER_NOOPS
 - (void)insertDebugSignpost:(NSString *)s { (void)s; }
 
 - (N48StageState *)n48Stage:(BOOL)frag { return frag ? &_sf : &_sv; }
+// The setters for N48FX_LEAN. NO = an index or object that is refused, or tables in use: nothing was done, the setter goes on as before.
+// The parts of the object that the draw reads are fetched ahead: they are rarely in the cache when it is bound.
+static BOOL n48lean_buffer(__unsafe_unretained N48RenderEncoder *e, __unsafe_unretained id buf, NSUInteger off, NSUInteger i, unsigned s) {
+    if (i >= 31 || n48v_active()) return NO;
+    N48BufSlot *slot = &(s ? &e->_sf : &e->_sv)->buf[i];
+    if (slot->b == buf) { slot->off = off; n48sd_off(&e->_sd[s].chg, (uint32_t)i); return YES; }
+    __unsafe_unretained N48Buffer *b = buf;
+    if (b) { __builtin_prefetch(&b->_vkbuf); __builtin_prefetch(&b->_uid); __builtin_prefetch(&b->_impG); if (!n48cb_known(e->_cb, buf, N48HS_BUFFER)) return NO; }
+    n48sd_buf(&e->_sd[s].chg, (uint32_t)i); *slot = (N48BufSlot){ b, off }; return YES;
+}
+static BOOL n48lean_texture(__unsafe_unretained N48RenderEncoder *e, __unsafe_unretained id tex, NSUInteger i, unsigned s) {
+    if (i >= 128) return NO;
+    __unsafe_unretained N48Texture *t = tex; N48StageState *st = s ? &e->_sf : &e->_sv; if (st->tex[i] == t) return YES;
+    if (t) { __builtin_prefetch(&t->_layout); __builtin_prefetch(&t->_ios); __builtin_prefetch(&t->_root); __builtin_prefetch(&t->_hostBuf); __builtin_prefetch(&t->_hpHeap); __builtin_prefetch(&t->_disp);
+        if (!n48cb_known(e->_cb, tex, N48HS_TEXTURE)) return NO; }
+    n48sd_tex(&e->_sd[s].chg, (uint32_t)i); n48sd_tex(&e->_sx[s].chg, (uint32_t)i); st->tex[i] = t; return YES;
+}
+static BOOL n48lean_sampler(__unsafe_unretained N48RenderEncoder *e, __unsafe_unretained id smp, NSUInteger i, unsigned s) {
+    if (i >= 16) return NO;
+    N48StageState *st = s ? &e->_sf : &e->_sv; if (st->smp[i] == smp) return YES;
+    if (smp && !n48cb_known(e->_cb, smp, N48HS_SAMPLER)) return NO;
+    n48sd_smp(&e->_sd[s].chg, (uint32_t)i); st->smp[i] = smp; return YES;
+}
 - (void)n48SetBuffer:(__unsafe_unretained id)buf offset:(NSUInteger)off index:(NSUInteger)i frag:(BOOL)f {
+    if ((_fx & N48FX_LEAN) && n48lean_buffer(self, buf, off, i, f ? 1 : 0)) return;
     // GLD owns the argument during this call. A new binding still enters _refs
     // before returning. Preserve a strong local if unbinding a function table.
     __attribute__((objc_precise_lifetime)) id hold = (_fx & N48FX_DIRECT) || (_glBindings && N48DO.glBorrow && !n48v_active()) ? nil : buf;
@@ -497,6 +525,7 @@ N48_ENCODER_NOOPS
     if ([_cb n48Bytes:p length:n buffer:&b offset:&off]) [self n48SetBuffer:b offset:off index:i frag:f];
 }
 - (void)n48SetTexture:(__unsafe_unretained id)t index:(NSUInteger)i frag:(BOOL)f {
+    if ((_fx & N48FX_LEAN) && n48lean_texture(self, t, i, f ? 1 : 0)) return;
     __attribute__((objc_precise_lifetime)) id hold = _fx & N48FX_DIRECT ? nil : t; (void)hold;   // The caller holds the argument during this call
     if (i >= 128) { [_cb n48Fail:@"texture index >= 128"]; return; }
     if ((_glBindings || _pdOn) && (f ? &_sf : &_sv)->tex[i] == t) return;
@@ -506,6 +535,7 @@ N48_ENCODER_NOOPS
     [self n48Stage:f]->tex[i] = t; [_cb n48Retain:t];
 }
 - (void)n48SetSampler:(__unsafe_unretained id)s index:(NSUInteger)i frag:(BOOL)f {
+    if ((_fx & N48FX_LEAN) && n48lean_sampler(self, s, i, f ? 1 : 0)) return;
     __attribute__((objc_precise_lifetime)) id hold = _fx & N48FX_DIRECT ? nil : s; (void)hold;
     if (i >= 16) { [_cb n48Fail:@"sampler index >= 16"]; return; }
     if ((_glBindings || _pdOn) && (f ? &_sf : &_sv)->smp[i] == s) return;
@@ -702,13 +732,28 @@ static inline const VkImageLayout *n48fx_plain(__unsafe_unretained N48Texture *t
     const VkImageLayout l = n48fx_lay(r); if (l == VK_IMAGE_LAYOUT_UNDEFINED) return NULL;
     *want = l; return &r->_layout;
 }
+// N48FX_LEAN. A texture that is not plain only because it, or its root, is placed in a heap: where its layout is kept, and the layout a sampled use needs; NULL = something else.
+// For such a texture -n48NeedTex:layout: touches the placement(s) and compares the layout (n48_ios_touch, -n48CBRead: and the display steps do nothing without a surface or a buffer behind it).
+static inline const VkImageLayout *n48fx_placed(__unsafe_unretained N48Texture *t, VkImageLayout *want) {
+    __unsafe_unretained N48Texture *r = t->_root ? t->_root : t;
+    if (t->_ios || t->_hostBuf || t->_disp || r->_ios || r->_hostBuf || r->_disp || (r != t && r->_root) || !r->_img || !(t->_hpHeap || r->_hpHeap)) return NULL;
+    const VkImageLayout l = n48fx_lay(t); if (l == VK_IMAGE_LAYOUT_UNDEFINED) return NULL;
+    *want = l; return &r->_layout;
+}
+static inline void n48fx_touch(__unsafe_unretained N48Texture *t) {   // what -layout does before it answers
+    if (t->_hpHeap && n48_heap_touch_seen(t->_hpHeap, t->_hpId, &t->_hpSeen)) t->_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    __unsafe_unretained N48Texture *r = t->_root;
+    if (r && r->_hpHeap && n48_heap_touch_seen(r->_hpHeap, r->_hpId, &r->_hpSeen)) r->_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
 // The textures of one stage before a draw. A plain texture that is in its layout needs no visit, the first time neither.
 static void n48fx_textures(__unsafe_unretained N48RenderEncoder *e, int s, const N48PsoInfo *pi, const N48StageState *st, __unsafe_unretained id dev) {
     const n48sd_use *u = &pi->use[s]; n48sd_texs *m = &e->_sx[s]; const N48PB *pb = pi->pb[s];
     if (!(e->_fx & N48FX_SAME) || !u->simple) { m->pb = NULL; [e n48EachTex:pb n:pi->n[s] state:st dev:dev]; return; }
     if (!u->ntex) return;
-    if (n48sd_texs_ok(m, pb, u)) { e->_tmSkipped += m->n; return; }
-    m->pb = NULL; uint32_t c = 0; BOOL all = YES; const BOOL dir = (e->_fx & N48FX_DIRECT) != 0;
+    if (n48sd_texs_ok(m, pb, u) && (!m->epoch || m->epoch == atomic_load_explicit(&n48_heap_epoch, memory_order_acquire))) { e->_tmSkipped += m->n; return; }
+    m->pb = NULL; uint32_t c = 0; BOOL all = YES; const BOOL dir = (e->_fx & N48FX_DIRECT) != 0, lean = (e->_fx & N48FX_LEAN) != 0;
+    // Textures in heaps too, as long as the counter of the heaps stands where it stood before the first of them was touched: then every one is still in its place.
+    const uint64_t epoch = lean ? atomic_load_explicit(&n48_heap_epoch, memory_order_acquire) : 0; BOOL placed = NO;
     for (uint32_t i = 0; i < pi->n[s]; i++) {
         if (pb[i].type != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) continue;
         for (uint32_t k = 0; k < pb[i].count; k++) {
@@ -717,14 +762,17 @@ static void n48fx_textures(__unsafe_unretained N48RenderEncoder *e, int s, const
             n48tm_ent *en = &e->_tm[s][ix]; const void *key = (__bridge const void *)t;
             if (!n48tm_known(en, key)) {
                 VkImageLayout want = VK_IMAGE_LAYOUT_UNDEFINED; const VkImageLayout *live = dir ? n48fx_plain(t, &want) : [t n48PlainSampleLayout:&want];
-                n48tm_note(en, key, live, want, (uint64_t)(uintptr_t)(dir ? t->_view : [t vkView]));
+                const VkImageLayout *heap = live || !lean ? NULL : n48fx_placed(t, &want);
+                n48tm_note(en, key, live, want, (uint64_t)(uintptr_t)(dir ? t->_view : [t vkView])); en->placed = heap;
             }
-            if (n48tm_current(en, key)) e->_tmSkipped++; else { e->_tmVisited++; [e n48NeedTex:t layout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL]; }
-            if (en->live && c < N48SD_TEX) { m->t[c].live = en->live; m->t[c].want = en->want; c++; } else all = NO;
+            const unsigned *at = en->live; if (!at && lean && en->placed) { at = en->placed; placed = YES; n48fx_touch(t); }
+            if (at && *at == en->want) e->_tmSkipped++; else { e->_tmVisited++; [e n48NeedTex:t layout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL]; }
+            if (at && c < N48SD_TEX) { m->t[c].live = at; m->t[c].want = en->want; c++; } else all = NO;
         }
     }
     for (uint32_t i = 0; i < c && all; i++) all = *m->t[i].live == m->t[i].want;
-    if (all) { m->n = c; m->pb = pb; n48sd_none(&m->chg); }
+    if (all && placed && atomic_load_explicit(&n48_heap_epoch, memory_order_acquire) != epoch) all = NO;
+    if (all) { m->n = c; m->pb = pb; m->epoch = placed ? epoch : 0; n48sd_none(&m->chg); }
 }
 // The words of n48DcStage for a simple stage, in the same order.
 static void n48fx_sig(n48dc_psig *sig, const N48PB *pb, uint32_t n, const N48StageState *st) {
@@ -1173,7 +1221,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
             } else packedVB = VK_NULL_HANDLE;
         }
     }
-    if (n48cr_on) { _crBytes += [_pso n48DrawBytes]; _crDraws++; }   // n48_cbroom.h
+    if (n48cr_on) { _crBytes += pi && (_fx & N48FX_LEAN) ? pi->bytes : [_pso n48DrawBytes]; _crDraws++; }   // n48_cbroom.h
     if (_dcOn) {   // P5b item 2: RADV's radv_CmdBindPipeline re-marks descriptors dirty and re-binds dynamic state even for the same pipeline; viewport / scissor / blend are set below every draw anyway
         _dc.draws++;
         if (!n48dc_enc_pipe_same(&_dc, (uint64_t)(uintptr_t)vkp)) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkp);
@@ -1279,8 +1327,25 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
     }
     return YES;
 }
+// The two indirect draws for N48FX_LEAN. NO = something is refused, or the pipeline is a placeholder: nothing was drawn, the long way decides.
+static BOOL n48lean_indirect(__unsafe_unretained N48RenderEncoder *e, NSUInteger prim, BOOL indexed, NSUInteger it, __unsafe_unretained id ib, NSUInteger ioff, __unsafe_unretained id args, NSUInteger off) {
+    __unsafe_unretained N48CommandBuffer *cb = e->_cb;
+    if ((e->_amp263n > 1 && !e->_amp263in) || e->_ended || cb->_encErr || !e->_pso || prim > 4 || !(indexed ? n48_DrawIndexedIndirect != NULL : n48_DrawIndirect != NULL)) return NO;
+    if (!n48cb_known(cb, args, N48HS_BUFFER)) return NO;
+    __unsafe_unretained N48Buffer *a = args, *x = ib;
+    if (a->_dev != e->_devU || !n48i_bounds(a->_len, off, indexed ? 1 : 0) || n48i_draw((unsigned)prim, N48R.indirectFirstInstance, 1, 1) != N48I_GPU) return NO;
+    if (indexed && (it > 1 || !n48cb_known(cb, ib, N48HS_BUFFER) || x->_dev != e->_devU || !n48i_index(x->_len, ioff, (unsigned)it))) return NO;
+    if ([e->_pso n48Real] || ![e->_pso n48IndirectReady]) return NO;
+    e->_dvc = 0; if (![e n48PrepareDraw:n48_topo((MTLPrimitiveType)prim)]) return YES;
+    VkCommandBuffer cmd = cb->_pser ? cb->_vk : [cb vk];
+    if (!indexed) { n48_DrawIndirect(cmd, n48fx_vkb(a), off, 1, sizeof(VkDrawIndirectCommand)); return YES; }
+    const VkBuffer xb = n48fx_vkb(x);
+    if (!(e->_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&e->_dc, (uint64_t)(uintptr_t)xb, (uint64_t)ioff, (uint32_t)it)) vkCmdBindIndexBuffer(cmd, xb, ioff, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+    n48_DrawIndexedIndirect(cmd, n48fx_vkb(a), off, 1, sizeof(VkDrawIndexedIndirectCommand)); return YES;
+}
 // M59: no argument readback, no guessed CPU counts, including zero-count GPU commands.
-- (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
+- (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(__unsafe_unretained id)buffer indirectBufferOffset:(NSUInteger)offset {
+    if ((_fx & N48FX_LEAN) && n48lean_indirect(self, (NSUInteger)t, NO, 0, nil, 0, buffer, offset)) return;
     if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,0)) return;
@@ -1294,7 +1359,8 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
     _dvc=0; // GPU count unknown: instrumentation only; never a draw skip decision
     if ([self n48PrepareDraw:n48_topo(t)]) n48_DrawIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndirectCommand));
 }
-- (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(__unsafe_unretained id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(__unsafe_unretained id)buffer indirectBufferOffset:(NSUInteger)offset {
+    if ((_fx & N48FX_LEAN) && n48lean_indirect(self, (NSUInteger)t, YES, (NSUInteger)it, ib, off, buffer, offset)) return;
     if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexType:it indexBuffer:ib indexBufferOffset:off indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect indexed draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,1)) return;
@@ -1341,7 +1407,8 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(__unsafe_unretained id)ib indexBufferOffset:(NSUInteger)off instanceCount:(NSUInteger)ic baseVertex:(NSInteger)bv baseInstance:(NSUInteger)bi {
     const BOOL dir = (_fx & N48FX_DIRECT) != 0; __attribute__((objc_precise_lifetime)) id hold = dir ? nil : ib; (void)hold;
     if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:off instanceCount:ic baseVertex:bv baseInstance:bi]; }]; return; }
-    if (![ib isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"drawIndexedPrimitives: index buffer is not an N48Buffer"]; return; }
+    const BOOL lean = (_fx & N48FX_LEAN) != 0; if (lean && ib) { __unsafe_unretained N48Buffer *x = ib; __builtin_prefetch(&x->_vkbuf); __builtin_prefetch(&x->_impG); __builtin_prefetch(&x->_hpHeap); }
+    if (lean ? !n48cb_known(_cb, ib, N48HS_BUFFER) : ![ib isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"drawIndexedPrimitives: index buffer is not an N48Buffer"]; return; }
     NSUInteger isz = it == MTLIndexTypeUInt32 ? 4 : 2;
     if (off % isz) { [_cb n48Fail:@"index buffer offset is not a multiple of the index size"]; return; }
     _dvc = c * (ic ? ic : 1);
@@ -1349,7 +1416,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
     { VkBuffer ivb = dir ? n48fx_vkb((N48Buffer *)ib) : [(N48Buffer *)ib vkBuffer];   // The same index buffer at the same offset is neither retained nor bound again in this pass
       if (_ptq && _gl92Draw) _ptIB[[(N48Buffer *)ib n48PTDomain]] += _dvc;
       if (!(_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&_dc, (uint64_t)(uintptr_t)ivb, (uint64_t)off, (uint32_t)it)) {
-          if (dir) n48cb_hold(_cb, ib); else [_cb n48Retain:ib];
+          if (lean) {} else if (dir) n48cb_hold(_cb, ib); else [_cb n48Retain:ib];
           vkCmdBindIndexBuffer([_cb vk], ivb, off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); } }
     vkCmdDrawIndexed(dir && _cb->_pser ? _cb->_vk : [_cb vk], (uint32_t)c, (uint32_t)ic, 0, (int32_t)bv, (uint32_t)bi);
     if (_pbOn) [self n48Probe];

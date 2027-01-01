@@ -143,6 +143,7 @@ typedef struct {
     VkFormat dsVk; unsigned samples; VkPipelineLayout layout; VkDescriptorSetLayout dsl[2];
     uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
     BOOL hasStencil; n48sd_use use[2];   // n48_samedraw.h: the slots each stage reads
+    uint32_t bytes;   // n48DrawBytes
 } N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
     N48PsoInfo _info;
@@ -165,6 +166,7 @@ typedef struct {
     char _vnm[64], _fnm[64];   // native #12 P1: vertex / fragment function names (CoreDisplay's final pass = fragment "GPUPass")
     n48pc_t _pc; MTLPixelFormat _dpf, _spf; VkFormat _dsVk; unsigned _dsAsp;   // bundle 10: fixed config (samples, dynamic states, depth bias), the depth / stencil attachment formats, the attachment's VkFormat (UNDEFINED = none) and aspects
     MTLRenderPipelineDescriptor *_hsDesc; _Atomic(uintptr_t) _realp;   // hot-swap: creation descriptor (fallback only); the published real object (+1, written once)
+    struct { uint64_t key; _Atomic(VkPipeline) p; } _vc[8];   // N48FX_LEAN: the first variants, written once under _lock, the pipeline last
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)err;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d noFallback:(BOOL)nofb error:(NSError **)err;

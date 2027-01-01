@@ -49,7 +49,7 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
-    uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
+    uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs (n48_heldset.h)
     uintptr_t _glRecent[32]; BOOL _glRefs; // non-owning; exact hits are already in _refs
     NSMutableArray *_refs; BOOL _heapNoted; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
@@ -154,6 +154,8 @@ static inline void n48cbl_unlock_(os_unfair_lock **l) { os_unfair_lock_unlock(*l
 - (void)setFence:(VkFence)f;
 - (void)n48Retain:(id)o;
 N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o);   // -n48Retain:, without references of its own
+// The command buffer holds `o` and `o` is of this kind (N48HS_*). NO = nil or something else: nothing was done. Only the first bind of an object in a command buffer asks the object.
+N48_SHARED BOOL n48cb_learn(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o, unsigned kind);
 - (BOOL)n48ResolveEmbedded:(const N48PB *)pb count:(uint32_t)n state:(N48StageState *)st;
 - (void)n48Fail:(NSString *)why;
 - (NSError *)n48Error;
@@ -165,6 +167,7 @@ N48_SHARED void n48cb_hold(__unsafe_unretained N48CommandBuffer *cb, __unsafe_un
 - (void)n48WB210Flush;
 - (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
+static inline BOOL n48cb_known(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained id o, unsigned kind) { return n48hs_known(cb->_rset, cb->_rcap, (uintptr_t)(__bridge void *)o, kind) || n48cb_learn(cb, o, kind); }
 #define N48B_MAX 32
 #define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
 @interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut, gpuDone; }
@@ -372,6 +375,7 @@ N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, voi
     VkDescriptorBufferInfo _batchInfo[9]; // one common input followed by eight outputs
     uint64_t _indexBatched, _indexSaved, _prepScans;
     BOOL _glBindings;
+    unsigned _fx;   // N48FX_*, for this encoder
     n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
 - (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)

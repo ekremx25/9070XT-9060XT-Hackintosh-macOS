@@ -95,6 +95,7 @@
 #include "n48_texmemo.h"   // Which bound textures a draw need not visit again (host test: test-texmemo.c)
 #include "n48_cbroom.h"    // Which finished command buffers may be reset at once (host test: test-cbroom.c)
 #include "n48_even.h"      // When an application ahead of the GPU waits for it (host test: test-even.c)
+#include "n48_heldset.h"   // The objects a command buffer holds (host test: test-heldset.c)
 #include "n48_setcache.h"  // Descriptor sets kept across command buffers (host test: test-setcache.c)
 #include "n48_samedraw.h"  // Which steps of a draw can be left out because nothing they read has changed (host test: test-samedraw.c)
 #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)

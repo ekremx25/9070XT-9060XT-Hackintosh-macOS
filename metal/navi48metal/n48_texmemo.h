@@ -18,13 +18,15 @@
 
 #define N48TM_SLOTS 128u   // N48StageState.tex
 
-typedef struct { const void *tex; const unsigned *live; uint64_t view; unsigned want; } n48tm_ent;
+// placed: the same for a texture that is only not plain because it (or its root) is placed in a heap; whoever reads it must have touched the
+// placement first, as -layout does.
+typedef struct { const void *tex; const unsigned *live; uint64_t view; unsigned want; const unsigned *placed; } n48tm_ent;
 
 // The entry describes this object (its view handle and, when plain, where its layout is kept).
 static inline int n48tm_known(const n48tm_ent *e, const void *tex) { return tex && e->tex == tex; }
 // The visit would do nothing. The object is compared first: `live` is read only while that object is bound.
 static inline int n48tm_current(const n48tm_ent *e, const void *tex) { return n48tm_known(e, tex) && e->live && *e->live == e->want; }
 static inline void n48tm_note(n48tm_ent *e, const void *tex, const unsigned *live, unsigned want, uint64_t view) {
-    e->tex = tex; e->live = live; e->want = want; e->view = view;
+    e->tex = tex; e->live = live; e->want = want; e->view = view; e->placed = 0;
 }
 #endif

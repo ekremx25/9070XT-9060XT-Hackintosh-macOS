@@ -179,6 +179,7 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,1); N48LOGR("N48ComputeEncoder %p", (__bridge void *)self);
     _glBindings = N48DO.glBindings && atomic_load_explicit(&n48gl_live, memory_order_relaxed);
     _ptq = n48pt_begin(_cb) + 1u;
+    _fx = object_getClass(_cb) == [N48CommandBuffer class] ? n48fx_on : 0;
     n48ch_init(&_ch);   // every earlier encoder ended with n48_full_barrier: nothing is outstanding
     return self;
 }
@@ -245,6 +246,9 @@ N48_DNR(N48ComputeEncoder)
     _cl219 = objc_getAssociatedObject(p, &n48cl219_key) ? 3u : 0u;
 }
 - (void)setBuffer:(__unsafe_unretained id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
+    if ((_fx & N48FX_LEAN) && i < 31 && b && !_cl219 && !n48v_active()) {
+        if (n48cb_known(_cb, b, N48HS_BUFFER)) { _st.buf[i].b = b; _st.buf[i].off = o; return; }
+    }
     __attribute__((objc_precise_lifetime)) id hold = _glBindings && N48DO.glBorrow && !_cl219 && !n48v_active() ? nil : b;
     (void)hold;
     if (_cl219) { if (i < _cl219) return; i -= _cl219; }   // OpenCL-mode pipeline (setBytes comes through here too)
@@ -273,12 +277,14 @@ N48_DNR(N48ComputeEncoder)
         }
     }
 }
-- (void)setTexture:(id)t atIndex:(NSUInteger)i {
+- (void)setTexture:(__unsafe_unretained id)t atIndex:(NSUInteger)i {
+    if ((_fx & N48FX_LEAN) && i < 128 && t && n48cb_known(_cb, t, N48HS_TEXTURE)) { _st.tex[i] = t; return; }
     if (i >= 128 || (t && ![t isKindOfClass:[N48Texture class]])) { [_cb n48Fail:@"compute setTexture: bad index or class"]; return; }
     _st.tex[i] = t; [_cb n48Retain:t];
 }
 - (void)setTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setTexture:t[k] atIndex:r.location + k]; }
-- (void)setSamplerState:(id)s atIndex:(NSUInteger)i {
+- (void)setSamplerState:(__unsafe_unretained id)s atIndex:(NSUInteger)i {
+    if ((_fx & N48FX_LEAN) && i < 16 && s && n48cb_known(_cb, s, N48HS_SAMPLER)) { _st.smp[i] = s; return; }
     if (i >= 16 || (s && ![s isKindOfClass:[N48SamplerState class]])) { [_cb n48Fail:@"compute setSamplerState: bad index or class"]; return; }
     _st.smp[i] = s; [_cb n48Retain:s];
 }
@@ -659,7 +665,7 @@ static void n48r303_log_locked(uint64_t now) {
             || tpt.width * tpt.height * tpt.depth > lm->maxComputeWorkGroupInvocations) {
             [_cb n48Fail:[NSString stringWithFormat:@"threadsPerThreadgroup %lux%lux%lu is zero or outside the RADV limits (per axis %u,%u,%u; invocations %u)", (unsigned long)tpt.width, (unsigned long)tpt.height, (unsigned long)tpt.depth,
                           lm->maxComputeWorkGroupSize[0], lm->maxComputeWorkGroupSize[1], lm->maxComputeWorkGroupSize[2], lm->maxComputeWorkGroupInvocations]]; return; }
-        if (tpt.width != nom[0] || tpt.height != nom[1] || tpt.depth != nom[2])
+        if (!(_fx & N48FX_LEAN) && (tpt.width != nom[0] || tpt.height != nom[1] || tpt.depth != nom[2]))
             N48LOGR("compute dispatch: threadsPerThreadgroup %lux%lux%lu overrides the translated local size %ux%ux%u (spec ids 0..2)", (unsigned long)tpt.width, (unsigned long)tpt.height, (unsigned long)tpt.depth, nom[0], nom[1], nom[2]);
         nom[0] = (uint32_t)tpt.width; nom[1] = (uint32_t)tpt.height; nom[2] = (uint32_t)tpt.depth;
     } else if (tpt.width != nom[0] || tpt.height != nom[1] || tpt.depth != nom[2]) {
