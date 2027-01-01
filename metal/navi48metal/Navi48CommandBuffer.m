@@ -628,6 +628,7 @@ BOOL n48_linopt_on(void) {
 static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
 BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
     t = [t n48Base];
+    const BOOL pan = atomic_load_explicit(&n48pan_any, memory_order_relaxed) && n48pan_touch(cb, t, need, write, endPass);
     if (write && !n48_is_ws() && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // The first write of this command buffer to the surface
     if (!write && need && n48_is_ws() && n48rw_active() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // WindowServer reads a surface only when no write to it is pending
     struct n48sh_e *se_ = [t n48Shadow];
@@ -635,7 +636,7 @@ BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, v
     const BOOL first = [cb n48IOFirstTouch:t];
     if (first && need && !write && n48_is_ws() && [t n48IOSLinear]) n48so305_pages([t n48IOSRef], [t n48ShWhy]);
     const n48ia_act d = [cb n48IOAlias:t need:need write:write];
-    BOOL did = NO;
+    BOOL did = pan;
     const BOOL stale213 = !first && [cb n48LinStaleTake:t];   // The buffer under this linear texture was written since the image was copied
     if (d.flush && [cb n48SHFlush:d.flush endPass:endPass]) did = YES;   // A dirty shadow of this surface goes back to the pages first (every process, WindowServer too)
     if (!n48_ioalias_acts()) {
@@ -875,6 +876,7 @@ void n48if_drop(void *cb) {
     }
     pthread_mutex_unlock(&n48if_mu);
 }
+#include "n48_panels.inc"
 int n48ser243_on(void) {   // Decided once per process
     static _Atomic int st; int v = atomic_load(&st);
     if (!v) { v = access("/private/tmp/n48m-noser243", F_OK) == 0 ? 1 : 2; atomic_store(&st, v); }

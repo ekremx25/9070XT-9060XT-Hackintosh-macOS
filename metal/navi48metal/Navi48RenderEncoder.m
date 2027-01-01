@@ -58,6 +58,7 @@ static BOOL n48_zero284_on(void) {
         const BOOL plane3d = [t n48Rt3D] && ca.depthPlane < MAX((NSUInteger)1, [t depth] >> lvl);   // A depth plane of a 3D render target
         if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || (ca.depthPlane != 0 && !plane3d)) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); goto fail; }
         if (na == 0) { _w = (uint32_t)MAX((NSUInteger)1, t.width >> lvl); _h = (uint32_t)MAX((NSUInteger)1, t.height >> lvl); }
+        N48Texture *const given = t; t = n48pan_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // n48_panels.h
         [_cb n48SHInRP:YES];   // A shadow attachment that loads its contents is written back by the rows its draws cover
         n48_ios_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // 11h.6: IOSurface contents are never discarded (only Clear skips the upload)
         [_cb n48SHInRP:NO];
@@ -66,7 +67,7 @@ static BOOL n48_zero284_on(void) {
             if ([tb n48IsIOS] && [tb n48IOSLinear] && ![tb n48Shadow] && ![tb n48HostBuf]) { n48_full_barrier([_cb vk]); [_cb n48MarkHeadBarrier]; }
         }
         [_cb n48DispNote:t bits:(N48DF_W_PASS | (ca.loadAction == MTLLoadActionClear ? N48DF_W_CLEAR : 0)) pso:nil];   // native #12 P1
-        BOOL load = (ca.loadAction == MTLLoadActionLoad || ([[t n48Base] n48IsIOS] && ca.loadAction != MTLLoadActionClear)) && [t layout] != VK_IMAGE_LAYOUT_UNDEFINED;
+        BOOL load = (ca.loadAction == MTLLoadActionLoad || ([[given n48Base] n48IsIOS] && ca.loadAction != MTLLoadActionClear)) && [t layout] != VK_IMAGE_LAYOUT_UNDEFINED;
         // The layout of a texture is tracked for the WHOLE image. A render pass only transitions its attachment's level, so a multi-level texture is moved to the attachment layout
         // explicitly (outside any pass: the previous encoder has ended) and the pass then starts from that layout.
         // A 3D texture too. Its pass covers one depth plane, so a first pass that CLEARS left every other plane with
@@ -128,7 +129,7 @@ static BOOL n48_zero284_on(void) {
         }
         prevLay[na] = [t layout]; nSaved = na + 1;
         [t setLayout:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL];
-        [_cb n48Retain:t]; [_cb n48CanonNote:t];
+        [_cb n48Retain:t]; if (t == given) [_cb n48CanonNote:t];   // the card's copy of a panel: n48pan_end_cb
         // bundle 10: store action / multisample resolve.  The attachment itself is always stored; a resolve texture receives vkCmdResolveImage at endEncoding (a pass may be split, so never inside it).
         _slvl[na] = (uint32_t)lvl; _sslice[na] = (uint32_t)ca.slice; _sact[na] = (NSUInteger)ca.storeAction; _rtex[na] = ca.resolveTexture; _rlvl[na] = (uint32_t)ca.resolveLevel; _rslice[na] = (uint32_t)ca.resolveSlice;
         { n48sa_t sat; if (!n48sa_map((unsigned long)ca.storeAction, ca.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: attachment %lu: %s; refused", (unsigned long)i, sat.why); goto fail; }

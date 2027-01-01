@@ -336,6 +336,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     N48_HEAP_DEALLOC
     if (_m3Published) n48_m3_heap_retire(_m3Published, 0);
     if (N48R.ok) {
+        if (_pan && _img) n48pan_gone(_pan, _ios, _img, _layout);   // n48_panels.h
         const uint64_t uid_ = __atomic_load_n(&_uid, __ATOMIC_ACQUIRE);
         if (uid_) n48_fb_evict_tex(uid_);   // destroy any cached VkFramebuffer referencing this texture's views BEFORE vkDestroyImageView
         if (_gl94BufferView) _gl94DestroyView(N48R.dev, _gl94BufferView, NULL);
@@ -599,6 +600,7 @@ N48_DNR(N48Texture)
         r = n48_bind_host_buffer(_ibuf, _imem, ialloc, (uint32_t)hmt);
         if (r != VK_SUCCESS) IOSFAIL(90, @"vkBindBufferMemory(import) = %d", r);
     }
+    { const BOOL fits = _iosLinear && !_shadow && pc <= 1 && poff == 0 && _w == sw && _h == sh && iosMut; N48Panel *pan = n48pan_attach(s, fits ? self : nil); if (fits) _pan = pan; else _panKeep = pan; }   // n48_panels.h
     _levels = 1; _depth = 1;
     VkComponentMapping icm = n48_view_map(_fmt, _swz); _viewSwz = !n48_is_identity_map(&icm);
     VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = _img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
@@ -818,6 +820,7 @@ N48_DNR(N48Texture)
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice withBytes:(const void *)bytes bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi {
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:(void *)bytes row:bpr image:bpi upload:YES]; return; }
     if (!bytes) { N48LOG("replaceRegion: NULL bytes; refused"); return; }
+    if (atomic_load_explicit(&n48pan_any, memory_order_relaxed)) n48pan_cpu_use([self n48Base], YES);   // n48_panels.h
     if (!_root && [self n48IsIOS]) {   // 11h.6: the IOSurface (or no-copy buffer) memory IS the CPU copy; the GPU copy (path b) is re-uploaded at the first use in each command buffer
         if (!_ibase) { N48LOG("replaceRegion: private texture has no CPU mapping"); return; }
         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
@@ -869,6 +872,7 @@ N48_DNR(N48Texture)
 - (void)getBytes:(void *)dst bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice {
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:dst row:bpr image:bpi upload:NO]; return; }
     if (!dst) { N48LOG("getBytes: NULL destination; refused"); return; }
+    if (atomic_load_explicit(&n48pan_any, memory_order_relaxed)) n48pan_cpu_use([self n48Base], NO);   // n48_panels.h
     if (!_root && [self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
         if (!_ibase) { N48LOG("getBytes: private texture has no CPU mapping"); return; }
         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;

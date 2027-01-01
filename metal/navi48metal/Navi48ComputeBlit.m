@@ -1228,7 +1228,8 @@ N48_DNR(N48BlitEncoder)
                 (unsigned long)b.width, (unsigned long)b.height, (unsigned long)dl, (unsigned long)ds, (unsigned long)dorg.x, (unsigned long)dorg.y, (unsigned long)dorg.z,
                 (unsigned long)sz.width, (unsigned long)sz.height, (unsigned long)sz.depth);
         return; }
-    n48_ios_use(_cb, a, YES, NO); [_cb n48SHInRP:YES]; n48_ios_usek(_cb, b, YES, YES, N48DF_W_BLIT); [_cb n48SHInRP:NO];   // Rows of the region (see copyFromBuffer)
+    a = n48pan_use(_cb, a, YES, NO); n48_ios_use(_cb, a, YES, NO); b = n48pan_use(_cb, b, YES, YES);   // n48_panels.h
+    [_cb n48SHInRP:YES]; n48_ios_usek(_cb, b, YES, YES, N48DF_W_BLIT); [_cb n48SHInRP:NO];   // Rows of the region (see copyFromBuffer)
     { struct n48sh_e *se_ = [b n48Shadow]; if (se_) { if (dl == 0) [_cb n48SHRows:se_ y0:(int32_t)dorg.y y1:(int32_t)(dorg.y + sz.height)]; else [_cb n48SHWrite:se_ need:NO]; } }
     VkCommandBuffer cmd = [_cb vk];
     BOOL a3 = [a textureType] == MTLTextureType3D, b3 = [b textureType] == MTLTextureType3D;

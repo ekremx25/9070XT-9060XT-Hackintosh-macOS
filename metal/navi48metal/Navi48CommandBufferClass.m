@@ -28,6 +28,22 @@ static BOOL n48pd_late(void) {
 - (void)n48PwClear { int n; IOSurfaceRef l[6]; { N48_CBL; n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
 - (void)n48BkIn { BOOL add = NO; { N48_CBL; if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+// ---- n48_panels.h ----
+- (void)n48PanOwn:(N48Texture *)r { _panOwn = r; }
+- (BOOL)n48PanIsOwn:(N48Texture *)r { const BOOL y = _panOwn == r; _panOwn = nil; return y; }
+- (void)n48PanDrew:(N48Texture *)r gen:(uint32_t)gen {
+    if (!_panDrew) _panDrew = [NSMutableArray array];
+    NSUInteger i = [_panDrew indexOfObjectIdenticalTo:r]; if (i == NSNotFound) { i = _panDrew.count; [_panDrew addObject:r]; }
+    if (i < 16) _panGen[i] = gen;   // beyond: number 0, its pages count as behind after the write-back too
+}
+- (void)n48PanPages:(N48Texture *)r {   // this buffer uses the surface's pages from here on: nothing to bring back any more
+    N48Panel *p = r->_pan; NSUInteger n = _panDrew.count;
+    while (n--) if (((N48Texture *)_panDrew[n])->_pan == p) { [_panDrew removeObjectAtIndex:n]; if (n < 16) memmove(&_panGen[n], &_panGen[n + 1], (15 - n) * sizeof _panGen[0]); _panGen[15] = 0; }
+}
+- (void)n48PanEnd {   // in -commit, on the application's thread: -n48Finish: may run while the next buffer is being encoded
+    NSArray *a = _panDrew; _panDrew = nil; if (_encErr) return;
+    for (NSUInteger i = 0; i < a.count; i++) n48pan_end_cb(self, a[i], i < 16 ? _panGen[i] : 0);
+}
 - (void)n48FrameEnd:(uint32_t)area { if (area > _evEnd) _evEnd = area; }
 - (void)n48PdFire {
     { BOOL was; uint64_t fr; { N48_CBL; was = _bkIn; _bkIn = NO; fr = _evFrame; _evFrame = 0; } if (fr) n48bk_frame_done(fr); if (was) n48bk_pop(); }   // Off the GPU
@@ -196,6 +212,7 @@ BOOL n48_is_gl_client(void) {
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
 - (void)n48Ser243 { if (!_pser && N48P.on) { { N48_CBL; if (!_pser) _pser = n48_fence_open(); } } }   // First use
 - (void)commit {
+    if (_panDrew) [self n48PanEnd];   // n48_panels.h
     [self n48Ser243];
     _tcommit = n48_now();
     if (n48cbl_on()) {
@@ -699,6 +716,7 @@ BOOL n48cb_learn(__unsafe_unretained N48CommandBuffer *cb, __unsafe_unretained i
     if (_ended) return _encErr == nil;
     _ended = YES;
     if (_encErr) { if (err) *err = _encErr; return NO; }   // never submit a command buffer whose encoding failed
+    if (_panDrew) [self n48PanEnd];   // not through -commit
     // A texture that can be SAMPLED is left in its sampled layout at the end of every command buffer that used it as
     // an attachment. The layout of an image is tracked once per texture, at ENCODING time, while the GPU runs the buffers in COMMIT order.
     // A renderer that encodes its passes on several threads (Rise of the Tomb Raider: two task-queue threads plus the submitting one) can
