@@ -12,7 +12,9 @@
 //   * every OpDot and every fused multiply-add becomes explicit products that are terms of the same kind of sum.
 // The hash is computed per vector COMPONENT and is independent of result ids, of the order of additions, of the operand order of commutative
 // operations, and of how a vector was put together (shuffles, inserts, extracts, constructs, merges of equal values are looked through);
-// loads are identified by their variable's decorations (binding, location, built-in) and their access-chain indices. Two functions whose
+// loads are identified by their variable's decorations (binding, location, built-in) and their access-chain indices. The terms of a sum are
+// compared one component after the other: the Metal compiler leaves undefined what nobody needs, so of two equal sums one can come without its z.
+// A single number mixed from all four components gave those two different orders (X-Plane's line program compares two such sums with ==). Two functions whose
 // position is the same expression up to those freedoms therefore end up executing the same operations in the same order; together with the
 // Invariant decoration, which makes the backend evaluate them exactly as written, the positions are bit-identical.
 // A module the pass does not fully understand is returned unchanged (NULL): nothing is ever rewritten on a guess.
@@ -246,17 +248,19 @@ static uint32_t *n48_spv_canon_position_mode(const uint32_t *w, size_t nw, size_
             i += n; continue;
         }
         if (!keep && (op == 129u || op == 12u || op == 148u) && n >= 5 && w[i + 2] < bound && reach[w[i + 2]] && n48cn_issum(&c, w[i + 2])) {
-            const uint32_t id = w[i + 2], ty = w[i + 1], wd = n48cn_tw(&c, id); n48cn_leaf lv[N48CN_MAXLEAVES]; uint64_t key[N48CN_MAXLEAVES], key2[N48CN_MAXLEAVES]; size_t m = 0;
+            const uint32_t id = w[i + 2], ty = w[i + 1], wd = n48cn_tw(&c, id); n48cn_leaf lv[N48CN_MAXLEAVES]; uint64_t key[N48CN_MAXLEAVES][8]; size_t m = 0;
             if (op == 12u) n48cn_ins5(&ob, 133u, ty, vid[id], w[i + 5], w[i + 6]);   // the product of an Fma, on its own
             else if (op == 148u) { const uint32_t dw = n48cn_tw(&c, w[i + 3]);
                 for (uint32_t j = 0; j < dw; j++) { const uint32_t ea = vid[id] + 3u * j, eb = ea + 1u, mm = ea + 2u;
                     n48cn_ins5(&ob, 81u, f32, ea, w[i + 3], j); n48cn_ins5(&ob, 81u, f32, eb, w[i + 4], j); n48cn_ins5(&ob, 133u, f32, mm, ea, eb); } }
             if (!n48cn_flat(&c, id, lv, &m) || m < 2) { c.fail = 1; break; }
-            for (int md = 1; md >= 0; md--) { n48cn_mode(&c, md); uint64_t *kk = md ? key : key2;
-                for (size_t j = 0; j < m; j++) { uint64_t h = n48cn_tag("v"); for (uint32_t k = 0; k < wd; k++) h = n48cn_mix(h, n48cn_lh(&c, lv[j], k)); kk[j] = h; } }
-            for (size_t a = 1; a < m; a++) { const n48cn_leaf v = lv[a]; const uint64_t kv = key[a], k2 = key2[a]; size_t j = a;   // stable
-                while (j && (key[j - 1] > kv || (key[j - 1] == kv && key2[j - 1] > k2))) { lv[j] = lv[j - 1]; key[j] = key[j - 1]; key2[j] = key2[j - 1]; j--; }
-                lv[j] = v; key[j] = kv; key2[j] = k2; }
+            for (int md = 1; md >= 0; md--) { n48cn_mode(&c, md);   // the keys of a term: its components without the attribute locations, then with them
+                for (size_t j = 0; j < m; j++) for (uint32_t k = 0; k < 4u; k++) key[j][(md ? 0u : 4u) + k] = k < wd ? n48cn_lh(&c, lv[j], k) : 0u; }
+            for (size_t a = 1; a < m; a++) { const n48cn_leaf v = lv[a]; uint64_t kv[8]; memcpy(kv, key[a], sizeof kv); size_t j = a;   // stable
+                for (; j; j--) { uint32_t k = 0; while (k < 7u && key[j - 1][k] == kv[k]) k++;   // the first key that differs decides
+                    if (key[j - 1][k] <= kv[k]) break;
+                    lv[j] = lv[j - 1]; memcpy(key[j], key[j - 1], sizeof kv); }
+                lv[j] = v; memcpy(key[j], kv, sizeof kv); }
             #define N48CN_LID(l) (((uint32_t)((l) >> 32) & 3u) == 1u ? vid[(uint32_t)(l)] : ((uint32_t)((l) >> 32) & 3u) == 2u ? vid[(uint32_t)(l)] + 3u * ((uint32_t)((l) >> 40) & 3u) + 2u : (uint32_t)(l))
             uint32_t acc = N48CN_LID(lv[0]);
             for (size_t j = 1; j < m; j++) { const uint32_t rid = j == m - 1 ? id : nb++; n48cn_ins5(&ob, 129u, ty, rid, acc, N48CN_LID(lv[j])); acc = rid; }
