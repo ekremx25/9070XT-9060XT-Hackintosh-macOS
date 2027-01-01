@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "n48_drawcache.h"
+#include "n48_test_source.h"
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 
@@ -16,7 +17,7 @@ static n48dc_rpkey rk(uint32_t na, uint32_t fetch) {
     return k;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     n48dc_enc e; n48dc_sig a, b; uint64_t set;
     n48dc_enc_init(&e);
 
@@ -201,6 +202,24 @@ int main(void) {
       { uint64_t w8[3] = { 1, 20, 8 }; n48cdc_put(&cr, w8, 3, 0xD008); }
       { uint64_t w1[3] = { 1, 20, 1 }, w0[3] = { 1, 20, 0 };
         CHECK("cdc: LRU slot 1 evicted, slot 0 kept", n48cdc_find(&cr, w1, 3) == 0 && n48cdc_find(&cr, w0, 3) == 0xD000, "ok"); } }
+
+    // ---- 8. the bound index buffer ----
+    { n48dc_enc_init(&e);
+      CHECK("ib: first bind is done", n48dc_ib_changed(&e, 0xB0, 0, 1), "bound");
+      CHECK("ib: same buffer, offset and type: skipped", !n48dc_ib_changed(&e, 0xB0, 0, 1) && e.ibSkipped == 1, "skipped");
+      CHECK("ib: other offset or type: done", n48dc_ib_changed(&e, 0xB0, 64, 1) && n48dc_ib_changed(&e, 0xB0, 64, 0), "bound");
+      e.ibValid = 0;   // what a path that binds its own index buffer has to do
+      CHECK("ib: after another path bound its own, the same buffer is bound again", n48dc_ib_changed(&e, 0xB0, 64, 0), "bound");
+      // Everything that binds an index buffer either asks n48dc_ib_changed first or clears ibValid
+      const char *dir = argc > 1 ? argv[1] : "."; char *src = n48_bundle_source(dir); int binds = 0, told = 0;
+      if (src) { size_t len = strlen(src); src = n48_test_append(src, &len, dir, "n48_m4index99.inc"); }
+      for (char *p = src; p && (p = strstr(p, "BindIndexBuffer")); p++) {
+          if (strncmp(p, "BindIndexBuffer(", 16) && strncmp(p, "BindIndexBuffer2KHR\")", 21)) continue;   // a declaration
+          char *m = p; while (m > src && strncmp(m, "\n- (", 4) && strncmp(m, "\nstatic ", 8) && strncmp(m, "\n}", 2)) m--;   // where the method or function begins
+          const char k = *p; *p = 0; binds++; told += strstr(m, "n48dc_ib_changed(") || strstr(m, "_dc.ibValid=0;"); *p = k;
+      }
+      CHECK("ib: no path binds an index buffer behind the cache's back", binds >= 3 && told == binds, "%d of %d", told, binds);
+      free(src); }
 
     printf("%s: %d failure(s)\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;

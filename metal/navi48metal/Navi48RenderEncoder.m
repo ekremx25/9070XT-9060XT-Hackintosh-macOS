@@ -1309,6 +1309,7 @@ static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (
     [_cb n48Retain:ib];
     _dvc=0;   // reviewer: no pass split per indirect draw (see the non-indexed variant)
     if (![self n48PrepareDraw:n48_topo(t)]) return;
+    _dc.ibValid=0;   // This path binds its own index buffer
     vkCmdBindIndexBuffer([_cb vk],[(N48Buffer *)ib vkBuffer],off,it==MTLIndexTypeUInt32?VK_INDEX_TYPE_UINT32:VK_INDEX_TYPE_UINT16);
     n48_DrawIndexedIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndexedIndirectCommand));
 }
