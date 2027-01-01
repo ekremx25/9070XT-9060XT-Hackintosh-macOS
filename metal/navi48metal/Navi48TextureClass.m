@@ -818,6 +818,7 @@ N48_DNR(N48Texture)
     if (!ok) N48LOG("BC CPU copy failed: %s",e.localizedDescription.UTF8String);
 }
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice withBytes:(const void *)bytes bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi {
+    n48c2_cpu();
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:(void *)bytes row:bpr image:bpi upload:YES]; return; }
     if (!bytes) { N48LOG("replaceRegion: NULL bytes; refused"); return; }
     if (atomic_load_explicit(&n48pan_any, memory_order_relaxed)) n48pan_cpu_use([self n48Base], YES);   // n48_panels.h
@@ -870,6 +871,7 @@ N48_DNR(N48Texture)
     [self replaceRegion:r mipmapLevel:lvl slice:0 withBytes:bytes bytesPerRow:bpr bytesPerImage:[self n48IsBC] ? 0 : bpr * r.size.height];
 }
 - (void)getBytes:(void *)dst bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)lvl slice:(NSUInteger)slice {
+    n48c2_cpu();
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:dst row:bpr image:bpi upload:NO]; return; }
     if (!dst) { N48LOG("getBytes: NULL destination; refused"); return; }
     if (atomic_load_explicit(&n48pan_any, memory_order_relaxed)) n48pan_cpu_use([self n48Base], NO);   // n48_panels.h

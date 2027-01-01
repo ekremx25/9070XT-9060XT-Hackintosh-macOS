@@ -300,6 +300,7 @@ uint64_t n48_m3_buffer_address(id resource) {
 }
 - (void)n48DidModify:(NSRange)r {   // The bundle's own calls (no mark)
     if (!_tw) return;   // one allocation: Shared memory is coherent
+    n48c2_cpu();
     if (r.location >= _len) return;
     if (r.length > _len - r.location) r.length = _len - r.location;
     if (!r.length) return;

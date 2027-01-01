@@ -34,7 +34,7 @@ static BOOL n48_zero284_on(void) {
     // n48_setcache.h: only this very class (the Metal 4, parallel and mesh encoders have steps of their own before a draw)
     const BOOL plainEnc = _dcOn && object_getClass(self) == [N48RenderEncoder class];
     _ksOn = plainEnc && N48KS.on; _pdOn = plainEnc && N48DO.plainDraw; _pbOn = _pdOn ? n48pb_on() : YES;
-    _fx = _pdOn && _ksOn && _tmOn && object_getClass(_cb) == [N48CommandBuffer class] ? n48fx_on : 0;
+    _fx = _pdOn && _ksOn && _tmOn && n48c2_usual(_cb) ? n48fx_on : 0;
     VkImageView views[9]; uint32_t na = 0; _dsi = n48_dsinfo_default();
     VkImageLayout prevLay[9]; uint32_t nSaved = 0;
     // Layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a

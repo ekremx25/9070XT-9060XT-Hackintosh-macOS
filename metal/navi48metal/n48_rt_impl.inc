@@ -461,6 +461,7 @@ static N48RTStorage *n48_rt_storage(id dev,NSUInteger capacity,N48RTPlan *p) {
 @implementation N48CommandBuffer (Metal72)
 - (id)accelerationStructureCommandEncoder {
     if(n48_m3_status()!=N48M3_ENABLED || !n48rt_enabled)return nil;
+    n48c2_order(self);   // n48_secondcore.h
     n48_rt_activate();return [[N48AccelerationEncoder alloc]initWithCommandBuffer:self];
 }
 - (id)accelerationStructureCommandEncoderWithDescriptor:(MTLAccelerationStructurePassDescriptor *)d API_AVAILABLE(macos(13.0)) {
