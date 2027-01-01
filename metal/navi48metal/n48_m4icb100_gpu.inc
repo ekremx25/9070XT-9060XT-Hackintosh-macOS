@@ -114,13 +114,13 @@ N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger inde
     if ([_pso mode] == 0) {   // Workgroups: one pipeline, whole groups only
         if (exact && (g[0] % nom[0] || g[1] % nom[1] || g[2] % nom[2])) { [_cb n48Fail:@"dispatchThreads with a partial boundary threadgroup needs a ThreadsDynamic translation (this module is Workgroups)"]; return; }
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso pipelineForLocal:nom]);
-        if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, 0, NULL);
+        if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, n48ks_zeros([_pso pb], [_pso npb]), n48ks_zero);
         n48_DispatchIndirect(cmd,[selected vkBuffer],0);
     } else {                  // ThreadsDynamic: the metal2vulkan region plan, one dispatch per region
         N48Region reg[8]; uint32_t threads[3], tgpg[3];
         for (int d = 0; d < 3; d++) { threads[d] = exact ? g[d] : g[d] * nom[d]; tgpg[d] = (threads[d] + nom[d] - 1) / nom[d]; }
         int nr = n48_plan(threads, nom, reg);
-        if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, 0, NULL);
+        if (s) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], 0, 1, &s, n48ks_zeros([_pso pb], [_pso npb]), n48ks_zero);
         for (int i = 0; i < nr; i++) {
             VkPipeline p = [_pso pipelineForLocal:reg[i].local]; if (!p) { [_cb n48Fail:@"cannot build a compute pipeline variant"]; return; }
             uint32_t words[12] = { threads[0], threads[1], threads[2], reg[i].tbase[0], reg[i].tbase[1], reg[i].tbase[2], reg[i].gbase[0], reg[i].gbase[1], reg[i].gbase[2], tgpg[0], tgpg[1], tgpg[2] };

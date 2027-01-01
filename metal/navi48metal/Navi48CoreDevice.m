@@ -1050,7 +1050,7 @@ int n48lol_on(int what) {
     return v & what;
 }
 // ---- n48_setcache.h ----
-struct N48KS_s N48KS = { .mu = PTHREAD_MUTEX_INITIALIZER };
+struct N48KS_s N48KS = { .box = { { .mu = PTHREAD_MUTEX_INITIALIZER }, { .mu = PTHREAD_MUTEX_INITIALIZER } } };
 unsigned n48fx_on;
 VkDescriptorPool n48_set_pool(VkResult *res) {
     VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
@@ -1064,18 +1064,18 @@ VkDescriptorPool n48_set_pool(VkResult *res) {
     return *res == VK_SUCCESS ? p : VK_NULL_HANDLE;
 }
 // The caller's command buffer has opened its fence serial: the free list keeps the pool of any set found here until that buffer is done.
-VkDescriptorSet n48ks_find(const n48sc_key *k) {
+VkDescriptorSet n48ks_find(int box, const n48sc_key *k) {
     if (k->over || atomic_load(&N48KS.dead)) return VK_NULL_HANDLE;
-    int old; pthread_mutex_lock(&N48KS.mu); const uint64_t s = n48sc_find(&N48KS.c, k, &old); pthread_mutex_unlock(&N48KS.mu);
+    int old; pthread_mutex_lock(&N48KS.box[box].mu); const uint64_t s = n48sc_find(&N48KS.box[box].c, k, &old); pthread_mutex_unlock(&N48KS.box[box].mu);
     return (VkDescriptorSet)(uintptr_t)s;
 }
 static int n48ks_give(uint64_t pool, void *ctx) {
     (void)ctx; if (!atomic_load(&N48KS.dead) && n48_dp_give((VkDescriptorPool)(uintptr_t)pool)) return 1;
     atomic_fetch_add_explicit(&N48KS.poolsHeld, 1, memory_order_relaxed); return 0;   // Never destroyed here: a command buffer may still use it
 }
-VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen) {   // An unwritten set of the current generation, VK_NULL_HANDLE = use the command buffer's own pool
+VkDescriptorSet n48ks_new(int box, VkDescriptorSetLayout l, uint64_t *gen) {   // An unwritten set of the current generation, VK_NULL_HANDLE = use the command buffer's own pool
     if (atomic_load(&N48KS.dead)) return VK_NULL_HANDLE;
-    VkDescriptorSet s = VK_NULL_HANDLE; pthread_mutex_lock(&N48KS.mu); n48sc *c = &N48KS.c;
+    VkDescriptorSet s = VK_NULL_HANDLE; pthread_mutex_lock(&N48KS.box[box].mu); n48sc *c = &N48KS.box[box].c;
     if (n48sc_full(c)) { n48sc_turn(c, n48ks_give, NULL); atomic_fetch_add_explicit(&N48KS.turns, 1, memory_order_relaxed); }
     for (int i = 0; i < 2 && !s; i++) {
         n48sc_gen *g = &c->g[c->cur];
@@ -1087,13 +1087,13 @@ VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen) {   // An unwr
         VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = (VkDescriptorPool)(uintptr_t)g->open, .descriptorSetCount = 1, .pSetLayouts = &l };
         if (vkAllocateDescriptorSets(N48R.dev, &ai, &s) != VK_SUCCESS) { s = VK_NULL_HANDLE; g->open = 0; }   // full: the next round opens another pool
     }
-    *gen = c->id; pthread_mutex_unlock(&N48KS.mu); return s;
+    *gen = c->id; pthread_mutex_unlock(&N48KS.box[box].mu); return s;
 }
-void n48ks_keep(const n48sc_key *k, uint64_t gen, VkDescriptorSet s) { pthread_mutex_lock(&N48KS.mu); n48sc_keep(&N48KS.c, k, gen, (uint64_t)(uintptr_t)s); pthread_mutex_unlock(&N48KS.mu); }
+void n48ks_keep(int box, const n48sc_key *k, uint64_t gen, VkDescriptorSet s) { pthread_mutex_lock(&N48KS.box[box].mu); n48sc_keep(&N48KS.box[box].c, k, gen, (uint64_t)(uintptr_t)s); pthread_mutex_unlock(&N48KS.box[box].mu); }
 void n48ks_latch(void) {   // Once per process, after the memory pool and the draw caches: it needs both
     static int done; if (done) return; done = 1;
     if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
-    N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
+    N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.box[N48KS_DRAWS].c);
     N48KS.more = N48KS.on && access("/private/tmp/n48m-noslots", F_OK) != 0; N48KS.sizes = N48KS.on && access("/private/tmp/n48m-nosizes", F_OK) != 0;
     N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
@@ -1105,6 +1105,8 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     N48LOG("T1 draws: an object is asked what it is once in a command buffer: %s (latched at device creation); /private/tmp/n48m-nolean disables", n48fx_on & N48FX_LEAN ? "ON" : "OFF");
     N48LOG("T1 draws: more buffer slots move: %s (latched at device creation); /private/tmp/n48m-noslots disables", N48KS.more ? "ON" : "OFF");
     N48LOG("T1 draws: slots move up to the end of their buffers: %s (latched at device creation); /private/tmp/n48m-nosizes disables", N48KS.sizes ? "ON" : "OFF");
+    N48KS.kernels = N48KS.on && access("/private/tmp/n48m-nocompsets", F_OK) != 0 && n48sc_init(&N48KS.box[N48KS_KERNELS].c);
+    N48LOG("T1 setcache: the sets of kernels are kept too: %s (latched at device creation); /private/tmp/n48m-nocompsets disables", N48KS.kernels ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)

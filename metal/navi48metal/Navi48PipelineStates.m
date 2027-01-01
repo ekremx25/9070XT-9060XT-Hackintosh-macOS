@@ -1006,6 +1006,24 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
     if (!n48hs_install(&_realp, v)) { CFRelease((CFTypeRef)v); return NO; }
     return YES;
 }
+- (void)n48KernInfoMake {
+    _ki = (N48KernInfo){ .pb = _pb, .n = _npb, .dsl = _dsl, .stage = atomic_fetch_add(&n48_uid_ctr, 1) + 1 };
+    BOOL ok = !_m3Heap && !_noop && !_sinMask && _npb <= 64 && !n48_rt_has_pipeline(self); uint32_t imgs = 0;   // stage inputs: what they read is only known at the dispatch
+    for (uint32_t i = 0; i < _npb && ok; i++) {
+        const N48PB *p = &_pb[i]; const uint32_t end = p->binding + p->count;
+        if (p->embedded.kind || p->embedded_head || p->dynamicRange) { ok = NO; break; }
+        switch (p->type) {
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: ok = p->moving && p->count == 1 && end <= 31; break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: ok = end <= 31; break;
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: ok = p->binding >= 32 && end <= 160; imgs += p->count; break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: ok = p->binding >= 480 && end <= 608; imgs += p->count; break;
+        case VK_DESCRIPTOR_TYPE_SAMPLER: ok = p->binding >= 160 && end <= (p->stat ? 192 : 176); imgs += p->count; break;
+        default: ok = NO;
+        }
+    }
+    for (uint32_t b = 0; b < 31; b++) if ([self n48BufWritable:b]) _ki.hazard |= 1u << b;
+    _ki.plain = ok && imgs <= N48CS_IMAGES;
+}
 - (BOOL)noop { return _noop; }
 - (uint32_t)n48SinMask { return _sinMask; }
 - (char)n48SinKind:(uint32_t)a { return a < 31 && _sinKind[a] ? _sinKind[a] : 'f'; }
@@ -1088,6 +1106,9 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
         uint32_t *code = n48_index_guard(spv.bytes, spv.length / 4, &m, &words);
         if (code) guarded = [NSData dataWithBytesNoCopy:code length:words * 4 freeWhenDone:YES];
     }
+    uint32_t writes = 0;
+    for (uint32_t b = 0; b < 31; b++) if (r->bind[0][b].used && r->bind[0][b].wr && [self n48BufWritable:b]) writes |= 1u << b;
+    if (N48KS.kernels && !glIndex && n48s_kernel_slots(r, writes, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u)) && N48KS.sizes) n48s_reach(&m, spv.bytes, spv.length / 4, 0, r);
     strlcpy(_ep, m.ep_name, sizeof _ep); n48s_free(&m);
     _pcSize = r->pc_size;
     // Metal 52 BEGIN cpso_heap: step E (asked before the reflection is freed)
@@ -1126,6 +1147,7 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
     }
     VkPipeline p = [self pipelineForLocal:_local];
     if (!p) { if (err) *err = n48_err(65, @"vkCreateComputePipelines failed"); return nil; }
+    if (N48KS.kernels && !glIndex) [self n48KernInfoMake];
     strlcpy(_fdn, fname.UTF8String ?: "", sizeof _fdn);   // The frame dump names a kernel by its Metal function, not by the SPIR-V entry point ("main")
     N48LOG("N48ComputePipelineState %p '%s': local %u,%u,%u, %s, %u bindings, push constants %u B", (__bridge void *)self, fname.UTF8String, _local[0], _local[1], _local[2],
            _mode ? "ThreadsDynamic" : "Workgroups", _npb, _pcSize);
@@ -1216,6 +1238,10 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
     }
     uint64_t key = _mode ? ((uint64_t)l[0] | ((uint64_t)l[1] << 20) | ((uint64_t)l[2] << 40)) : 0;
     if (push) key |= UINT64_C(1) << 63;
+    if (N48KS.kernels) for (int i = 0; i < 4; i++) {   // the key was written before the pipeline and never changes after it
+        VkPipeline p = atomic_load_explicit(&_lv[i].p, memory_order_acquire); if (!p) break;
+        if (_lv[i].key == key) return p;
+    }
     NSNumber *k = @(key);
     [_lock lock];
     NSValue *v = _variants[k];
@@ -1225,6 +1251,10 @@ void n48_each_tex(const N48PB *pb, uint32_t n, const N48StageState *st, id dev, 
     }
     VkPipeline result = v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
     if (fast && result) atomic_store_explicit(&_glLocalX[slot], result, memory_order_release);
+    if (result && N48KS.kernels) for (int i = 0; i < 4; i++) {
+        if (atomic_load_explicit(&_lv[i].p, memory_order_relaxed)) { if (_lv[i].key == key) break; continue; }
+        _lv[i].key = key; atomic_store_explicit(&_lv[i].p, result, memory_order_release); break;
+    }
     [_lock unlock];
     return result;
 }

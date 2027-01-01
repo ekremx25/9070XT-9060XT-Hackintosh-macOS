@@ -718,12 +718,6 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
     snap->plan = p;
 }
 // ---- shorter ways (N48FX_*, X-Plane only) ----
-// The messages these replace: -vkBuffer, -length, -n48KeyId, -uniqueIdentifier, -vkView, -vkSampler, -n48PlainSampleLayout:, n48_m3_sample_layout.
-static inline VkBuffer n48fx_vkb(__unsafe_unretained N48Buffer *b) { return b->_impG || b->_hpHeap ? [b vkBuffer] : b->_vkbuf; }   // An import or a heap has work to do at every use
-static inline uint64_t n48fx_bid(__unsafe_unretained N48Buffer *b) { if (b->_impG) return 0; const uint64_t u = __atomic_load_n(&b->_uid, __ATOMIC_ACQUIRE); return u ? u : [b uniqueIdentifier]; }
-static inline uint64_t n48fx_tid(__unsafe_unretained N48Texture *t) { const uint64_t u = __atomic_load_n(&t->_uid, __ATOMIC_ACQUIRE); return u ? u : [t uniqueIdentifier]; }
-static inline VkImageLayout n48fx_lay(__unsafe_unretained N48Texture *t) { const unsigned l = __atomic_load_n(&t->_smpLay, __ATOMIC_RELAXED); return l ? (VkImageLayout)l : n48_m3_sample_layout(t); }
-static inline BOOL n48fx_apart(__unsafe_unretained N48Texture *t) { return t->_ios || t->_hostBuf || t->_disp || t->_hpHeap; }
 static inline const VkImageLayout *n48fx_plain(__unsafe_unretained N48Texture *t, VkImageLayout *want) {
     if (n48fx_apart(t)) return NULL;
     __unsafe_unretained N48Texture *r = t->_root ? t->_root : t;
@@ -968,13 +962,13 @@ static BOOL n48fx_fill(VkDescriptorSet set, const N48PB *pb, uint32_t n, const N
         s = VK_NULL_HANDLE; n48sc_key key; uint64_t gen = 0; BOOL own = NO;
         if (_ksOn && !sig.over && !_gl92Draw && (du ? n48fx_key(&key, _pi, idx, st) : [self n48Key:&key stage:idx pb:pb n:n state:st])) {
             [_cb n48Ser243];   // The fence serial first: from here on no pool of the cache can come back while this command buffer is alive
-            s = n48ks_find(&key);
-            if (s) _ksFound++; else { s = n48ks_new(dsl, &gen); own = s != VK_NULL_HANDLE; }
+            s = n48ks_find(N48KS_DRAWS, &key);
+            if (s) _ksFound++; else { s = n48ks_new(N48KS_DRAWS, dsl, &gen); own = s != VK_NULL_HANDLE; }
         }
         if (!s || own) {
             if (own) _ksBuilt++; else { s = [_cb n48AllocSet:dsl]; _ksOther++; }
             if (!s || (!(du && n48fx_fill(s, pb, n, st)) && ![_cb n48FillSet:s bindings:pb count:n state:st stage:nm moving:_ksOn])) { n48dc_stage_reset(&_dc.st[idx]); return NO; }
-            if (own) n48ks_keep(&key, gen, s);
+            if (own) n48ks_keep(N48KS_DRAWS, &key, gen, s);
         }
         n48dc_stage_store_p(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s);
         _dc.setsAllocated++;
@@ -1016,8 +1010,6 @@ static BOOL n48fx_stage(__unsafe_unretained N48RenderEncoder *e, int s, const N4
     m->set = t->set; m->pb = pb; n48sd_none(&m->chg); return YES;
 }
 // A set filled without `moving:` has every offset in it; the bind still has to give one (zero) for each moving slot.
-static const uint32_t n48ks_zero[N48DC_MAX_DYNAMIC];
-static uint32_t n48ks_zeros(const N48PB *pb, uint32_t n) { uint32_t c = 0; for (uint32_t i = 0; i < n; i++) c += pb[i].moving; return c; }
 // ---- draws ----
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo {
     const BOOL ok = [self n48PrepareDraw1:topo];
