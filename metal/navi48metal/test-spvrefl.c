@@ -123,6 +123,11 @@ static void slots(void) {
    CHECK(n48s_moving_slots(&v, &f, 8, 1) == 8 && f.glRange[8] == N48S_WHOLE && f.glRange[1] == N48S_WHOLE && !v.glRange[1] && f.glRange[3] == N48S_WHOLE, "six of the first list, two of the second");
    memset(v.glRange, 0, sizeof v.glRange); memset(f.glRange, 0, sizeof f.glRange); f.bind[1][8].count = 2; v.bind[0][4].used = 0;
    CHECK(n48s_moving_slots(&v, &f, 8, 1) == 8 && !v.glRange[4] && v.glRange[1] && v.glRange[8] && f.glRange[1] && !f.glRange[8] && !f.glRange[5], "the next ones follow");
+   // a kernel: what it only reads first, then what it writes; none when it traces rays (slot 30, the motion directory, is filled by n48_rt_fill)
+   memset(&v, 0, sizeof v); v.bind[0][1] = v.bind[0][2] = v.bind[0][30] = (N48sBind){ .used = 1, .type = 7, .count = 1 };
+   CHECK(n48s_kernel_slots(&v, 1u << 1, 2) == 2 && v.glRange[2] == N48S_WHOLE && v.glRange[30] == N48S_WHOLE && !v.glRange[1], "a kernel's slots");
+   memset(v.glRange, 0, sizeof v.glRange); v.bind[0][0] = (N48sBind){ .used = 1, .type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .count = 1 };
+   CHECK(n48s_kernel_slots(&v, 1u << 1, 8) == 0 && !v.glRange[1] && !v.glRange[2] && !v.glRange[30], "a kernel that traces rays keeps its slots");
 }
 // n48s_reach. ids: 2 uint, 3..6 uint 0 1 2 15, 7 float, 8 vec4, 9 vec4[3], 10 struct { vec4; vec4[3]; float } (68 bytes, 80 apart), 11 its runtime
 // array, 12 struct { 11 }, 13 pointer to 12, 14 variable (slot 8), 15 struct { 10 }, 16 pointer to 15, 17 variable (slot 1), 18 pointer to vec4,

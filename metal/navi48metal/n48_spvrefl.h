@@ -496,10 +496,12 @@ static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t le
    }
    return n;
 }
-/* A kernel (set 0): its storage buffers in slot order, the ones it only reads first. written: bit b = it may write slot b. */
+/* A kernel (set 0): its storage buffers in slot order, the ones it only reads first. written: bit b = it may write slot b.
+ * None in a kernel that traces rays: n48_rt_fill writes some of its slots itself (the motion directory, intersection tables), as ordinary storage buffers. */
 static inline uint32_t n48s_kernel_slots(N48sRefl *r, uint32_t written, uint32_t left)
 {
    uint32_t n = 0;
+   for (uint32_t b = 0; b < N48S_MAXBIND; b++) if (r->bind[0][b].used && r->bind[0][b].type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) return 0;
    for (uint32_t wr = 0; wr < 2; wr++) for (uint32_t b = 0; b < 31 && n < left; b++) {
       const N48sBind *a = &r->bind[0][b];
       if (!a->used || a->count != 1 || a->type != 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */ || ((written >> b) & 1u) != wr) continue;
