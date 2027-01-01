@@ -14,6 +14,8 @@
 - **Shadow of the Tomb Raider: a level drawn far too bright, almost white (seen on one RX 9070 XT in 1.0.2; fixed in Metal 328, checked in the
   game on that card).** The game counts how bright the picture is into a buffer that it also uses as two textures. The driver copied the emptied texture back over the
   finished count, so the game never adapted the exposure and kept the one of its menu. The card test `linear_textures_and_buffer` passes with the old driver too: it does not reproduce this fault.
+- **X-Plane 12: the runway edges in the head-up display flicker (seen on one RX 9060 XT in 1.0.2; changed in Metal 329, by poorlymac, #54).** Two equal
+  sums were added in different orders. He saw it steady with an earlier form of this change; Metal 329 itself has not been run with X-Plane yet. The order changes for most other applications too.
 - **A texture over a private buffer is still refused** (`newTextureWithDescriptor:offset:bytesPerRow:`), except in Shadow of the Tomb Raider. Buffers the CPU can see are fine.
 - **An unsigned game opened from its disk image was refused by the driver and crashed at launch** (Plants vs. Zombies Replanted, twice on one
   RX 9070 XT; the reason is not found yet). The copy in Applications was accepted: drag the game there, wait half a minute, then open it.
