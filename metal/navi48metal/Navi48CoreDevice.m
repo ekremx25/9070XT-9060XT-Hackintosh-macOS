@@ -1092,9 +1092,16 @@ VkDescriptorSet n48ks_new(int box, VkDescriptorSetLayout l, uint64_t *gen) {   /
 void n48ks_keep(int box, const n48sc_key *k, uint64_t gen, VkDescriptorSet s) { pthread_mutex_lock(&N48KS.box[box].mu); n48sc_keep(&N48KS.box[box].c, k, gen, (uint64_t)(uintptr_t)s); pthread_mutex_unlock(&N48KS.box[box].mu); }
 void n48ks_latch(void) {   // Once per process, after the memory pool and the draw caches: it needs both
     static int done; if (done) return; done = 1;
-    if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
+    const BOOL lol = n48lol_app(getprogname());
+    if (n48_is_ws() || (!lol && !n48sc_app(getprogname())) || !N48DO.on) return;
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.box[N48KS_DRAWS].c);
-    N48KS.more = N48KS.on && access("/private/tmp/n48m-noslots", F_OK) != 0; N48KS.sizes = N48KS.on && access("/private/tmp/n48m-nosizes", F_OK) != 0;
+    N48KS.sizes = N48KS.on && access("/private/tmp/n48m-nosizes", F_OK) != 0;
+    if (lol) {   // The kept sets only, with this game's own slots: what follows (plainDraw, n48fx_on, the second list, the sets of kernels) was measured in X-Plane
+        N48KS.lol = N48KS.on;
+        N48LOG("T1 setcache: %s for League of Legends, slots move up to the end of their buffers: %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-nosizes disable", N48KS.on ? "ON" : "OFF", N48KS.sizes ? "ON" : "OFF");
+        return;
+    }
+    N48KS.more = N48KS.on && access("/private/tmp/n48m-noslots", F_OK) != 0;
     N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
     N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
     n48fx_on = (access("/private/tmp/n48m-nosamedraw", F_OK) != 0 ? N48FX_SAME : 0) | (access("/private/tmp/n48m-nodirect", F_OK) != 0 ? N48FX_DIRECT : 0) | (access("/private/tmp/n48m-nostampfast", F_OK) != 0 ? N48FX_STAMP : 0);

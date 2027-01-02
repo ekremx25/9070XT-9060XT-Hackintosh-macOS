@@ -129,6 +129,24 @@ static void slots(void) {
    memset(v.glRange, 0, sizeof v.glRange); v.bind[0][0] = (N48sBind){ .used = 1, .type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .count = 1 };
    CHECK(n48s_kernel_slots(&v, 1u << 1, 8) == 0 && !v.glRange[1] && !v.glRange[2] && !v.glRange[30], "a kernel that traces rays keeps its slots");
 }
+// League of Legends' own list: only slots whose reach is known and inside the limit, in its order; X-Plane's choice does not ask for the reach
+static void slots_lol(void) {
+   static N48sRefl v, f; memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
+   for (uint32_t b = 0; b < 31; b++) { v.bind[0][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; f.bind[1][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; }
+   CHECK(n48s_moving_slots_lol(&v, &f, 8, 65536) == 0 && !f.glRange[17], "no reach is known, but a slot moves");
+   for (uint32_t b = 0; b < 31; b++) v.reach[b] = f.reach[b] = 256;
+   CHECK(n48s_moving_slots_lol(&v, &f, 0, 65536) == 0 && !f.glRange[17], "no room, but a slot was taken");
+   CHECK(n48s_moving_slots_lol(&v, &f, 3, 65536) == 3 && f.glRange[17] == N48S_WHOLE && v.glRange[11] && v.glRange[8] && !f.glRange[13], "the first three");
+   memset(v.glRange, 0, sizeof v.glRange); memset(f.glRange, 0, sizeof f.glRange);
+   CHECK(n48s_moving_slots_lol(&v, &f, 31, 65536) == 13, "the whole list");
+   for (uint32_t b = 24; b <= 28; b++) CHECK(!v.glRange[b], "instance array %u moves", b);
+   CHECK(!v.glRange[0], "the bone array moves");
+   memset(v.glRange, 0, sizeof v.glRange); memset(f.glRange, 0, sizeof f.glRange);
+   f.reach[17] = 65537; v.reach[11] = 65536; v.reach[8] = 0; f.bind[1][13].type = 6; v.bind[0][2].count = 2; f.bind[1][1].used = 0;
+   CHECK(n48s_moving_slots_lol(&v, &f, 2, 65536) == 2 && !f.glRange[17] && v.glRange[11] && !v.glRange[8] && !f.glRange[13] && !v.glRange[2] && !f.glRange[1] && v.glRange[4], "too long, not known, not a single storage buffer");
+   memset(&v, 0, sizeof v); memset(&f, 0, sizeof f); v.bind[0][4] = (N48sBind){ .used = 1, .type = 7, .count = 1 };
+   CHECK(n48s_moving_slots(&v, &f, 8, 1) == 1 && v.glRange[4] == N48S_WHOLE, "X-Plane's choice asks for the reach");
+}
 // n48s_reach. ids: 2 uint, 3..6 uint 0 1 2 15, 7 float, 8 vec4, 9 vec4[3], 10 struct { vec4; vec4[3]; float } (68 bytes, 80 apart), 11 its runtime
 // array, 12 struct { 11 }, 13 pointer to 12, 14 variable (slot 8), 15 struct { 10 }, 16 pointer to 15, 17 variable (slot 1), 18 pointer to vec4,
 // 19 pointer to float, 20 pointer to 10
@@ -162,11 +180,14 @@ static void reach(void) {
    blocks(); I(65, 18, 40, 14, 3, 3, 3); I(245, 8, 41, 44, 31, 45, 31); REACH(8, 80, "a phi of values");
    blocks(); I(65, 18, 40, 17, 3, 4, 33); REACH(1, 0, "a computed index in a block of a known size");
    blocks(); I(65, 18, 40, 17, 3, 4, 5); I(61, 8, 41, 40); REACH(1, 68, "a constant one"); REACH(8, 0, "a slot that is not read");
+   blocks_(0); I(43, 2, 46, 1); I(28, 47, 10, 46); I(30, 48, 47); I(71, 47, 6, 80); I(71, 48, 2); I(72, 48, 0, 35, 0); I(32, 49, 12, 48); I(59, 49, 51, 12); I(71, 51, 34, 1); I(71, 51, 33, 26); I(65, 18, 40, 51, 3, 33, 3);
+   REACH(26, 0, "an instance array declared with one element, read with a computed index");
    blocks_(1); I(65, 18, 40, 41, 3, 5, 3); REACH(1, 240, "two variables of one slot: the longer one");
    blocks(); I(43, 2, 45, 0xffffffffu); I(65, 18, 40, 14, 3, 45, 3); REACH(8, 0, "too large to count");
 }
 int main(void) {
    slots();
+   slots_lol();
    check_index_guard();
    char why[256]; R = calloc(1, sizeof *R); if (!R) return 2;
    reach();

@@ -18,5 +18,10 @@ int main(int argc, char **argv) {
     CHECK(strstr(s, "const BOOL look = keep && !n48x_dir_is_mem(dir) && n48lolmem_look("));
     CHECK(strstr(s, "static void n48_pc_atexit(void) { n48lol_pipes_end(); n48_pc_save("));   // no compile runs into RADV's exit handlers
     CHECK(strstr(s, "retrying without them"));                                        // never at the cost of the device
+    // Kept descriptor sets: the reach is known before a slot is chosen, X-Plane keeps its own choice, and the latch leaves before X-Plane's shortcuts
+    const char *reach = strstr(s, "if (N48KS.sizes || N48KS.lol) { n48s_reach(&mv,"), *pick = strstr(s, "if (N48KS.lol) n48s_moving_slots_lol(rv, rf, most, N48SC_TAIL); else n48s_moving_slots(rv, rf, most, N48KS.more);");
+    CHECK(reach && pick && reach < pick);
+    const char *own = strstr(s, "N48KS.lol = N48KS.on;"), *leave = own ? strstr(own, "return;") : NULL, *more = strstr(s, "N48KS.more = N48KS.on"), *plain = strstr(s, "N48DO.plainDraw = access("), *fx = strstr(s, "n48fx_on = (access("), *kern = strstr(s, "N48KS.kernels = N48KS.on");
+    CHECK(own && leave && more && plain && fx && kern && leave < more && leave < plain && leave < fx && leave < kern);
     free(s); puts("test-lol: PASS"); return 0;
 }
