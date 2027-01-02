@@ -509,3 +509,17 @@ static inline uint32_t n48s_kernel_slots(N48sRefl *r, uint32_t written, uint32_t
    }
    return n;
 }
+/* The same for League of Legends, called after n48s_reach: the constant blocks that game moves, in 2438 of its pipelines (27 Dec 2026). A slot moves only
+ * when the reach is known and at most `limit`. Its bone array (vertex slot 0) and instance arrays (24 to 28: declared with one element, read at the instance
+ * number) have a computed index: their reach is not known, so they are not in the list. */
+static inline uint32_t n48s_moving_slots_lol(N48sRefl *rv, N48sRefl *rf, uint32_t left, uint32_t limit)
+{
+   static const struct { uint8_t f, b; } sl[] = { { 1, 17 }, { 0, 11 }, { 0, 8 }, { 1, 13 }, { 0, 2 }, { 1, 1 }, { 0, 4 }, { 1, 5 }, { 1, 3 }, { 0, 3 }, { 0, 7 }, { 1, 2 }, { 1, 10 } };
+   uint32_t n = 0;
+   for (size_t i = 0; i < sizeof sl / sizeof sl[0] && n < left; i++) {
+      N48sRefl *r = sl[i].f ? rf : rv; const N48sBind *a = &r->bind[sl[i].f][sl[i].b]; const uint32_t reach = r->reach[sl[i].b];
+      if (!a->used || a->count != 1 || a->type != 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */ || !reach || reach > limit) continue;
+      r->glRange[sl[i].b] = N48S_WHOLE; n++;
+   }
+   return n;
+}

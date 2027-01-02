@@ -29,7 +29,8 @@
 #define N48SC_TAIL  65536u       // a moving slot needs this many bytes after its offset
 #define N48SC_MOVES UINT64_MAX   // the offset word of a moving slot
 
-// The applications this runs in. One name for now: the slots that move (n48s_moving_slots) and the sizes above were measured in X-Plane.
+// The application the slots that move (n48s_moving_slots) and the sizes above were measured in. League of Legends uses the cache too, with its own
+// slots (n48s_moving_slots_lol); n48ks_latch asks for its name.
 static inline int n48sc_app(const char *name) { return name && !strcmp(name, "X-Plane"); }
 
 typedef struct { uint32_t n; int over; uint64_t hash; uint64_t w[N48SC_KEYW]; } n48sc_key;

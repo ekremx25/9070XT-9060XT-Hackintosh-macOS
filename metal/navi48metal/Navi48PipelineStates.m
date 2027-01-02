@@ -139,8 +139,9 @@
                 n48s_gl_ranges(&mf, fsp.bytes, fsp.length / 4, 1, rf, &slots, N48R.lim.maxStorageBufferRange);
         }
         else if (!bad && !_gl92 && N48KS.on && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction)) {
-            n48s_moving_slots(rv, rf, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u), N48KS.more);
-            if (N48KS.sizes) { n48s_reach(&mv, vsd.bytes, vsd.length / 4, 0, rv); n48s_reach(&mf, fsp.bytes, fsp.length / 4, 1, rf); }
+            const uint32_t most = MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u);
+            if (N48KS.sizes || N48KS.lol) { n48s_reach(&mv, vsd.bytes, vsd.length / 4, 0, rv); n48s_reach(&mf, fsp.bytes, fsp.length / 4, 1, rf); }
+            if (N48KS.lol) n48s_moving_slots_lol(rv, rf, most, N48SC_TAIL); else n48s_moving_slots(rv, rf, most, N48KS.more);
         }
         n48s_free(&mv); n48s_free(&mf);
         if (bad) { free(rv); free(rf); return nil; }

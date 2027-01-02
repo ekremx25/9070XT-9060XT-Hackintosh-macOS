@@ -7,6 +7,7 @@
 //          A pipeline that joins two shaders an earlier one joined takes over their modules and reflection (n48_lolpair.inc).
 //   PIPES  A pipeline no cache holds is linked from separately compiled stages; the full compile runs behind it and takes over (n48_lolpipes.inc).
 // No other process looks at these files, and nothing changes in any other process.
+// The game also keeps its descriptor sets from frame to frame (n48_setcache.h, n48s_moving_slots_lol); /private/tmp/n48m-nosetcache leaves that out.
 #ifndef N48_LOL_H
 #define N48_LOL_H
 #include <string.h>
